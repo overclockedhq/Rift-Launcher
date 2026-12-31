@@ -7449,12 +7449,9 @@ fun LauncherApp(
                 // other quick setting lives in the control center.
                 if (quickSettingsOpen || notificationsShown) {
                     LaunchedEffect(quickSettingsOpen) { onNotificationsOpenChanged(quickSettingsOpen) }
-                    // Laid out in mockup px like the control center (1dp == 1/1920
-                    // of the long screen edge), scaled 1.2x as in 0.2.5.
-                    val dm = context.resources.displayMetrics
-                    androidx.compose.runtime.CompositionLocalProvider(
-                        LocalDensity provides Density(maxOf(dm.widthPixels, dm.heightPixels) / 1920f * 1.2f, 1f)
-                    ) {
+                    // Notifications use the 1920 canvas scale already applied by
+                    // the activity density, including the UI size setting.
+                    run {
                         com.overclocked.launcher.ui.components.NotificationsPanel(
                             accent = accent,
                             onClose = {

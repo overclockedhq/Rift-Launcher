@@ -79,6 +79,7 @@ import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.ui.theme.LocalOverlayChrome
+import androidx.compose.foundation.border
 import com.overclocked.launcher.ui.theme.rememberOverlayChrome
 import com.overclocked.launcher.ui.theme.themedOverlayCard
 import com.overclocked.launcher.services.LauncherNotificationListener
@@ -140,6 +141,8 @@ fun NotificationsPanel(
      * Downloads. The caller closes the panel and navigates.
      */
     onOpenDownloads: () -> Unit = {},
+    /** Paparazzi draws the panel in the test composition instead of a Dialog window. */
+    previewInline: Boolean = false,
 ) {
     val context = LocalContext.current
     val live by LauncherNotificationListener.notifications.collectAsState()
@@ -269,14 +272,7 @@ fun NotificationsPanel(
     // morph, custom scrim and click-outside-to-close are re-expressed
     // inside the Dialog; the animation itself is unchanged.
     // onDismissRequest is only a safety net for a system-driven dismiss.
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false,
-        ),
-    ) {
+    val panelBody: @Composable () -> Unit = {
     androidx.compose.runtime.CompositionLocalProvider(
         com.overclocked.launcher.ui.theme.LocalFocusOutlineReady provides settled,
         LocalOverlayChrome provides overlay,
@@ -329,14 +325,16 @@ fun NotificationsPanel(
         val cb = containerBounds
         val pillNow = anchor?.bounds?.takeIf { cb != null }?.translate(-cb!!.left, -cb.top)
         val rootW = constraints.maxWidth.toFloat()
-        val fit = minOf(constraints.maxWidth / 1920f, constraints.maxHeight / 1080f)
+        val config = androidx.compose.ui.platform.LocalConfiguration.current
+        val fit = minOf(config.screenWidthDp / 1920f, config.screenHeightDp / 1080f)
+        fun px(v: Float) = (v * fit).dp
         val topPad = pillNow?.let { with(density) { it.top.coerceAtLeast(0f).toDp() } } ?: 14.dp
         val endPad = pillNow?.let { with(density) { (rootW - it.right).coerceAtLeast(0f).toDp() } } ?: 22.dp
         Column(
             Modifier
                 .align(Alignment.Center)
-                .width(with(density) { (constraints.maxWidth * 1640f / 1920f).toDp() })
-                .height(with(density) { (constraints.maxHeight * 840f / 1080f).toDp() })
+                .width(px(1640f))
+                .height(px(840f))
                 .graphicsLayer {
                     val t = anim.value
                     translationY = -24f * fit * (1f - t)
@@ -354,19 +352,22 @@ fun NotificationsPanel(
                     val glowColor = if (overlay.themed) overlay.themeAccent else accent
                     drawGlowRoundRect(r, rad, glowColor.copy(alpha = androidx.compose.ui.util.lerp(0.32f, 0.18f, t)), androidx.compose.ui.util.lerp(14.dp.toPx(), 40.dp.toPx(), t))
                 }
-                .clip(RoundedCornerShape((28f * fit).dp))
+                .clip(RoundedCornerShape(px(28f)))
                 .drawBehind {
-                    val t = anim.value
-                    val (r, rad) = morphRect(t, size.width, size.height)
-                    val cr = androidx.compose.ui.geometry.CornerRadius(rad)
-                    val fill = if (overlay.themed) overlay.panelFill else androidx.compose.ui.graphics.lerp(GlassFill, Color(0xCC121116), t)
-                    val wash = if (overlay.themed) overlay.themeAccent else accent
-                    val stroke = if (overlay.themed) overlay.border else accent.copy(alpha = androidx.compose.ui.util.lerp(0.55f, 0.38f, t))
-                    drawRoundRect(fill, r.topLeft, r.size, cr)
-                    drawRect(Brush.radialGradient(listOf(wash.copy(alpha = 0.20f * t), Color.Transparent), Offset(0f, 0f), size.width * 0.9f))
+                    val t = anim.value.coerceIn(0f, 1f)
+                    val cr = androidx.compose.ui.geometry.CornerRadius(28f * fit)
+                    drawRoundRect(Color(0xF7121116), cornerRadius = cr)
+                    drawRect(
+                        Brush.radialGradient(
+                            listOf(accent.copy(alpha = 0.10f * t), Color.Transparent),
+                            Offset(size.width * 0.5f, 0f),
+                            size.width * 0.47f,
+                        ),
+                    )
                     drawRoundRect(
-                        stroke, r.topLeft, r.size, cr,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke((if (overlay.themed) overlay.borderWidth else 1.dp).toPx())
+                        Color.White.copy(alpha = 0.12f),
+                        cornerRadius = cr,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()),
                     )
                 }
                 // B65: tap absorber only — NOT the theme clickable
@@ -386,27 +387,38 @@ fun NotificationsPanel(
                 // itself (isFocused) — the watcher below uses both
                 // to decide whether to re-place focus.
                 .onFocusChanged { panelHasFocus = it.hasFocus; containerFocused = it.isFocused }
-                .padding(start = 26.dp, end = 24.dp, top = 16.dp, bottom = 10.dp)
+                .padding(start = px(48f), end = px(48f), top = px(28f), bottom = px(16f))
         ) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.Top) {
-                Column(
-                    Modifier.weight(1f).graphicsLayer {
-                        val a = stage(anim.value, 0.30f, 0.75f)
-                        alpha = a; translationY = (1f - a) * 14.dp.toPx()
-                    }
-                ) {
+            Row(
+                Modifier.fillMaxWidth().height(px(96f)).graphicsLayer {
+                    val a = stage(anim.value, 0.18f, 0.75f)
+                    alpha = a
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        if (overlay.themed) overlay.notesTitle else "Notifications",
-                        style = if (overlay.themed && overlay.monoTitles) mono(20f, 800, overlay.ink)
-                        else riftTitle(22f, 800, if (overlay.themed) overlay.ink else Cc.Ink, 1.1f),
+                        "Notifications",
+                        style = riftTitle(44f * canvasScale(), 600, Cc.Ink, 1.14f),
                     )
-                    Spacer(Modifier.height(2.dp))
-                    Text("Opened with ${controllerKeyName("R2", LocalControllerType.current)}. Press ${controllerKeyName("R2", LocalControllerType.current)} or ${controllerKeyName("B", LocalControllerType.current)} to close.", style = sans(11.5f, 600, if (overlay.themed) overlay.muted else Cc.Muted))
+                    Spacer(Modifier.height(px(6f)))
+                    Text(
+                        "Opened with ${controllerKeyName("R2", LocalControllerType.current)}. Press ${controllerKeyName("R2", LocalControllerType.current)} or ${controllerKeyName("B", LocalControllerType.current)} to close.",
+                        style = sans(17f * canvasScale(), 500, Color(0xFF8F8D99)),
+                    )
                 }
-                // B63: the status pill is gone from this header (see
-                // the note at the bottom of the dialog) — the title
-                // takes the full width now, and the panel still docks
-                // to the pill's corner (topPad / endPad above).
+                Text("${notes.size} active", style = mono(14f * canvasScale(), 500, Color(0xFF8F8D99), 0.09f))
+                Spacer(Modifier.width(px(28f)))
+                Text(
+                    "Clear all",
+                    style = sans(20f * canvasScale(), 600, if (notes.isEmpty()) accent.copy(alpha = 0.35f) else accent),
+                    modifier = Modifier
+                        .ccClick(8.dp) {
+                            LauncherNotificationListener.clearAllNotifications()
+                            panelScope.launch { UpdateAlerts.clearAll(context) }
+                        }
+                        .padding(vertical = px(8f)),
+                )
             }
             Column(
                 Modifier.fillMaxWidth().weight(1f).graphicsLayer {
@@ -430,15 +442,6 @@ fun NotificationsPanel(
                     android.util.Log.d("RiftNotifScroll", "first=$first total=$total viewportH=$viewport alerts=${updateAlerts.size} notes=${notes.size}")
                 }
             }
-            if (granted && notes.isNotEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Kicker("${notes.size} active", accent, modifier = Modifier.weight(1f))
-                    Text(
-                        if (overlay.themed) overlay.notesFooterClear else "Clear all", style = sans(12.5f, 700, if (overlay.themed) overlay.themeAccent else accent),
-                        modifier = Modifier.padding(bottom = 8.dp).ccClick(8.dp) { LauncherNotificationListener.clearAllNotifications() }.padding(4.dp),
-                    )
-                }
-            }
             val groups = notes.groupBy { it.packageName }
             // B65: first-row identity computed, not a mutated
             // `var first` — LazyColumn item lambdas re-run on
@@ -450,7 +453,6 @@ fun NotificationsPanel(
             LazyColumn(
                 Modifier.fillMaxWidth().weight(1f),
                 state = listState,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 scrapeItem?.let { item ->
                     item(key = "scrape") {
@@ -519,8 +521,8 @@ fun NotificationsPanel(
                                         CcIcon(CcIcons.Bell, Cc.Muted, 20.dp)
                                     }
                                     Spacer(Modifier.height(10.dp))
-                                    Text("You're all caught up", style = riftTitle(15f, 800))
-                                    Text("New notifications will show up here.", style = sans(12f, 600, Cc.Muted))
+                                    Text("You're all caught up", style = riftTitle(38f * canvasScale(), 500))
+                                    Text("No active notifications.", style = sans(18f * canvasScale(), 500, Color(0xFF8F8D99)))
                                 }
                             }
                         }
@@ -530,7 +532,15 @@ fun NotificationsPanel(
                         item(key = "h$pkg") {
                             // Compact group label (Dec 15 mockup):
                             // slim uppercase app name, was 19sp.
-                            Text(appLabel(context, pkg).uppercase(), style = riftTitle(13f, 800, Cc.Ink), modifier = Modifier.padding(top = 4.dp))
+                            Row(
+                                Modifier.fillMaxWidth().height(px(38f)),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(appLabel(context, pkg).uppercase(), style = mono(14f * canvasScale(), 500, Color(0xFFC9C6D1), 0.09f))
+                                Spacer(Modifier.width(px(12f)))
+                                Text("${list.size}", style = mono(14f * canvasScale(), 500, Color(0xFF8F8D99), 0.09f))
+                            }
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Cc.Line))
                         }
                         items(list, key = { it.key.ifBlank { it.packageName + it.postedMs } }) { n ->
                             val mod = if (n.key.ifBlank { n.packageName + n.postedMs } == firstNoteKey) Modifier.focusRequester(firstRowFocus) else Modifier
@@ -543,16 +553,22 @@ fun NotificationsPanel(
             Column(
                 Modifier.graphicsLayer { alpha = stage(anim.value, 0.60f, 1f) }
             ) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(px(12f)))
             Row(
-                Modifier.fillMaxWidth().drawBehind { drawLine(Cc.Line, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }.padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
+                Modifier.fillMaxWidth().height(px(66f)).drawBehind { drawLine(Cc.Line, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) },
+                horizontalArrangement = Arrangement.spacedBy(px(22f)), verticalAlignment = Alignment.CenterVertically,
             ) {
-                listOf(Triple("A", Cc.Ok, "Open"), Triple("X", Cc.Blue, "Dismiss"), Triple("Y", Cc.Warn, "Clear all"), Triple("B", Cc.Bad, "Close")).forEach { (g, c, l) ->
+                listOf(Triple("A", Cc.Ok, "Open"), Triple("X", Color(0xFF6F9DF2), "Dismiss"), Triple("Y", Color(0xFFE5C15B), "Clear all"), Triple("B", accent, "Close")).forEach { (g, c, l) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Glyph(g, c); Spacer(Modifier.width(6.dp)); Text(l.uppercase(), style = mono(11f, 600, Cc.Muted, 0.1f))
+                        Box(Modifier.size(px(28f)).border(px(1.5f), c, CircleShape), contentAlignment = Alignment.Center) {
+                            Text(g, style = sans(14f * canvasScale(), 500, c))
+                        }
+                        Spacer(Modifier.width(px(10f)))
+                        Text(l.uppercase(), style = mono(13f * canvasScale(), 500, Color(0xFFB7B4C1), 0.07f))
                     }
                 }
+                Spacer(Modifier.weight(1f))
+                Text("R2 CLOSE", style = mono(13f * canvasScale(), 500, Color(0xFF8F8D99), 0.09f))
             }
             }
         }
@@ -570,7 +586,21 @@ fun NotificationsPanel(
     }
     }
     }
-    } // Dialog
+    }
+    if (previewInline) {
+        panelBody()
+    } else {
+        Dialog(
+            onDismissRequest = onClose,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+            ),
+        ) {
+            Box(Modifier.fillMaxSize()) { panelBody() }
+        }
+    }
     // B65: focus watcher (replaces the B64 one-shot 120ms retry).
     // The one-shot retry lost races Chris hit Dec 11: the first row
     // not composed yet when it fired, or the focused row leaving
@@ -699,44 +729,56 @@ private fun UpdateAlertRow(
 
 @Composable
 private fun NoteRow(n: PostedNotification, accent: Color, modifier: Modifier, onOpen: () -> Unit, onDismiss: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val compact = n.text.isBlank()
+    val fit = canvasScale()
+    fun px(v: Float) = (v * fit).dp
     Row(
         modifier.fillMaxWidth()
-            .background(Color.Transparent)
+            .height(if (compact) px(66f) else px(80f))
+            .background(
+                if (focused) Brush.horizontalGradient(listOf(accent.copy(alpha = 0.16f), accent.copy(alpha = 0.035f)))
+                else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)),
+            )
+            .drawBehind {
+                if (focused) {
+                    drawRect(accent, topLeft = Offset(0f, 12f * fit), size = androidx.compose.ui.geometry.Size(3f * fit, size.height - 24f * fit))
+                }
+                drawLine(Cc.Line, Offset(0f, size.height), Offset(size.width, size.height), 1f)
+            }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
-                    // Chris, Dec 12: A on a focused notification must
-                    // OPEN it (fire its content intent), not just
-                    // close the panel. Handled explicitly here so A
-                    // can never fall through to a panel-level close.
                     Key.ButtonA, Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> { onOpen(); true }
                     Key.ButtonX -> { onDismiss(); true }
                     else -> false
                 }
             }
-            .ccClick(14.dp, onClick = onOpen)
-            .padding(horizontal = 11.dp, vertical = 7.dp),
+            .ccClick(0.dp, onClick = onOpen)
+            .padding(start = px(20f), end = px(12f)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(26.dp).background(Cc.Card2, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-            CcIcon(CcIcons.Bell, accent, 13.dp)
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            // Dec 15 compact pass (Chris-approved mockup): title
-            // 15.5sp semibold, body 12.5sp one line — five
-            // notifications visible in the same sheet. (Supersedes
-            // the v0.4.3 +25% sizing.)
-            Text(n.title.ifBlank { "Notification" }, style = riftTitle(15.5f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (n.text.isNotBlank()) Text(n.text, style = sans(12.5f, 400, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Spacer(Modifier.width(8.dp))
-        Text(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(n.postedMs)), style = mono(11f, 600, Cc.Muted))
-        Spacer(Modifier.width(8.dp))
         Box(
-            Modifier.size(24.dp).focusProperties { canFocus = false }.ccClick(onClick = onDismiss),
+            Modifier
+                .size(px(40f))
+                .graphicsLayer { val s = if (focused) 1.06f else 1f; scaleX = s; scaleY = s }
+                .background(accent.copy(alpha = if (focused) 0.18f else 0.10f), RoundedCornerShape(px(8f))),
             contentAlignment = Alignment.Center,
-        ) { Text("×", style = sans(16f, 500, Cc.Muted)) }
+        ) {
+            CcIcon(CcIcons.Bell, if (n.packageName.contains("discord")) Color(0xFF9299F5) else accent, px(24f))
+        }
+        Spacer(Modifier.width(px(20f)))
+        Column(Modifier.weight(1f)) {
+            Text(n.title.ifBlank { "Notification" }, style = riftTitle(24f * fit, 500), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (n.text.isNotBlank()) Text(n.text, style = sans(17f * fit, 400, Color(0xFF8F8D99)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(px(12f)))
+        Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(n.postedMs)), style = mono(15f * fit, 400, Color(0xFF8F8D99)))
+        Box(
+            Modifier.width(px(44f)).height(px(52f)).focusProperties { canFocus = false }.graphicsLayer { alpha = if (focused) 1f else 0f }.ccClick(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) { Text("×", style = sans(21f * fit, 400, Color(0xFF8F8D99))) }
     }
 }
 

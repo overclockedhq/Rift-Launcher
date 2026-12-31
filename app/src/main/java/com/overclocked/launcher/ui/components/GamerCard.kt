@@ -406,6 +406,9 @@ fun GamerCardExpanded(
     remoteError: String? = null,
     embedded: Boolean = false,
     panelFocus: FocusRequester? = null,
+    preview: GamerCardPreviewData? = null,
+    previewSettled: Boolean = false,
+    previewFocus: Int = -1,
 ) {
     if (LocalActivityResultRegistryOwner.current != null) {
         GamerCardExpandedWithPickers(
@@ -417,6 +420,9 @@ fun GamerCardExpanded(
             remoteError = remoteError,
             embedded = embedded,
             panelFocus = panelFocus,
+            preview = preview,
+            previewSettled = previewSettled,
+            previewFocus = previewFocus,
         )
     } else {
         GamerCardExpandedBody(
@@ -429,6 +435,9 @@ fun GamerCardExpanded(
             embedded = embedded,
             panelFocus = panelFocus,
             launchPicker = null,
+            preview = preview,
+            previewSettled = previewSettled,
+            previewFocus = previewFocus,
         )
     }
 }
@@ -443,6 +452,9 @@ private fun GamerCardExpandedWithPickers(
     remoteError: String?,
     embedded: Boolean,
     panelFocus: FocusRequester?,
+    preview: GamerCardPreviewData?,
+    previewSettled: Boolean,
+    previewFocus: Int,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -477,6 +489,9 @@ private fun GamerCardExpandedWithPickers(
                 fallbackPicker.launch("image/*")
             }
         },
+        preview = preview,
+        previewSettled = previewSettled,
+        previewFocus = previewFocus,
     )
 }
 
@@ -491,6 +506,9 @@ private fun GamerCardExpandedBody(
     embedded: Boolean,
     panelFocus: FocusRequester?,
     launchPicker: (() -> Unit)?,
+    preview: GamerCardPreviewData? = null,
+    previewSettled: Boolean = false,
+    previewFocus: Int = -1,
 ) {
     val context = LocalContext.current
     val model = rememberGamerCardModel(context)
@@ -565,201 +583,57 @@ private fun GamerCardExpandedBody(
         }
     }
 
-    val cardModifier = if (embedded) {
-        Modifier
-            .fillMaxSize()
-            .then(if (panelFocus != null) Modifier.focusRequester(panelFocus).focusable() else Modifier)
-            .padding(4.dp)
-            .verticalScroll(rememberScrollState())
-    } else {
-        Modifier
-            .width(820.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(Color(0xF7121116))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(28.dp))
-            .clickable { }
-            .padding(22.dp)
-            .verticalScroll(rememberScrollState())
-    }
-
-    Box(
-        Modifier
-            .fillMaxSize()
-            .then(if (embedded) Modifier else Modifier.background(Color(0xCC08070C)).clickable(onClick = onClose)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(cardModifier) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box {
-                    GamerCardAvatar(
-                        name = shownName,
-                        avatarPath = if (viewingRemote) null else model.profile.avatarPath,
-                        avatarRevision = model.profile.avatarRevision,
-                        avatarUrl = remoteCard?.avatarUrl ?: model.remoteAvatarUrl,
-                        accent = accent,
-                        size = 84.dp,
-                    )
-                    if (!viewingRemote) {
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(accent)
-                                .clickable { editing = !editing },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("E", style = sans(12f, 800, Color.White))
-                        }
-                    }
-                }
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("GAMER CARD", style = mono(11f, 700, accent, 0.14f))
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        shownName,
-                        style = riftTitle(28f, 800, Cc.Ink, 1.05f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (shownMotto.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(shownMotto, style = sans(14f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(deviceLine, style = sans(13f, 600, Cc.Faint))
-                    if (remoteLoading) {
-                        Spacer(Modifier.height(4.dp))
-                        Text("Loading Gamer Card", style = sans(12f, 600, Cc.Muted))
-                    }
-                    if (!remoteError.isNullOrBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(remoteError, style = sans(12f, 600, Cc.Muted))
-                    }
-                }
-                // Close lives in the footer. The header pill is removed.
-            }
-
-            if (editing && !viewingRemote) {
-                Spacer(Modifier.height(16.dp))
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Cc.Card)
-                        .padding(14.dp),
-                ) {
-                    Text("Edit profile", style = sans(14f, 800, Cc.Ink))
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = nameDraft,
-                        onValueChange = { nameDraft = it.take(24) },
-                        label = { Text("Gamertag") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors(accent),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = mottoDraft,
-                        onValueChange = { mottoDraft = it.replace('\n', ' ').take(80) },
-                        label = { Text("Motto (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors(accent),
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        EditChip("Save", accent, filled = true) {
-                            runCatching { GamerCardStore.setDisplayName(context, nameDraft) }
-                            runCatching { GamerCardStore.setMotto(context, mottoDraft) }
-                            editing = false
-                        }
-                        EditChip("Change photo", accent) { pickAvatar() }
-                        if (model.profile.avatarPath != null) {
-                            EditChip("Reset avatar", accent) { runCatching { GamerCardStore.clearAvatar(context) } }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-            Text("LIVE STATS", style = mono(11f, 700, accent, 0.14f))
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatTile(
-                    label = "Rift Score",
-                    value = "%,d".format(java.util.Locale.US, shownScore),
-                    detail = if (viewingRemote || model.usingMerged) {
-                        "$shownGames games"
-                    } else {
-                        "${model.stats.milestonesUnlocked} milestones, $shownGames games"
-                    },
-                    accent = accent,
-                    modifier = Modifier.weight(1f),
-                )
-                StatTile(
-                    label = "RetroAchievements",
-                    value = if (shownRaLinked) {
-                        "%,d".format(java.util.Locale.US, shownRaPoints)
-                    } else {
-                        "Not linked"
-                    },
-                    detail = if (shownRaLinked) {
-                        shownRaUser ?: "Linked"
-                    } else {
-                        "Tap to open Accounts"
-                    },
-                    accent = accent,
-                    modifier = Modifier.weight(1f),
-                    onClick = if (shownRaLinked || viewingRemote) null else ({ openAccounts() }),
-                )
-                StatTile(
-                    label = "Retroshelf",
-                    value = if (model.usingMerged || viewingRemote || model.stats.retroshelfLinked) {
-                        GamerCardStats.formatPlaytime(shownRetroMinutes)
-                    } else {
-                        "Not linked"
-                    },
-                    detail = if (model.stats.retroshelfLinked && !model.usingMerged && !viewingRemote) {
-                        "${model.stats.sessionCount} sessions"
-                    } else {
-                        GamerCardStats.formatPlaytime(shownPlayMinutes) + " tracked"
-                    },
-                    accent = accent,
-                    modifier = Modifier.weight(1f),
-                    onClick = if (model.stats.retroshelfLinked || viewingRemote || model.usingMerged) null else ({ openAccounts() }),
-                )
-            }
-
-            Spacer(Modifier.height(18.dp))
-            Text("RECENTLY PLAYED", style = mono(11f, 700, accent, 0.14f))
-            Spacer(Modifier.height(8.dp))
-            if (shownRecent.isEmpty()) {
-                Text("No recent sessions yet.", style = sans(13f, 600, Cc.Muted))
-            } else {
-                val shown = shownRecent.take(6)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    shown.forEach { game ->
-                        RecentCover(game = game, accent = accent, modifier = Modifier.weight(1f))
-                    }
-                    repeat((4 - shown.size).coerceAtLeast(0)) {
-                        Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-            if (!viewingRemote && !model.ochqLinked) {
-                Spacer(Modifier.height(16.dp))
-                UnlinkedOchqSection(accent = accent)
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(
-                if (embedded) "B or Back returns to Control Center." else "B or Back closes this card.",
-                style = sans(12f, 600, Cc.Faint),
-            )
-        }
-    }
+    val previewRecent = preview?.recent
+    val raLinkedNow = preview != null || shownRaLinked
+    GamerCardRedesign(
+        accent = accent,
+        name = preview?.name ?: shownName,
+        motto = preview?.motto ?: shownMotto,
+        syncLine = preview?.syncLine ?: deviceLine,
+        score = preview?.score ?: shownScore,
+        games = preview?.games ?: shownGames,
+        raValue = preview?.raValue ?: if (shownRaLinked) "%,d".format(java.util.Locale.US, shownRaPoints) else "Not linked",
+        raDetail = preview?.raDetail ?: if (shownRaLinked) (shownRaUser ?: "Linked") else "Open Accounts",
+        retroValue = preview?.retroValue ?: if (shownRetroMinutes < 60) shownRetroMinutes.toString() else GamerCardStats.formatPlaytime(shownRetroMinutes),
+        retroUnit = preview?.retroUnit ?: if (shownRetroMinutes < 60) "m" else null,
+        retroDetail = preview?.retroDetail ?: if (model.stats.retroshelfLinked && !model.usingMerged && !viewingRemote) {
+            "${model.stats.sessionCount} sessions"
+        } else {
+            GamerCardStats.formatPlaytime(shownPlayMinutes) + " tracked"
+        },
+        recent = previewRecent ?: shownRecent,
+        avatarPath = if (viewingRemote || preview != null) null else model.profile.avatarPath,
+        avatarRevision = model.profile.avatarRevision,
+        avatarUrl = if (preview != null) null else remoteCard?.avatarUrl ?: model.remoteAvatarUrl,
+        viewingRemote = viewingRemote,
+        remoteLoading = remoteLoading,
+        remoteError = remoteError,
+        editing = editing,
+        nameDraft = nameDraft,
+        mottoDraft = mottoDraft,
+        onNameDraft = { nameDraft = it },
+        onMottoDraft = { mottoDraft = it },
+        onToggleEdit = { editing = !editing },
+        onSaveEdit = {
+            runCatching { GamerCardStore.setDisplayName(context, nameDraft) }
+            runCatching { GamerCardStore.setMotto(context, mottoDraft) }
+            editing = false
+        },
+        onCancelEdit = { editing = false },
+        onPickAvatar = { pickAvatar() },
+        onResetAvatar = { runCatching { GamerCardStore.clearAvatar(context) } },
+        canResetAvatar = model.profile.avatarPath != null,
+        onRaClick = if (raLinkedNow || viewingRemote) null else ({ openAccounts() }),
+        onRetroClick = if (preview != null || model.stats.retroshelfLinked || viewingRemote || model.usingMerged) null else ({ openAccounts() }),
+        unlinkedAccounts = if (!viewingRemote && !model.ochqLinked && preview == null) {
+            { UnlinkedOchqSection(accent = accent) }
+        } else null,
+        onClose = onClose,
+        embedded = embedded,
+        panelFocus = panelFocus,
+        previewSettled = previewSettled,
+        previewFocus = previewFocus,
+    )
 }
 
 @Composable

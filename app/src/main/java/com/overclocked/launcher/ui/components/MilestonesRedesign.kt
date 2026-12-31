@@ -299,17 +299,47 @@ internal fun MilestonesRedesign(
                         val pool = if (section == MsSection.ACCOUNT) {
                             states.filter { it.def.category != Milestones.Category.PER_GAME }
                         } else states
+                        if (section == MsSection.ACCOUNT) {
+                            Row(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                                Column(Modifier.width(canvasPx(380f)).padding(end = canvasPx(44f))) {
+                                    Text("ACROSS YOUR ENTIRE LIBRARY", style = redesignMono(14f, 600, accent))
+                                    Text("Across all your games.", style = redesignTitle(34f, 600))
+                                    Spacer(Modifier.height(canvasPx(12f)))
+                                    Text("Account milestones track your habits and library across all consoles. They connect to your Overclocked HQ account.", style = redesignBody(18f, 500, RedesignMuted))
+                                    Spacer(Modifier.height(canvasPx(24f)))
+                                    Text("%,d".format(points), style = redesignTitle(48f, 600))
+                                    Text("Rift points", style = redesignBody(18f, 500, RedesignMuted))
+                                    Spacer(Modifier.height(canvasPx(16f)))
+                                    Text("Honest by design", style = redesignMono(14f, 600, RedesignSecondary))
+                                    Text("Milestones use only what Rift tracks: playtime, sessions, days played, beaten flags, favorites, playlists, and your library. Rift cannot see inside a game. Earned badges stay earned.", style = redesignBody(17f, 500, RedesignMuted))
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    RedesignUnderlineTabs(Milestones.Tier.entries.map { it.label }, tier.ordinal, { tier = Milestones.Tier.entries[it] }, fontPx = 19f)
+                                    Spacer(Modifier.height(canvasPx(12f)))
+                                    val shownAccount = pool.filter { it.def.tier == tier }
+                                    shownAccount.chunked(2).forEachIndexed { rowIndex, pair ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
+                                            pair.forEachIndexed { col, state ->
+                                                Box(Modifier.weight(1f)) { MilestoneRow(state, if (rowIndex == 0 && col == 0) firstFocus else null) }
+                                            }
+                                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
                         RedesignUnderlineTabs(Milestones.Tier.entries.map { it.label }, tier.ordinal, { tier = Milestones.Tier.entries[it] }, fontPx = 16f)
                         Spacer(Modifier.height(canvasPx(12f)))
                         val shown = pool.filter { it.def.tier == tier }
                         if (shown.isEmpty()) Text("No milestones in this group.", style = redesignBody(18f, 500, RedesignMuted))
-                        shown.chunked(2).forEachIndexed { rowIndex, pair ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
-                                pair.forEachIndexed { col, state ->
+                        shown.chunked(3).forEachIndexed { rowIndex, triple ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(22f))) {
+                                triple.forEachIndexed { col, state ->
                                     Box(Modifier.weight(1f)) { MilestoneRow(state, if (rowIndex == 0 && col == 0) firstFocus else null) }
                                 }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                repeat(3 - triple.size) { Spacer(Modifier.weight(1f)) }
                             }
+                        }
                         }
                         Spacer(Modifier.height(canvasPx(12f)))
                         Text(
@@ -503,14 +533,22 @@ private fun MilestoneDetail(
         }
         Row(Modifier.fillMaxSize()) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (art != null) androidx.compose.foundation.Image(art, title, Modifier.size(canvasPx(120f), canvasPx(68f)).clip(RoundedCornerShape(canvasPx(8f))), contentScale = ContentScale.Crop)
-                    Spacer(Modifier.width(canvasPx(16f)))
+                Row(Modifier.fillMaxWidth().height(canvasPx(200f)), verticalAlignment = Alignment.CenterVertically) {
+                    if (art != null) androidx.compose.foundation.Image(art, title, Modifier.size(canvasPx(330f), canvasPx(180f)).clip(RoundedCornerShape(canvasPx(16f))), contentScale = ContentScale.Crop)
+                    Spacer(Modifier.width(canvasPx(34f)))
                     Column(Modifier.weight(1f)) {
-                        Text(title, style = redesignTitle(28f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${states.count { it.unlocked }}/${states.size} milestones earned", style = redesignBody(15f, 500, RedesignMuted))
+                        Text("Your games", style = redesignBody(17f, 600, RedesignMuted))
+                        Text(title, style = redesignTitle(44f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(canvasPx(18f)))
+                        Text("${states.count { it.unlocked }} / ${states.size} milestones earned", style = redesignBody(18f, 500, RedesignMuted))
                     }
-                    ProgressRing(Milestones.percentOf(states), sizePx = 72f)
+                    ProgressRing(Milestones.percentOf(states), sizePx = 116f)
+                    Spacer(Modifier.width(canvasPx(18f)))
+                    Column {
+                        Text("${states.count { it.unlocked }} / ${states.size}", style = redesignTitle(44f, 600))
+                        Text("milestones earned", style = redesignBody(18f, 500, RedesignMuted))
+                        Text("${states.filter { it.unlocked }.sumOf { it.def.points }} / ${states.sumOf { it.def.points }} pts", style = redesignBody(16f, 600, LocalAccentColor.current))
+                    }
                 }
                 Spacer(Modifier.height(canvasPx(12f)))
                 RedesignUnderlineTabs(listOf("All ${states.size}", "Earned ${states.count { it.unlocked }}", "Locked ${states.count { !it.unlocked }}"), filter, onFilter, fontPx = 16f)
