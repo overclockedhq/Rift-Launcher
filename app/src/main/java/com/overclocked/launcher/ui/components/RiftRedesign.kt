@@ -84,19 +84,23 @@ internal fun redesignMono(px: Float, weight: Int = 600, color: Color = RedesignM
         letterSpacing = androidx.compose.ui.unit.TextUnit(canvasPx(1.4f).value, androidx.compose.ui.unit.TextUnitType.Sp),
     )
 
-internal val GamesTopTabs = listOf("Games", "Milestones", "Achievements", "Console", "List", "Cover Flow", "Playlists")
+internal val GamesSectionTabs = listOf("Games", "Milestones", "Achievements")
+internal val GamesViewTabs = listOf("Console", "List", "Cover Flow", "Playlists")
 
 @Composable
 internal fun GamesTopBar(
-    selected: Int,
-    onSelect: (Int) -> Unit,
+    section: Int,
+    view: Int,
+    viewsDimmed: Boolean,
+    onSection: (Int) -> Unit,
+    onView: (Int) -> Unit,
     focusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalAccentColor.current
     val reduce = LocalReduceEffects.current
     val positions = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
-    val target = positions[selected]
+    val target = positions[view.coerceIn(0, GamesViewTabs.lastIndex)]
     val underlineX by animateDpAsState(
         targetValue = target?.first?.let { with(androidx.compose.ui.platform.LocalDensity.current) { it.toDp() } } ?: 0.dp,
         animationSpec = tween(if (reduce) 0 else 300, easing = RedesignEase),
@@ -106,6 +110,11 @@ internal fun GamesTopBar(
         targetValue = target?.second?.let { with(androidx.compose.ui.platform.LocalDensity.current) { it.toDp() } } ?: 0.dp,
         animationSpec = tween(if (reduce) 0 else 300, easing = RedesignEase),
         label = "games-tab-w",
+    )
+    val underlineAlpha by animateFloatAsState(
+        targetValue = if (viewsDimmed) 0.38f else 1f,
+        animationSpec = tween(if (reduce) 0 else 180),
+        label = "games-tab-dim",
     )
     Column(
         modifier
@@ -117,19 +126,37 @@ internal fun GamesTopBar(
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Box {
                 Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(38f)), verticalAlignment = Alignment.CenterVertically) {
-                    GamesTopTabs.forEachIndexed { index, label ->
-                        val on = index == selected
-                        val color by animateFloatAsState(if (on) 1f else 0f, tween(if (reduce) 0 else 180), label = "tab-color")
+                    GamesSectionTabs.forEachIndexed { index, label ->
+                        val on = index == section
+                        val color by animateFloatAsState(if (on) 1f else 0f, tween(if (reduce) 0 else 180), label = "section-color")
                         Text(
                             label,
                             style = redesignTitle(27f, 600, androidx.compose.ui.graphics.lerp(RedesignTabIdle, RedesignText, color)),
                             maxLines = 1,
                             modifier = Modifier
-                                .then(if (index == selected && focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                                .then(if (index == section && focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                                .clickable { onSection(index) }
+                                .padding(bottom = canvasPx(8f)),
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .width(canvasPx(1.5f))
+                            .height(canvasPx(22f))
+                            .background(Color.White.copy(alpha = 0.22f)),
+                    )
+                    GamesViewTabs.forEachIndexed { index, label ->
+                        val on = index == view && !viewsDimmed
+                        val color by animateFloatAsState(if (on) 1f else 0f, tween(if (reduce) 0 else 180), label = "view-color")
+                        Text(
+                            label,
+                            style = redesignTitle(27f, 600, androidx.compose.ui.graphics.lerp(RedesignTabIdle, RedesignText, color)),
+                            maxLines = 1,
+                            modifier = Modifier
                                 .onGloballyPositioned { coords ->
                                     positions[index] = coords.positionInParent().x to coords.size.width.toFloat()
                                 }
-                                .clickable { onSelect(index) }
+                                .clickable { onView(index) }
                                 .padding(bottom = canvasPx(8f)),
                         )
                     }
@@ -140,6 +167,7 @@ internal fun GamesTopBar(
                         .offset(x = underlineX)
                         .width(underlineW)
                         .height(canvasPx(3f))
+                        .graphicsLayer { alpha = underlineAlpha }
                         .background(accent, RoundedCornerShape(canvasPx(3f))),
                 )
             }

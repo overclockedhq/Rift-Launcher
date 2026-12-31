@@ -559,15 +559,18 @@ fun CoverFlowLibrary(
         val captionPx = with(density) { 58.dp.toPx() }
         val areaH = (hPx - captionPx).coerceAtLeast(with(density) { 160.dp.toPx() })
         // Cover + its reflection fit the area; the cover never takes more than ~40% of the width.
-        val coverScale = min(wPx / 1920f, hPx / 1080f).coerceAtLeast(0.35f)
-        val coverW = 380f * coverScale
-        val coverH = 532f * coverScale
+        // Mockup covers are 380x532 on a 1920x1080 canvas. Size from the
+        // laid-out area so a handheld still gets the same share of the screen
+        // even when pixel density would otherwise shrink the carousel.
+        val coverH = (areaH * 0.72f).coerceIn(hPx * 0.42f, hPx * 0.62f)
+        val coverW = coverH * (380f / 532f)
+        val coverScale = coverH / 532f
         val geo = CfGeo(
             cx = wPx / 2f,
-            top = (34f * coverScale).coerceAtLeast(0f),
+            top = (18f * coverScale).coerceAtLeast(0f),
             coverW = coverW, coverH = coverH,
-            firstOffset = 375f * coverScale,
-            sideStep = 139f * coverScale,
+            firstOffset = coverW * (375f / 380f),
+            sideStep = coverW * (139f / 380f),
             reflH = coverH * 0.18f
         )
         // 0.5.6 transition fix: opening a detail makes LibraryScreen
@@ -758,14 +761,14 @@ fun CoverFlowLibrary(
                 ) { title ->
                     Text(
                         title,
-                        style = riftTitle(18f, 800, OverclockedColors.TextPrimary),
+                        style = riftTitle(28f, 800, OverclockedColors.TextPrimary),
                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
                     )
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     "${game.system.label.uppercase()}  ·  ${centered + 1} / ${games.size}",
-                    style = mono(10.5f, 500, OverclockedColors.TextMuted, spacingEm = 0.08f),
+                    style = mono(13f, 500, OverclockedColors.TextMuted, spacingEm = 0.08f),
                     maxLines = 1
                 )
                 Spacer(Modifier.height(6.dp))

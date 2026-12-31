@@ -541,12 +541,22 @@ fun LibraryScreen(
     // v0.4.5 (wave 1): the All Games tab has two pages inside it —
     // Games and Milestones — switched by the top bar or a swipe.
     var subTab by remember { mutableStateOf(LibrarySubTab.GAMES) }
-    var gamesTopTab by remember { mutableStateOf(0) }
+    val gamesSection = when (subTab) {
+        LibrarySubTab.MILESTONES -> 1
+        LibrarySubTab.ACHIEVEMENTS -> 2
+        else -> 0
+    }
     // 0.5.6 library polish (option B): Playlists is a third Games
     // view next to Console / Cover Flow. It is a local view flag,
     // not a persisted GamesViewMode — Console/Cover Flow keep
     // their stored mode underneath.
     var playlistsView by remember { mutableStateOf(false) }
+    val gamesView = when {
+        playlistsView -> 3
+        libraryViewMode == GamesViewMode.LIST -> 1
+        libraryViewMode == GamesViewMode.COVER_FLOW -> 2
+        else -> 0
+    }
     LaunchedEffect(subTab) { onSubTabChanged(subTab) }
     LaunchedEffect(playlistsView) { onPlaylistsViewChanged(playlistsView) }
     // 0.5.6: honor a widget's request to land on a sub-tab,
@@ -749,10 +759,9 @@ fun LibraryScreen(
     // Console Shelf picker replaces the console tile grid whenever
     // consoles have games; every other state keeps the grid.
     val pickerActive = subTab == LibrarySubTab.GAMES && !playlistsView &&
-        libraryViewMode == GamesViewMode.GRID && systemsWithGames.isNotEmpty() &&
-        (!isGlassTheme(LocalRiftTheme.current) || gamesTopTab == 3)
-    val allGamesActive = isGlassTheme(LocalRiftTheme.current) && subTab == LibrarySubTab.GAMES &&
-        !playlistsView && libraryViewMode == GamesViewMode.GRID && gamesTopTab == 0 && games.isNotEmpty()
+        libraryViewMode == GamesViewMode.GRID && systemsWithGames.isNotEmpty()
+    val allGamesActive = false && isGlassTheme(LocalRiftTheme.current) && subTab == LibrarySubTab.GAMES &&
+        !playlistsView && libraryViewMode == GamesViewMode.GRID && games.isNotEmpty()
     // Playlist V3: the rack gets the full height like Cover
     // Flow (hoisted out of the grid); the SegPill header is
     // an overlay sibling and survives untouched.
@@ -875,10 +884,8 @@ fun LibraryScreen(
                         val idx = order.indexOf(subTab)
                         if (totalDx > 120f && idx < order.lastIndex) {
                             subTab = order[idx + 1]
-                            gamesTopTab = if (subTab == LibrarySubTab.MILESTONES) 1 else 2
                         } else if (totalDx < -120f && idx > 0) {
                             subTab = order[idx - 1]
-                            gamesTopTab = if (subTab == LibrarySubTab.MILESTONES) 1 else 0
                         }
                         totalDx = 0f
                     }
@@ -905,6 +912,22 @@ fun LibraryScreen(
                 }
                 .focusGroup()
         ) {
+        val glassLibrary = isGlassTheme(LocalRiftTheme.current)
+        val hazeOn = glassLibrary && overlaySystem == null && !coverDetailOpen && (
+            allGamesActive || listActive || playlistsActive || coverFlowActive ||
+                subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS
+            )
+        if (hazeOn) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(Color(0xD6121116), Color(0xE8121116), Color(0xF2121116)),
+                        )
+                    )
+            )
+        }
         if (coverFlowActive) {
             com.overclocked.launcher.ui.components.CoverFlowLibrary(
                 games = coverFlowGames,
@@ -1612,18 +1635,24 @@ fun LibraryScreen(
         val useCombinedTabs = isGlassTheme(LocalRiftTheme.current)
         if (!coverDetailOpen && !shelfOpen && overlaySystem == null && useCombinedTabs) {
             com.overclocked.launcher.ui.components.GamesTopBar(
-                selected = gamesTopTab,
+                section = gamesSection,
+                view = gamesView,
+                viewsDimmed = subTab != LibrarySubTab.GAMES,
                 focusRequester = gamesPillFocus,
-                onSelect = { index ->
-                    gamesTopTab = index
+                onSection = { index ->
+                    subTab = when (index) {
+                        1 -> LibrarySubTab.MILESTONES
+                        2 -> LibrarySubTab.ACHIEVEMENTS
+                        else -> LibrarySubTab.GAMES
+                    }
+                },
+                onView = { index ->
+                    subTab = LibrarySubTab.GAMES
                     when (index) {
-                        0 -> { subTab = LibrarySubTab.GAMES; playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) }
-                        3 -> { subTab = LibrarySubTab.GAMES; playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) }
-                        1 -> subTab = LibrarySubTab.MILESTONES
-                        2 -> subTab = LibrarySubTab.ACHIEVEMENTS
-                        4 -> { subTab = LibrarySubTab.GAMES; playlistsView = false; onLibraryViewModeSelected(GamesViewMode.LIST) }
-                        5 -> { subTab = LibrarySubTab.GAMES; playlistsView = false; onLibraryViewModeSelected(GamesViewMode.COVER_FLOW) }
-                        else -> { subTab = LibrarySubTab.GAMES; playlistsView = true }
+                        1 -> { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.LIST) }
+                        2 -> { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.COVER_FLOW) }
+                        3 -> playlistsView = true
+                        else -> { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) }
                     }
                 },
                 modifier = Modifier.align(Alignment.TopCenter),

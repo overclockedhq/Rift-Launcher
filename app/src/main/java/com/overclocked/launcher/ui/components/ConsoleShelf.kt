@@ -274,7 +274,7 @@ private fun consoleRecents(
  * line art, and the caption over the bottom gradient.
  */
 @Composable
-private fun ConsoleArtColumn(
+internal fun ConsoleArtColumn(
     system: GameSystem,
     emulatorLabel: String,
     gamesCount: Int,
@@ -1504,7 +1504,7 @@ internal fun ConsoleShelfDetail(
                     .padding(
                         start = unit * 2.8f,
                         end = unit * 2.6f,
-                        top = if (state == ConsoleShelfState.LANDING) 28.dp else unit * 5.9f,
+                        top = if (state == ConsoleShelfState.LANDING) 36.dp else 64.dp,
                         bottom = unit * 1.6f
                     )
             ) {
@@ -1513,6 +1513,13 @@ internal fun ConsoleShelfDetail(
                         // Variant A header: console identity +
                         // stats (games / emulator / last played).
                         Column {
+                            Text(
+                                "CONSOLE · ${system.label.uppercase()}",
+                                style = mono(uSp * 1.05f, 700, accent, 0.16f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(unit * 0.2f))
                             Text(
                                 system.label,
                                 style = riftTitle(uSp * 3.2f, 700, OverclockedColors.TextPrimary),
@@ -2088,7 +2095,7 @@ private fun DualConsoleDetailScene(
 }
 
 @Composable
-private fun ConsoleUnderlineChoice(
+internal fun ConsoleUnderlineChoice(
     label: String,
     options: List<String>,
     selected: String,

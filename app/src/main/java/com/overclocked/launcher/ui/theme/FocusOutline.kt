@@ -146,7 +146,7 @@ private class FocusOutlineNode(
         drawContent()
         if (focused && currentValueOf(LocalFocusOutlineReady) && trace.value > 0f) {
             val pack = com.overclocked.launcher.data.RiftThemeLive.pack
-            if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) {
+            if (com.overclocked.launcher.ui.theme.isGlassTheme(pack)) {
                 drawSharedFocusOutline(color, style, thicknessDp, 16.dp.toPx(), 3.dp.toPx(), trace.value, pulse.value)
             } else {
                 drawThemedFocus(pack, color, thicknessDp, 16.dp.toPx())
@@ -223,7 +223,7 @@ fun Modifier.focusOutline(
             drawContent()
             if (ready && trace.value > 0f) {
                 val pack = com.overclocked.launcher.data.RiftThemeLive.pack
-                if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) {
+                if (com.overclocked.launcher.ui.theme.isGlassTheme(pack)) {
                     drawSharedFocusOutline(
                         color, style, thicknessDp, cornerRadius.toPx(), outset.toPx(),
                         trace.value, pulse.value

@@ -1284,8 +1284,8 @@ fun LauncherApp(
     // v0.1.8 settings: focus outline, launcher data folder, language,
     // per-tile artwork fit, and the drive-mode card position.
     val focusOutlineArgb by repository.focusOutlineArgb.collectAsState(initial = null as Int?)
-    val focusOutlineStyle by repository.focusOutlineStyle.collectAsState(
-        initial = FocusOutlineStyle.FULL
+    val focusOutlineStyleChoice by repository.focusOutlineStyleChoice.collectAsState(
+        initial = null
     )
     // Dec 16 settings redo: focus-ring thickness (dp).
     val focusOutlineThickness by repository.focusOutlineThickness.collectAsState(
@@ -5726,6 +5726,10 @@ fun LauncherApp(
     // chosen style — so every clickable draws the same focus mark.
     val customFocusArgb = customization.focusArgb
     val resolvedFocusArgb = customFocusArgb ?: focusOutlineArgb ?: accentArgb
+    // Glass ships corner brackets until the user picks another outline.
+    val focusOutlineStyle = focusOutlineStyleChoice
+        ?: if (com.overclocked.launcher.ui.theme.isGlassTheme(riftTheme)) FocusOutlineStyle.CORNERS
+        else FocusOutlineStyle.FULL
     val focusIndication = remember(resolvedFocusArgb, focusOutlineStyle, focusOutlineThickness) {
         FocusOutlineIndication(
             color = Color(resolvedFocusArgb),
@@ -7169,6 +7173,12 @@ fun LauncherApp(
                             onScrapeConsole = ::scrapeConsole,
                             onRescan = ::doRescan,
                             scanning = scanning,
+                            playtime = playtime,
+                            onPickConsoleArtwork = ::pickConsoleArtwork,
+                            onScrapeConsoleArtwork = ::scrapeConsole,
+                            onRemoveConsoleArtwork = { system ->
+                                scope.launch { repository.setConsoleArtwork(system, null) }
+                            },
                             consoleDefaultEmulators = consoleDefaultEmulators,
                             consoleDriveModes = consoleDriveModes,
                             onConsoleDefaultEmulatorSelected = { system, emulator ->

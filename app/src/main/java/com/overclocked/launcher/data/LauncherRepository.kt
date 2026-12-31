@@ -1390,6 +1390,11 @@ class LauncherRepository(private val context: Context) {
             ?: FocusOutlineStyle.FULL
     }
 
+    /** Null when the user has never picked a focus outline, so Glass can default to corners. */
+    val focusOutlineStyleChoice: Flow<FocusOutlineStyle?> = context.launcherDataStore.data.map { prefs ->
+        prefs[focusOutlineStyleKey]?.let { runCatching { FocusOutlineStyle.valueOf(it) }.getOrNull() }
+    }
+
     /** Null clears the custom color — the outline follows the accent again. */
     suspend fun setFocusOutlineArgb(argb: Int?) {
         context.launcherDataStore.edit {

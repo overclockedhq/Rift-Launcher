@@ -293,15 +293,17 @@ class LauncherOverlayHost(context: Context) : OverlayHost {
             setViewTreeSavedStateRegistryOwner(saved)
             setViewTreeViewModelStoreOwner(vms)
             setContent {
-                Box(Modifier.fillMaxSize()) {
-                    RiftToastHost(
-                        holdAppUpdate = false,
-                        onOpen = {},
-                        interactive = false,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 92.dp),
-                    )
+                ProvideChrome(CcControllerType.XBOX_360) {
+                    Box(Modifier.fillMaxSize()) {
+                        RiftToastHost(
+                            holdAppUpdate = false,
+                            onOpen = {},
+                            interactive = false,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 92.dp),
+                        )
+                    }
                 }
             }
         }
