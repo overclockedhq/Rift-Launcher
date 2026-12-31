@@ -91,6 +91,7 @@ class EmulatorCatalogRemoteTest {
         assertEquals("eden-emu/eden", eden.forgejoRepo)
         assertEquals("git.eden-emu.dev", eden.forgejoHost)
         assertEquals(ApkPick.STANDARD, eden.apkPick)
+        assertEquals("https://overclockedhq.com/emu-logos/eden.svg", eden.logoUrl)
 
         val machlator = visible.first { it.id == "machlator" }
         assertEquals("Machlator-<version>.apk", machlator.apkPattern)

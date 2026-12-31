@@ -63,8 +63,9 @@ The published file is a dict with `checked` and `emulators`:
 | `src.host` | Forgejo host, for example `git.eden-emu.dev` or `git.peanuts-native.dev`. |
 | `links` | Official pages. The first `https` URL is the link-out when there is no direct APK. |
 | `notes` | Hub notes shown as the row description. |
+| `logo.src` | Official logo. Site-relative paths such as `/emu-logos/eden.svg` resolve against `https://overclockedhq.com`. PNG and SVG both load. |
 
-Other hub fields such as `logo`, `latest`, `apk`, `guide`, and `compat` are ignored.
+Other hub fields such as `latest`, `apk`, `guide`, and `compat` are ignored.
 
 ## Bundled overlay
 
@@ -73,7 +74,7 @@ Rift keeps a bundled overlay keyed by `id` for details the hub does not carry:
 - APK pick rules and filename patterns
 - warnings and own-copy caveat text
 - package names for the installed check
-- bundled logos
+- bundled logos, used when the hub row has no logo or the hub image has not loaded yet
 
 A hub entry with no overlay still shows. Rift uses the hub name, notes, and links, and polls `src` when it is present.
 
@@ -83,7 +84,7 @@ Machlator keeps the overlay pattern `Machlator-<version>.apk` so the Ludashi and
 
 Edit the website file `emulators-hub.json` and publish it at `https://overclockedhq.com/emulators-hub.json`. Keep each Android row's `id` stable so the bundled overlay and cached versions still match. Set `status` to `discontinued` or `hidden` to remove a row from Rift. Leave `Android` out of `platforms` to keep a PC-only row off the handheld list.
 
-Rift picks up the new file on the next catalog refresh (Downloads open, Refresh, or the 24 hour stale check). No app update is required.
+Rift picks up the new file on the next catalog refresh (Downloads open, Refresh, or the 24 hour stale check). No app update is required. New hub logos are fetched the same way and cached on disk, so a later offline open still shows the last good image. Fallback order is hub logo, then the bundled logo, then the letter tile.
 
 ## Source rules
 

@@ -5694,7 +5694,9 @@ internal data class EmulatorStatusRow(
     val name: String,
     val status: String,
     val ready: Boolean,
-    val logoRes: Int?
+    val logoRes: Int?,
+    val id: String = "",
+    val logoUrl: String? = null,
 )
 
 /**
@@ -5738,7 +5740,9 @@ internal fun emulatorStatusRows(
                 else -> "Up to date"
             },
             ready = ready,
-            logoRes = entry.logoRes
+            logoRes = entry.logoRes,
+            id = entry.id,
+            logoUrl = entry.logoUrl,
         )
     }
     return rows.sortedByDescending { it.ready }
@@ -5803,7 +5807,26 @@ private fun UpdatesWidgetCard(
         onFocused = onFocused,
     ) {
         if (isGlassTheme()) {
-            KitUpdatesFace(size.spanCols(), size.gridRows(), count, listOf("Rift" to if (riftAvailable) "Update ready" else "Up to date"))
+            val glassItems = buildList {
+                add(
+                    KitUpdateItem(
+                        name = "Rift",
+                        state = if (riftAvailable) "Update ready" else "Up to date",
+                    ),
+                )
+                emuRows.forEach { row ->
+                    add(
+                        KitUpdateItem(
+                            name = row.name,
+                            state = if (row.ready) "Update ready" else row.status,
+                            id = row.id,
+                            logoUrl = row.logoUrl,
+                            logoRes = row.logoRes,
+                        ),
+                    )
+                }
+            }
+            KitUpdatesFace(size.spanCols(), size.gridRows(), count, glassItems)
             return@HomeWidgetCard
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -5920,6 +5943,8 @@ private fun UpdatesWidgetCard(
                             glyph = if (row.ready) "↓" else "✓",
                             glyphColor = if (row.ready) accent else WidgetGreen,
                             logoRes = row.logoRes,
+                            emulatorId = row.id,
+                            logoUrl = row.logoUrl,
                             letter = row.name.take(1).uppercase(),
                             letterColors = letterTileColors(row.name)
                         )
@@ -6040,10 +6065,25 @@ private fun UpdateRow(
     logoRes: Int?,
     logoBitmap: ImageBitmap? = null,
     letter: String,
-    letterColors: List<Color>
+    letterColors: List<Color>,
+    emulatorId: String? = null,
+    logoUrl: String? = null,
 ) {
-    val hasLogo = logoRes != null || logoBitmap != null
+    val emulatorLogo = !emulatorId.isNullOrBlank() || !logoUrl.isNullOrBlank()
+    val hasLogo = logoRes != null || logoBitmap != null || emulatorLogo
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (emulatorLogo) {
+            EmulatorLogoTile(
+                name = name,
+                id = emulatorId,
+                logoUrl = logoUrl,
+                logoRes = logoRes,
+                size = 32.dp,
+                corner = 10.dp,
+                letter = letter,
+                maxDim = 128,
+            )
+        } else {
         Box(
             modifier = Modifier
                 .size(32.dp)
@@ -6067,14 +6107,14 @@ private fun UpdateRow(
                 logoBitmap != null -> Image(
                     bitmap = logoBitmap,
                     contentDescription = name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(2.dp)
                 )
                 logoRes != null -> Image(
                     painter = painterResource(logoRes),
                     contentDescription = name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(2.dp)
                 )
                 else -> Text(
                     letter,
@@ -6082,6 +6122,7 @@ private fun UpdateRow(
                     maxLines = 1
                 )
             }
+        }
         }
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {

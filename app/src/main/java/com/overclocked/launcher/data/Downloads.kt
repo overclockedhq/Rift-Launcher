@@ -144,6 +144,8 @@ data class EmulatorEntry(
     val note: String? = null,
     /** B67: bundled official logo drawable (res/drawable/emu_<id>.png), or null when none was found. */
     val logoRes: Int? = null,
+    /** Hub logo URL resolved against https://overclockedhq.com, or null when the hub has none. */
+    val logoUrl: String? = null,
     /** B67: Android package name for the installed check, or null when the emulator has no Android app. */
     val packageName: String? = null,
     /** B67: second known package for the same emulator (e.g. Play
@@ -1100,6 +1102,9 @@ object DownloadsHub {
         } else {
             currentEmulatorCatalog(context)
         }
+        runCatching {
+            EmulatorLogos.sync(context, currentEmulatorCatalog(context), force = force)
+        }.onFailure { Log.w(TAG, "Emulator logo refresh failed: ${it.message}") }
         if (emulatorsDue) {
             refreshForce = force
             runCatching { refreshEmulators(context, now) }
@@ -1243,6 +1248,7 @@ object DownloadsHub {
             val fallback = resolveEmulatorCatalog(null, cached, EmulatorCatalog.bundled)
             EmulatorCatalog.installResolved(fallback.entries)
             Log.w(TAG, "emulators-hub.json fetch failed or invalid; keeping ${fallback.source} catalog")
+            runCatching { EmulatorLogos.sync(context, visibleCatalogEntries(fallback.entries), force = false) }
             return
         }
         context.downloadsDataStore.edit { prefs ->
@@ -1250,7 +1256,10 @@ object DownloadsHub {
             prefs[EMULATOR_CATALOG_FETCHED_AT_KEY] = now
             prefs[EMULATOR_CATALOG_ERROR_KEY] = false
         }
-        EmulatorCatalog.installResolved(materializeCatalog(parsed.emulators, EmulatorCatalog.bundled))
+        val entries = materializeCatalog(parsed.emulators, EmulatorCatalog.bundled)
+        EmulatorCatalog.installResolved(entries)
+        runCatching { EmulatorLogos.sync(context, visibleCatalogEntries(entries), force = true) }
+            .onFailure { Log.w(TAG, "Emulator logo refresh failed: ${it.message}") }
     }
 
     // ---- Live fetching ----
