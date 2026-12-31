@@ -10,6 +10,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HubAndroidAndSwitch2Test {
+    @Test fun packageMapDropsImpersonationIds() {
+        val spoof = listOf(
+            "com.miHoYo.Yuanshen",
+            "com.antutu.ABenchMark",
+            "com.ludashi.benchmark",
+            "com.tencent.ig",
+        )
+        spoof.forEach { id ->
+            assertFalse(EmulatorPackages.allKnownPackages().contains(id))
+        }
+        assertEquals(
+            listOf("dev.eden.eden_emulator", "dev.legacy.eden_emulator"),
+            EmulatorPackages.packagesFor("eden", spoof),
+        )
+        assertEquals(listOf("com.K1rAQu.Machlator"), EmulatorPackages.packagesFor("machlator", spoof))
+        assertFalse(EmulatorLaunch.knownPackages("Eden").any { it in spoof })
+        assertFalse(EmulatorLaunch.knownPackages("Lemon").any { it in spoof })
+    }
+
     @Test fun parsesValidAndroidBlock() {
         val obj = Json.parseToJsonElement(
             """{"packages":["dev.eden.eden_emulator"],"launch":{"component":"org.yuzu.yuzu_emu.activities.EmulationActivity","action":"android.intent.action.VIEW","data":"content","flags":["grant_read"]}}"""

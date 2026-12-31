@@ -32,7 +32,6 @@ object EmulatorPackages {
         "eden" to listOf(
             "dev.eden.eden_emulator",
             "dev.legacy.eden_emulator",
-            "com.miHoYo.Yuanshen",
         ),
         "eden-nightly" to listOf(
             "dev.eden.eden_emulator.nightly",
@@ -54,16 +53,10 @@ object EmulatorPackages {
             "dev.lemon.lemon_emulator.nightly",
             "dev.lemon.lemon_emulator.lite",
             "dev.legacy.lemon_emulator",
-            "com.antutu.ABenchMark",
-            "com.miHoYo.Yuanshen",
         ),
         "lemuroid" to listOf("com.swordfish.lemuroid", "com.swordfish.lemuroid.debug"),
         "malibridge" to listOf("com.droiddeck.launcher.mali"),
-        "machlator" to listOf(
-            "com.K1rAQu.Machlator",
-            "com.ludashi.benchmark",
-            "com.tencent.ig",
-        ),
+        "machlator" to listOf("com.K1rAQu.Machlator"),
         "mame4droid" to listOf("com.seleuco.mame4d2024", "com.seleuco.mame4droid"),
         "md-emu" to listOf("com.explusalpha.MdEmu"),
         "melonds" to listOf("me.magnum.melonds", "me.magnum.melonds.nightly"),
@@ -95,12 +88,21 @@ object EmulatorPackages {
 
     fun packagesFor(id: String, hubPackages: List<String> = emptyList()): List<String> =
         (builtInPackages(id) + hubPackages.map { it.trim() }.filter { PACKAGE_OK.matches(it) })
+            .filter { it !in IMPERSONATION_PACKAGES }
             .distinct()
 
     fun allKnownPackages(): List<String> =
         builtIn.values.flatten().distinct()
 
     private val PACKAGE_OK = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
+
+    /** Package ids that belong to other real apps. Never treat these as emulators. */
+    private val IMPERSONATION_PACKAGES = setOf(
+        "com.miHoYo.Yuanshen",
+        "com.antutu.ABenchMark",
+        "com.ludashi.benchmark",
+        "com.tencent.ig",
+    )
 }
 
 fun EmulatorEntry.knownPackages(): List<String> =

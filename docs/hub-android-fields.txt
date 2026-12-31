@@ -28,7 +28,9 @@ Schema
 }
 
 packages: confirmed applicationIds only. Rift merges these with its
-built-in map.
+built-in map. List only that emulator's own applicationIds. Do not
+list spoof or impersonation ids that belong to another real app,
+such as Genshin, AnTuTu, Ludashi, or PUBG.
 
 launch: used before Rift's built-in table when present.
   component  activity class. A bare name becomes <package>.<name>
@@ -45,13 +47,13 @@ project's own frontend notes. UNCONFIRMED means do not publish that
 field until the source is checked again.
 
 eden
-{"packages":["dev.eden.eden_emulator","dev.legacy.eden_emulator","com.miHoYo.Yuanshen"],"launch":{"component":"org.yuzu.yuzu_emu.activities.EmulationActivity","action":"android.intent.action.VIEW","data":"content","flags":["grant_read","new_task","clear_task"]}}
+{"packages":["dev.eden.eden_emulator","dev.legacy.eden_emulator"],"launch":{"component":"org.yuzu.yuzu_emu.activities.EmulationActivity","action":"android.intent.action.VIEW","data":"content","flags":["grant_read","new_task","clear_task"]}}
 
 eden-nightly
 {"packages":["dev.eden.eden_emulator.nightly","dev.legacy.eden_emulator.nightly"],"launch":{"component":"org.yuzu.yuzu_emu.activities.EmulationActivity","action":"android.intent.action.VIEW","data":"content","flags":["grant_read","new_task","clear_task"]}}
 
 lemon
-{"packages":["dev.lemon.lemon_emulator","dev.lemon.lemon_emulator.nightly","dev.lemon.lemon_emulator.lite","dev.legacy.lemon_emulator","com.antutu.ABenchMark","com.miHoYo.Yuanshen"],"launch":{"component":"dev.lemon.lemon_emu.activities.EmulationActivity","action":"android.intent.action.VIEW","data":"content","mime":"application/octet-stream","flags":["grant_read","new_task","clear_task"]}}
+{"packages":["dev.lemon.lemon_emulator","dev.lemon.lemon_emulator.nightly","dev.lemon.lemon_emulator.lite","dev.legacy.lemon_emulator"],"launch":{"component":"dev.lemon.lemon_emu.activities.EmulationActivity","action":"android.intent.action.VIEW","data":"content","mime":"application/octet-stream","flags":["grant_read","new_task","clear_task"]}}
 
 banana-native
 {"packages":["dev.bananative.app"],"launch":{"component":"Launch","action":"android.intent.action.VIEW","data":"content","extras":{"game":"path"},"flags":["grant_read","new_task","clear_task"]}}
@@ -87,8 +89,9 @@ malibridge
 DroidDeck Mali build. Same PC launch path as DroidDeck.
 
 machlator
-{"packages":["com.K1rAQu.Machlator","com.ludashi.benchmark","com.tencent.ig"]}
+{"packages":["com.K1rAQu.Machlator"]}
 Open only for a ROM file. LaunchGameActivity starts an already installed library item by game_id.
+Do not list the Ludashi or PUBG package-name variants.
 
 xendroid
 {"packages":["xendroid.compose","xendroid.compose.debug"],"launch":{"component":"xendroid.compose.EmulatorHostActivity","action":"xendroid.intent.action.xendroid","data":"content","extras":{"game_uri":"path","AutoStartFile":"path"},"flags":["grant_read","new_task","clear_task"]}}

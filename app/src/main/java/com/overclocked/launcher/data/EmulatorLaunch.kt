@@ -97,7 +97,7 @@ object EmulatorLaunch {
         ),
         Variant(
             listOf(
-                "dev.eden.eden_emulator", "dev.legacy.eden_emulator", "com.miHoYo.Yuanshen",
+                "dev.eden.eden_emulator", "dev.legacy.eden_emulator",
                 "dev.eden.eden_emulator.nightly", "dev.legacy.eden_emulator.nightly",
                 "dev.igawa6.edenduo", "dev.igawa6.edenduo.dev",
             ),
@@ -110,7 +110,6 @@ object EmulatorLaunch {
             listOf(
                 "dev.lemon.lemon_emulator", "dev.lemon.lemon_emulator.nightly",
                 "dev.lemon.lemon_emulator.lite", "dev.legacy.lemon_emulator",
-                "com.antutu.ABenchMark", "com.miHoYo.Yuanshen",
             ),
             listOf("dev.lemon.lemon_emu.activities.EmulationActivity"), VIEW,
             dataArg = Arg.CONTENT, mime = "application/octet-stream",
