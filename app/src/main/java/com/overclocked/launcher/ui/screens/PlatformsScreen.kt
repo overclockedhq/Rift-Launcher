@@ -141,7 +141,7 @@ fun PlatformsScreen(
     onConsoleDefaultEmulatorSelected: (GameSystem, String) -> Unit = { _, _ -> },
     onConsoleDriveModeSelected: (GameSystem, com.overclocked.launcher.clustertune.ClusterTune.DriveMode?) -> Unit = { _, _ -> },
 ) {
-    PlatformsRedesign(
+    if (com.overclocked.launcher.ui.theme.isGlassTheme()) PlatformsRedesign(
         romFolders = romFolders,
         parentRomFolder = parentRomFolder,
         parentMatchedSystems = parentMatchedSystems,
@@ -163,7 +163,7 @@ fun PlatformsScreen(
         onConsoleDefaultEmulatorSelected = onConsoleDefaultEmulatorSelected,
         onConsoleDriveModeSelected = onConsoleDriveModeSelected,
     )
-    return
+    if (com.overclocked.launcher.ui.theme.isGlassTheme()) return
     val accent = LocalAccentColor.current
     var showAddPlatform by remember { mutableStateOf(false) }
     var rescannedSystems by remember { mutableStateOf<Set<String>>(emptySet()) }

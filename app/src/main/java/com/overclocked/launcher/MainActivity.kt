@@ -8023,7 +8023,7 @@ fun LauncherApp(
                     settingsScreen = screen == Screen.SETTINGS,
                     coverDetailOpen = libraryCoverDetailOpen,
                     batteryDisplay = batteryDisplay,
-                    chromeVisible = screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS || screen == Screen.SETTINGS,
+                    chromeVisible = screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS || screen == Screen.SETTINGS || screen == Screen.PLATFORMS,
                     onPane = { pane ->
                         fullLayoutPane = pane
                         screen = when (pane) {

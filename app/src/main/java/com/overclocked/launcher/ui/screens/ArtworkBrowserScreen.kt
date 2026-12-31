@@ -232,6 +232,35 @@ fun ArtworkBrowserScreen(
     previewFirstIndex: Int = 0,
     modifier: Modifier = Modifier
 ) {
+    if (!com.overclocked.launcher.ui.theme.isGlassTheme()) {
+        ArtworkBrowserScreenLegacy(
+            title = title,
+            initialQuery = initialQuery,
+            targetKey = targetKey,
+            apiKey = apiKey,
+            region = region,
+            metadataCreds = metadataCreds,
+            currentMetadata = currentMetadata,
+            onFetchMetadata = onFetchMetadata,
+            isGame = isGame,
+            gameSystem = gameSystem,
+            dataFolderUri = dataFolderUri,
+            onArtworkChosen = onArtworkChosen,
+            onOpenSettings = onOpenSettings,
+            onClose = onClose,
+            onScrapeArtwork = onScrapeArtwork,
+            onUploadImage = onUploadImage,
+            currentArtworkPath = currentArtworkPath,
+            onRemoveArtwork = onRemoveArtwork,
+            currentSlotArtworkPaths = currentSlotArtworkPaths,
+            onArtworkChosenForSlot = onArtworkChosenForSlot,
+            onRemoveSlotArtwork = onRemoveSlotArtwork,
+            previewImages = previewImages,
+            previewFirstIndex = previewFirstIndex,
+            modifier = modifier,
+        )
+        return
+    }
     val context = LocalContext.current
     val accent = LocalAccentColor.current
     val scope = rememberCoroutineScope()
