@@ -170,6 +170,7 @@ import com.overclocked.launcher.ui.theme.themeWidgetShape
 import com.overclocked.launcher.ui.theme.HomeWidgetRadius
 import com.overclocked.launcher.ui.theme.homeGlassBackground
 import com.overclocked.launcher.ui.theme.homeGlassBorderOverlay
+import com.overclocked.launcher.ui.theme.isGlassTheme
 import com.overclocked.launcher.ui.theme.OverclockedTypography
 import com.overclocked.launcher.ui.theme.readableOn
 import java.time.Instant
@@ -1260,6 +1261,20 @@ fun HomeWidgetsSection(
                                     onFocused = { reportFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id)) },
                                     onFocusState = { resumeFocused = it },
                                 ) {
+                                    if (isGlassTheme() && game != null) {
+                                        val artBmp = coverArt ?: heroArtBmp ?: iconArt
+                                        val played = playtime[if (game.id.startsWith("app:")) game.id else "game:${game.id}"]
+                                        KitGameFace(
+                                            size.spanCols(), size.gridRows(), game.title,
+                                            if (game.id.startsWith("app:")) "Android game" else game.system.label,
+                                            played?.let { "${formatPlaytime(it.totalMinutes)} played" } ?: "",
+                                            artBmp,
+                                        )
+                                        if (resumeIndicator && resumeUi != null) {
+                                            RunningIndicator(modifier = Modifier.fillMaxSize(), sealStartMs = resumeUi.sealStartFor(resumeKey, null))
+                                        }
+                                        return@HomeWidgetCard
+                                    }
                                     Box(modifier = Modifier.fillMaxSize()) {
                                         // v0.2.3, bug 45: art-only tile — the
                                         // "<system> · Tap to play" kicker, the
@@ -1396,6 +1411,16 @@ fun HomeWidgetsSection(
                                 onFocused = { reportFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id)) },
                                 onFocusState = { resumeFocused = it },
                             ) {
+                                if (isGlassTheme() && game != null) {
+                                    val played = playtime[if (game.id.startsWith("app:")) game.id else "game:${game.id}"]
+                                    KitHeroFace(
+                                        size.spanCols(), size.gridRows(), game.title,
+                                        if (game.id.startsWith("app:")) "Android" else game.system.label,
+                                        played?.let { "${formatPlaytime(it.totalMinutes)} played" } ?: "",
+                                        art,
+                                    )
+                                    return@HomeWidgetCard
+                                }
                                 Box(modifier = Modifier.fillMaxSize()) {
                                     // v0.3.0: full-bleed key art with the redesign's
                                     // bottom-left shade, big title, meta line and a
@@ -1550,6 +1575,15 @@ fun HomeWidgetsSection(
                                 editing = editing,
                                 clickable = false,
                             ) {
+                                if (isGlassTheme()) {
+                                    val items = favGames.map { g ->
+                                        g.title to rememberArtworkBitmap(androidx.compose.ui.platform.LocalContext.current, gameArtwork[g.id] ?: gameHeroArtwork[g.id], 240)
+                                    }
+                                    val step = kitStepFor("favorites", size.spanCols(), size.gridRows())
+                                    val n = if (step == 2) 8 else if (step == 1) 5 else 3
+                                    KitShelfFace("Favorites", "$n shown", items.take(n), size.spanCols(), size.gridRows(), if (step == 2) 4 else n.coerceAtLeast(1))
+                                    return@HomeWidgetCard
+                                }
                                 Column(
                                     Modifier
                                         .fillMaxSize()
@@ -3101,7 +3135,11 @@ private fun HomeWidgetCard(
                 border = if (themeBaseId() == "glass") HomeGlassBorder
                 else BorderStroke(themeBorderWidth(), themeBorderColor()),
             ) {
-                Box(Modifier.fillMaxSize().homeGlassBackground()) {
+                Box(
+                    Modifier.fillMaxSize().then(
+                        if (isGlassTheme()) Modifier.homeKitSurface() else Modifier.homeGlassBackground()
+                    )
+                ) {
                     content()
                     if (artVariant && themeBaseId() == "glass") {
                         Box(Modifier.fillMaxSize().homeGlassBorderOverlay())
@@ -3332,6 +3370,33 @@ private fun JumpBackInHeroCard(
         onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id)) },
         onFocusState = { resumeFocused = it },
     ) {
+        if (isGlassTheme() && game != null) {
+            val cols = size.spanCols()
+            val rows = size.gridRows()
+            val recent = alsoRecent.take(4).map { g ->
+                Triple(
+                    g.title,
+                    if (g.id.startsWith("app:")) "Android · today" else "${g.system.label} · today",
+                    rememberArtworkBitmap(context, gameArtwork[g.id] ?: gameHeroArtwork[g.id], maxDim = 240),
+                )
+            }
+            Box(Modifier.fillMaxSize()) {
+                KitJumpFace(
+                    cols = cols,
+                    rows = rows,
+                    title = game.title,
+                    meta = listOfNotNull(caption, entry?.let { playtimeAgoLabel(it.lastPlayedEpochMs) }.orEmpty().ifBlank { null }, entry?.totalMinutes?.takeIf { it > 0 }?.let { "${formatPlaytime(it)} played" }).joinToString(" · "),
+                    running = resumeRunning,
+                    art = lookArt?.art,
+                    recent = recent,
+                    resumeLabel = themePlayLabel(LocalRiftTheme.current, resumeRunning),
+                )
+                if (resumeIndicator && resumeUi != null) {
+                    RunningIndicator(modifier = Modifier.fillMaxSize(), sealStartMs = resumeUi.sealStartFor(resumeKey, null), variant = IndicatorVariant.BANNER)
+                }
+            }
+            return@HomeWidgetCard
+        }
         if (game == null) {
             androidx.compose.runtime.SideEffect { innerControlsReporter(false) }
             Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.Center) {
@@ -3709,6 +3774,15 @@ private fun StorageStatFace(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme()) {
+            KitStorageStatFace(
+                size.spanCols(), size.gridRows(),
+                formatGbWhole(free).filter { it.isDigit() || it == '.' }.ifBlank { formatGbWhole(free) },
+                formatGbWhole(total),
+                fraction,
+            )
+            return@HomeWidgetCard
+        }
         Column(
             Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.Center
@@ -3817,6 +3891,20 @@ private fun ClockWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme()) {
+            val cols = size.spanCols()
+            val rows = size.gridRows()
+            val step = kitStepFor("clock", cols, rows)
+            val pattern = if (twelveHour) "h:mm" else "HH:mm"
+            KitClockFace(
+                cols, rows,
+                now.format(DateTimeFormatter.ofPattern(pattern)),
+                if (step >= 2) now.format(DateTimeFormatter.ofPattern("ss")).let { ":$it" } else null,
+                now.format(DateTimeFormatter.ofPattern("EEEE")),
+                now.format(DateTimeFormatter.ofPattern("MMMM d, yyyy")),
+            )
+            return@HomeWidgetCard
+        }
         // Shrink-wrap: measure the tile, scale the time to
         // fill it (height share by size class, capped so
         // the digits plus the AM/PM span fit the width),
@@ -3958,6 +4046,10 @@ private fun PhotoWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme()) {
+            KitPhotoFace(bitmap, widget.label, kitStepFor("photo", size.spanCols(), size.gridRows()) >= 2)
+            return@HomeWidgetCard
+        }
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,
@@ -4050,6 +4142,17 @@ private fun PlaytimeWidgetCard(
     }
     val totalSessions = playtime.values.sumOf { it.sessions }
     HomeWidgetCard(heightDp = size.heightDp, editing = editing, onClick = onTap, onLongClick = onLongPress, onFocused = onFocused, onFocusState = { cardFocused = it }) {
+        if (isGlassTheme()) {
+            val rows = ranked.take(if (kitStepFor("playtime", size.spanCols(), size.gridRows()) == 0) 2 else 4).map { entry ->
+                val key = entry.key
+                val title = games.firstOrNull { it.id == key.removePrefix("game:") || "game:${it.id}" == key || it.id == key }?.title
+                    ?: apps.firstOrNull { it.packageName == key.removePrefix("app:") || "app:${it.packageName}" == key }?.label
+                    ?: key
+                Triple(title, "", formatPlaytime(entry.value.totalMinutes))
+            }
+            KitListFace("Most Played", "All time", rows, size.spanCols(), size.gridRows())
+            return@HomeWidgetCard
+        }
         Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { WidgetTitle("Playtime") }
@@ -4163,6 +4266,13 @@ fun PinnedAppTile(
         onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, appPackage = pkg)) },
         onFocusState = { resumeFocused = it },
     ) {
+        if (isGlassTheme()) {
+            KitAppFace(widget.size.spanCols(), widget.size.gridRows(), widget.label, if (installed) "Android app" else "No longer installed", icon ?: art)
+            if (resumeIndicator && resumeUi != null) {
+                RunningIndicator(modifier = Modifier.fillMaxSize(), sealStartMs = resumeUi.sealStartFor(null, pkg))
+            }
+            return@HomeWidgetCard
+        }
         Box(modifier = Modifier.fillMaxSize()) {
         if (lookArt.hold) {
             Box(modifier = Modifier.fillMaxSize())
@@ -4458,6 +4568,13 @@ private fun AchievementGameWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme() && game != null) {
+            KitAchievementsFace(
+                size.spanCols(), size.gridRows(), game.title, progressLine, 0.5f,
+                rememberArtworkBitmap(androidx.compose.ui.platform.LocalContext.current, null, 240),
+            )
+            return@HomeWidgetCard
+        }
         if (game == null) {
             Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.Center) {
                 WidgetTitle(
@@ -5016,6 +5133,10 @@ private fun AchievementPointsWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme()) {
+            KitPointsFace(size.spanCols(), size.gridRows(), "$raRiftPoints", "$riftLifetime")
+            return@HomeWidgetCard
+        }
         if (dual) {
             Column(Modifier.fillMaxSize().padding(14.dp)) {
                 Row(
@@ -5420,6 +5541,14 @@ private fun StorageWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme()) {
+            val rows = buildList {
+                internal?.let { add(Triple("Internal", formatGbWhole(it.free) + " free", "")) }
+                external?.let { add(Triple(if (it.removable) "SD card" else it.label, formatGbWhole(it.free) + " free", "")) }
+            }
+            KitListFace("Storage", null, rows, size.spanCols(), size.gridRows())
+            return@HomeWidgetCard
+        }
         Column(
             Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center
@@ -5653,6 +5782,10 @@ private fun UpdatesWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme()) {
+            KitUpdatesFace(size.spanCols(), size.gridRows(), count, listOf("Rift" to if (riftAvailable) "Update ready" else "Up to date"))
+            return@HomeWidgetCard
+        }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // Bug 9 (Dec 20, 2026): the old budget
             // ((height - 78) / 47) left a 3x2 tile showing
@@ -6245,6 +6378,15 @@ private fun BatteryForecastWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme()) {
+            val timeLeft = when {
+                charging && minutesToFull != null -> "${minutesToFull / 60}h ${minutesToFull % 60}m to full"
+                minutesLeft != null -> "~${minutesLeft / 60}h ${minutesLeft % 60}m left"
+                else -> if (charging) "Charging" else "Estimating"
+            }
+            KitBatteryFace(size.spanCols(), size.gridRows(), level, timeLeft, charging)
+            return@HomeWidgetCard
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 // Explicit receiver: the TileSize `size`
@@ -6524,6 +6666,10 @@ private fun TodaySessionWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme()) {
+            KitTodayFace(size.spanCols(), size.gridRows(), formatPlaytime(minutes), formatPlaytime(goal), fraction)
+            return@HomeWidgetCard
+        }
         Column(
             Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center
@@ -6873,6 +7019,19 @@ private fun ThermalsWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme()) {
+            fun n(c: Int?) = c?.toString() ?: "—"
+            KitTempsFace(
+                size.spanCols(), size.gridRows(),
+                n(stats.cpuTemp), n(stats.gpuTemp), n(batteryTemp), n(peak),
+                statusLabel,
+                thermalTempFraction(stats.cpuTemp) ?: 0f,
+                thermalTempFraction(stats.gpuTemp) ?: 0f,
+                thermalTempFraction(batteryTemp) ?: 0f,
+                thermalTempFraction(peak) ?: 0f,
+            )
+            return@HomeWidgetCard
+        }
         Column(
             Modifier.fillMaxSize().padding(if (oneRow) 10.dp else 14.dp),
             verticalArrangement = Arrangement.Center
@@ -7624,6 +7783,10 @@ private fun QuickTogglesWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme() && !pickerOpen) {
+            KitTogglesFace(size.spanCols(), size.gridRows(), listOf("Wi-Fi" to true, "Bluetooth" to true, "Fan" to true, "120 Hz" to true))
+            return@HomeWidgetCard
+        }
         if (pickerOpen) {
             // Add/remove picker: A toggles a group (persisted via
             // the widget target), B/X closes. At least one group
@@ -7930,6 +8093,10 @@ private fun RecentCapturesWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme()) {
+            KitHead("Recent captures")
+            return@HomeWidgetCard
+        }
         Column(
             Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center
@@ -8520,6 +8687,10 @@ private fun RaNextUnlockWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme()) {
+            KitListFace("Next unlock", "RetroAchievements", ranked.take(3).map { Triple(it.achievement.title, it.game.title, "${it.achievement.points} pts") }, size.spanCols(), size.gridRows())
+            return@HomeWidgetCard
+        }
         Column(
             Modifier.fillMaxSize().padding(14.dp)
         ) {
@@ -8981,6 +9152,10 @@ private fun UpNextWidgetCard(
         onFocused = onFocused,
         onFocusState = { cardFocused = it }
     ) {
+        if (isGlassTheme()) {
+            KitListFace("Up next", "${queue.size} games", queue.take(4).map { Triple(it.title, "", "") }, size.spanCols(), size.gridRows())
+            return@HomeWidgetCard
+        }
         Column(Modifier.fillMaxSize().padding(14.dp).onFocusChanged { rowsFocused = it.hasFocus }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { WidgetTitle("Up next") }
@@ -9196,6 +9371,19 @@ private fun PickForMeWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme() && pick != null) {
+            val art = rememberArtworkBitmap(
+                androidx.compose.ui.platform.LocalContext.current,
+                gameHeroArtwork[pick.id] ?: gameArtwork[pick.id],
+                maxDim = 480,
+            )
+            KitPickFace(
+                size.spanCols(), size.gridRows(), pick.title,
+                if (pick.id.startsWith("app:")) "Android game" else pick.system.label,
+                art,
+            )
+            return@HomeWidgetCard
+        }
         if (pick == null) {
             Column(
                 Modifier.fillMaxSize().padding(14.dp),
@@ -9744,6 +9932,10 @@ private fun FreeThisWeekWidgetCard(
         onLongClick = onLongPress,
         onFocused = onFocused,
     ) {
+        if (isGlassTheme()) {
+            KitListFace("Free this week", "Free to keep", picks.take(3).map { Triple(it.title, it.store, "") }, size.spanCols(), size.gridRows())
+            return@HomeWidgetCard
+        }
         Column(
             Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center

@@ -147,7 +147,12 @@ fun GamesLibraryWidgetCard(
         border = HomeGlassBorder,
         shape = RoundedCornerShape(20.dp)
     ) {
-        Box(Modifier.fillMaxSize().homeGlassBackground()) {
+        Box(Modifier.fillMaxSize().then(if (com.overclocked.launcher.ui.theme.isGlassTheme()) Modifier.homeKitSurface() else Modifier.homeGlassBackground())) {
+            if (com.overclocked.launcher.ui.theme.isGlassTheme()) {
+                val covers = ordered.map { rememberArtworkBitmap(LocalContext.current, gameArtwork[it.id] ?: gameHeroArtwork[it.id], 240) }
+                KitGamesFace(size.spanCols(), size.gridRows(), games.size, covers)
+                return@Box
+            }
             when (style) {
                 GamesWidgetStyle.BOX_ART -> Column(Modifier.fillMaxSize().padding(10.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
