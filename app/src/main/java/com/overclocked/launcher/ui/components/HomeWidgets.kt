@@ -183,6 +183,7 @@ import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -5646,6 +5647,7 @@ internal fun emulatorUpdates(
 ): List<EmulatorUpdate> {
     if (states.isEmpty()) return emptyList()
     val pm = context.packageManager
+    kotlinx.coroutines.runBlocking { DownloadsHub.currentEmulatorCatalog(context) }
     return EmulatorCatalog.entries.mapNotNull { entry ->
         val state = states[entry.id] ?: return@mapNotNull null
         if (state.tag.isBlank()) return@mapNotNull null
@@ -5709,6 +5711,7 @@ internal fun emulatorStatusRows(
 ): List<EmulatorStatusRow> {
     if (states.isEmpty()) return emptyList()
     val pm = context.packageManager
+    kotlinx.coroutines.runBlocking { DownloadsHub.currentEmulatorCatalog(context) }
     val rows = EmulatorCatalog.entries.mapNotNull { entry ->
         val state = states[entry.id] ?: return@mapNotNull null
         if (state.tag.isBlank()) return@mapNotNull null
