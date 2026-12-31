@@ -1585,9 +1585,11 @@ fun LauncherApp(
     // bar's "Game Library" title hides (the detail is its own
     // screen; only the status pill and dock stay over it).
     var libraryCoverDetailOpen by remember { mutableStateOf(false) }
+    var libraryGameDetailOpen by remember { mutableStateOf(false) }
     LaunchedEffect(screen) {
         if (screen != Screen.LIBRARY) {
             libraryCoverDetailOpen = false
+            libraryGameDetailOpen = false
             // Cover Flow unmounts on a tab switch, so its own
             // frame-clearing effect never runs; drop the root
             // backdrop here so no art lingers over other tabs.
@@ -6099,7 +6101,8 @@ fun LauncherApp(
                     background = homeBackground,
                     modifier = Modifier.fillMaxSize(),
                     readabilityVeil = homeWallpaperVisible && screen != Screen.APPS,
-                    playing = homeWallpaperVisible,
+                    playing = homeWallpaperVisible && !libraryGameDetailOpen,
+                    liveView = !(screen == Screen.LIBRARY && libraryGameDetailOpen),
                 )
                 if (homeWallpaperVisible) {
                     com.overclocked.launcher.ui.theme.ThemeBackdropLayer(Modifier.fillMaxSize())
@@ -6711,6 +6714,7 @@ fun LauncherApp(
                             onPlaylistsViewChanged = { libraryPlaylistsView = it },
                             detailBottomClearance = detailBottomClearance,
                             onCoverDetailOpenChanged = { libraryCoverDetailOpen = it },
+                            onGameDetailOpenChanged = { libraryGameDetailOpen = it },
                             achievementsFocusGameId = achievementsFocusGameId,
                             onAchievementsFocusConsumed = { achievementsFocusGameId = null },
                             consoleGamesArtSize = consoleGamesArtSize,

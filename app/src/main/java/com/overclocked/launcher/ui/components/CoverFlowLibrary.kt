@@ -562,11 +562,10 @@ fun CoverFlowLibrary(
         // height (the caption sits just above the dock now, see LibraryScreen).
         val captionPx = with(density) { 52.dp.toPx() }
         val areaH = (hPx - captionPx).coerceAtLeast(with(density) { 160.dp.toPx() })
-        // Fill the free vertical space under the header. The old
-        // 532/1080 fit plus the 0.92 area clamp left the Odin cover
-        // near the previous size, so the carousel uses the laid-out
-        // height and only shrinks if the cover would pass the sides.
-        var coverH = areaH * 0.98f
+        // About 8% smaller than the previous 235x329 dp cover on 832x468,
+        // with a gap under the header hairline and room for the caption.
+        val topGapPx = with(density) { 14.dp.toPx() }
+        var coverH = areaH * 0.98f * 0.92f
         var coverW = coverH * (380f / 532f)
         val maxW = wPx * 0.46f
         if (coverW > maxW) {
@@ -577,7 +576,7 @@ fun CoverFlowLibrary(
         val coverScale = coverH / 532f
         val geo = CfGeo(
             cx = wPx / 2f,
-            top = 0f,
+            top = topGapPx,
             coverW = coverW, coverH = coverH,
             firstOffset = coverW * (375f / 380f),
             sideStep = coverW * (139f / 380f),

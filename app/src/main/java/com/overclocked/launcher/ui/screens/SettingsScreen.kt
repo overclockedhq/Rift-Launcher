@@ -1058,7 +1058,7 @@ fun SettingsScreen(
                         start = LocalSettingsMetrics.current.px(56f),
                         top = LocalSettingsMetrics.current.px(72f),
                         end = LocalSettingsMetrics.current.px(56f),
-                        bottom = maxOf(bottomClearance, LocalSettingsMetrics.current.px(130f)),
+                        bottom = maxOf(bottomClearance, LocalSettingsMetrics.current.px(56f)),
                     ) else Modifier
                 )
         ) {
@@ -1692,7 +1692,7 @@ fun SettingsScreen(
                     )
                 }
             }
-            if (redesign && !searching && page != SettingsPage.SYSTEM && page != SettingsPage.THEMES) {
+            if (redesign && !searching && page == SettingsPage.THEMES) {
                 Spacer(Modifier.width(LocalSettingsMetrics.current.px(40f)))
                 SettingsRedesignPreview(
                     page = page,

@@ -3053,7 +3053,12 @@ private fun HomeWidgetCard(
                 translationY = if (lifted) -liftPx else 0f
                 shadowElevation = if (lifted) shadowPx else 0f
                 shape = HomeWidgetShape
+                clip = false
             }
+            // Ring draws on this outer box, above the Card and outside its clip.
+            // Material Card clips to its shape, which hid the ring on filled
+            // widgets and hero cards while empty slots (no Card) still showed it.
+            .then(if (clickable && !editing) Modifier.focusOutline(20.dp, focused = focused || innerHasFocus) else Modifier)
     ) {
         Card(
             modifier = Modifier
@@ -3079,8 +3084,6 @@ private fun HomeWidgetCard(
                             }
                             if (it.isFocused) onFocused()
                         }
-                        // Draw the Home ring outside the rounded clip.
-                        .focusOutline(20.dp)
                         .clip(HomeWidgetShape)
                         .foundationCombinedClickable(onClick = onClick, onLongClick = onLongClick)
                     else Modifier.clip(HomeWidgetShape)

@@ -16,6 +16,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
+import android.view.LayoutInflater
+import com.overclocked.launcher.R
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.MediaItem
@@ -79,7 +81,10 @@ fun GamePreviewVideo(url: String, gameId: String, modifier: Modifier = Modifier)
     Box(modifier) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                // TextureView stays inside the Compose layer. The default
+                // SurfaceView punches a hole and draws at the window origin,
+                // which is the bottom-left trailer strip on game details.
+                (LayoutInflater.from(ctx).inflate(R.layout.game_preview_player, null) as PlayerView).apply {
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)

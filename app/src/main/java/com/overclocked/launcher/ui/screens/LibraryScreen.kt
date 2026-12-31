@@ -469,6 +469,8 @@ fun LibraryScreen(
     detailBottomClearance: Dp = bottomClearance,
     /** Dec 19: reports the Cover Flow detail takeover so the top bar title can hide. */
     onCoverDetailOpenChanged: (Boolean) -> Unit = {},
+    /** True while a game details page covers the library, so the live wallpaper view can leave the window. */
+    onGameDetailOpenChanged: (Boolean) -> Unit = {},
     // 0.5.6: the next-unlock widget opens this screen on the
     // Achievements page, on one game's detail. The request is
     // applied when it arrives; the focus id clears itself once
@@ -835,6 +837,9 @@ fun LibraryScreen(
     // 0.5.9: the Shelf Shift takeover hides the title too.
     LaunchedEffect(coverDetailOpen, shelfOpen, overlaySystem) {
         onCoverDetailOpenChanged(coverDetailOpen || shelfOpen || overlaySystem != null)
+    }
+    LaunchedEffect(coverDetailOpen, shelfOpen, fullDetailGame) {
+        onGameDetailOpenChanged(coverDetailOpen || shelfOpen || fullDetailGame != null)
     }
     // Bug 19: a modal layer owns focus while the Shelf Shift
     // detail, the Cover Flow detail, the playlist binder,
@@ -2007,12 +2012,8 @@ fun LibraryScreen(
                 libraryCoverFlow = consoleLibraryCoverFlow,
                 onLaunchGame = onLaunchGame,
                 onYPressGame = { game ->
-                    // Note 4: Y on a game inside an opened
-                    // console always opens Shelf Shift V2 for
-                    // that exact game.
-                    libFocusLog("Y on game ${game.id} in ${system.name} -> Shelf Shift V2")
-                    detailContextLabel = "${system.label} · ${emulatorLabelFor(game)}".uppercase()
-                    detailGame = game
+                    libFocusLog("Y on game ${game.id} in ${system.name} -> game options")
+                    menuGame = game
                 },
                 onLongPressGame = { game -> menuGame = game },
                 onEmulatorSelected = { emulator ->
@@ -2092,9 +2093,8 @@ fun LibraryScreen(
                         onLaunchGame = onLaunchGame,
                         onLongPressGame = { game -> menuGame = game },
                         onYPressGame = { game ->
-                            libFocusLog("Y on game ${game.id} in ${system.name} -> Shelf Shift V2")
-                            detailContextLabel = "${system.label} · ${emulatorLabelFor(game)}".uppercase()
-                            detailGame = game
+                            libFocusLog("Y on game ${game.id} in ${system.name} -> game options")
+                            menuGame = game
                         },
                         onOpenDetails = { game -> fullDetailGame = game },
                         // R3 hotfix: while the Shelf Shift
@@ -2155,7 +2155,7 @@ fun LibraryScreen(
                 modifier = Modifier.fillMaxSize()
             )
         }
-    }
+    } // end sideways shelf shift: details must not inherit that transform
 
     // Long-press options menu for one game.
     menuGame?.let { game ->
@@ -2277,7 +2277,7 @@ fun LibraryScreen(
             onDismiss = { fullDetailGame = null }
         )
     }
-        }
+    }
 }
 
 /**
@@ -3924,12 +3924,15 @@ private fun OpenConsoleGameTile(
                 focused = it.isFocused
                 onResumeFocus(it.isFocused)
             }
+            // Outline stays outside the art clip and the focus scale.
+            .focusOutline(focused = focused, cornerRadius = 14.dp, outset = 4.dp)
             .foundationCombinedClickable(
                 indication = null,
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                 onClick = onClick,
                 onLongClick = onLongClick
             )
+            .padding(4.dp)
     ) {
         Box(
             Modifier
@@ -3945,7 +3948,6 @@ private fun OpenConsoleGameTile(
                     spotShadowColor = accent.copy(alpha = 0.35f)
                 }
                 .clip(shape)
-                .focusOutline(focused = focused)
                 .registerResumeTile(resumeKey)
         ) {
             if (art != null) {
