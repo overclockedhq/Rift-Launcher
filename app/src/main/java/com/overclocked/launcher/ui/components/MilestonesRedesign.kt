@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -168,9 +169,11 @@ internal fun MilestonesRedesign(
     val totalMinutes = playtime.entries.filter { it.key.startsWith("game:") }.sumOf { it.value.totalMinutes }
     val timeSpent = states.firstOrNull { it.def.id == "total-10" } ?: next
     val hoursPlayed = totalMinutes / 60f
-    Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f)).padding(bottom = canvasPx(72f))) {
+    Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f)).padding(bottom = canvasPx(56f))) {
         if (detail == null) {
-            Spacer(Modifier.height(canvasPx(18f)))
+            val overviewHeader: @Composable () -> Unit = {
+            Column {
+            Spacer(Modifier.height(canvasPx(16f)))
             playingUnlock?.let { unlocked ->
                 UnlockCelebration(
                     state = unlocked,
@@ -179,15 +182,15 @@ internal fun MilestonesRedesign(
                 )
             }
             Row(
-                Modifier.fillMaxWidth().height(canvasPx(156f)),
+                Modifier.fillMaxWidth().height(canvasPx(78f)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(Modifier.width(canvasPx(470f)), verticalAlignment = Alignment.CenterVertically) {
-                    ProgressRing(overallPercent, sizePx = 118f)
+                    ProgressRing(overallPercent, sizePx = 84f)
                     Spacer(Modifier.width(canvasPx(18f)))
                     Column {
                         Row(verticalAlignment = Alignment.Bottom) {
-                            Text("$unlocked", style = redesignTitle(58f, 600))
+                            Text("$unlocked", style = redesignTitle(44f, 600))
                             Text(" / ${states.size}", style = redesignTitle(28f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
                         }
                         Text("milestone types unlocked", style = redesignBody(18f, 500, RedesignMuted))
@@ -199,7 +202,7 @@ internal fun MilestonesRedesign(
                     Spacer(Modifier.width(canvasPx(14f)))
                     Column {
                         Row(verticalAlignment = Alignment.Bottom) {
-                            Text("$streak", style = redesignTitle(58f, 600))
+                            Text("$streak", style = redesignTitle(44f, 600))
                             Text(" days", style = redesignTitle(28f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
                         }
                         Text("Current streak · Best $bestStreak", style = redesignBody(18f, 500, RedesignMuted))
@@ -221,30 +224,35 @@ internal fun MilestonesRedesign(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    ProgressRing(((timeSpent?.progressFraction ?: 1f) * 100).toInt(), sizePx = 80f)
+                    ProgressRing(((timeSpent?.progressFraction ?: 1f) * 100).toInt(), sizePx = 64f)
                 }
                 StatDivider()
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Text("%,d".format(points), style = redesignTitle(58f, 600))
+                    Text("%,d".format(points), style = redesignTitle(44f, 600))
                     Text("Rift points", style = redesignBody(18f, 500, RedesignMuted))
                     Text("Milestones %,d · Achievements %,d".format(milestonePoints, raPoints), style = redesignMono(15f, 600, RedesignMuted))
                 }
             }
             RedesignHairline()
             Spacer(Modifier.height(canvasPx(8f)))
-            Row(Modifier.fillMaxWidth().height(canvasPx(66f)), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(canvasPx(40f)), verticalAlignment = Alignment.CenterVertically) {
                 RedesignUnderlineTabs(
                     labels = listOf("Your games", "Account milestones", "All categories"),
                     selected = section.ordinal,
                     onSelect = { section = MsSection.entries[it] },
-                    modifier = Modifier.weight(1f),
-                    fontPx = 24f,
+                    modifier = Modifier.fillMaxWidth(),
+                    fontPx = 16f,
+                    gapPx = 18f,
                 )
-                if (section == MsSection.GAMES) {
-                    Text("SORT", style = redesignMono(13f))
-                    Spacer(Modifier.width(canvasPx(16f)))
-                    RedesignUnderlineTabs(MsSortMode.entries.map { it.label }, sort.ordinal, { sort = MsSortMode.entries[it] }, fontPx = 19f)
-                } else if (section == MsSection.ACCOUNT) {
+            }
+            if (section == MsSection.GAMES) {
+                Row(Modifier.fillMaxWidth().height(canvasPx(36f)), verticalAlignment = Alignment.CenterVertically) {
+                    Text("SORT", style = redesignMono(12f))
+                    Spacer(Modifier.width(canvasPx(12f)))
+                    RedesignUnderlineTabs(MsSortMode.entries.map { it.label }, sort.ordinal, { sort = MsSortMode.entries[it] }, fontPx = 14f, gapPx = 14f)
+                }
+            } else if (section == MsSection.ACCOUNT) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     Text(
                         if (ochq.linked) "${ochq.username ?: "Signed in"} · ${if (ochq.syncing) "Syncing" else "Synced"}"
                         else "Overclocked HQ",
@@ -254,52 +262,45 @@ internal fun MilestonesRedesign(
                 }
             }
             RedesignHairline()
-            Spacer(Modifier.height(canvasPx(16f)))
-            when (section) {
-                MsSection.GAMES -> {
-                    Spacer(Modifier.height(canvasPx(4f)))
-                    if (sortedRows.isEmpty()) {
+            Spacer(Modifier.height(canvasPx(12f)))
+            }
+            }
+            if (section == MsSection.GAMES && sortedRows.isNotEmpty()) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(5),
+                    state = rememberLazyGridState(),
+                    horizontalArrangement = Arrangement.spacedBy(canvasPx(30f)),
+                    verticalArrangement = Arrangement.spacedBy(canvasPx(22f)),
+                            modifier = Modifier.weight(1f),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = canvasPx(36f)),
+                        ) {
+                            item(span = { GridItemSpan(maxLineSpan) }) { overviewHeader() }
+                    itemsIndexed(sortedRows, key = { _, row -> row.game.id }) { index, row ->
+                        val nextGame = row.states.filter { !it.unlocked }.maxByOrNull { it.progressFraction }
+                        GameProgressCard(
+                            title = row.game.title,
+                            subtitle = "${row.game.system.label} · ${row.percent}% complete",
+                            detail = nextGame?.let { "${it.progressText} to ${it.def.title}" },
+                            artPath = gameArtwork[row.game.id],
+                            percent = row.percent,
+                            focusRequester = if (index == 0) firstFocus else null,
+                            onClick = { detailGameId = row.game.id },
+                            landscape = true,
+                        )
+                    }
+                }
+            } else {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    overviewHeader()
+                    if (section == MsSection.GAMES) {
                         Text("No games yet. Link a ROM folder to start tracking milestones.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
                     } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(5),
-                            state = rememberLazyGridState(),
-                            horizontalArrangement = Arrangement.spacedBy(canvasPx(30f)),
-                            verticalArrangement = Arrangement.spacedBy(canvasPx(22f)),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            itemsIndexed(sortedRows, key = { _, row -> row.game.id }) { index, row ->
-                                val nextGame = row.states.filter { !it.unlocked }.maxByOrNull { it.progressFraction }
-                                GameProgressCard(
-                                    title = row.game.title,
-                                    subtitle = "${row.game.system.label} · ${row.percent}% complete",
-                                    detail = nextGame?.let { "${it.progressText} to ${it.def.title}" },
-                                    artPath = gameArtwork[row.game.id],
-                                    percent = row.percent,
-                                    focusRequester = if (index == 0) firstFocus else null,
-                                    onClick = { detailGameId = row.game.id },
-                                    landscape = true,
-                                )
-                            }
-                        }
-                    }
-                    ModalHints(
-                        listOf(
-                            ControllerHint("D-pad", "Move"),
-                            ControllerHint("A", "Select"),
-                            ControllerHint("B", "Back"),
-                            ControllerHint("LB RB", "Milestone sections"),
-                        ),
-                    )
-                }
-                MsSection.ACCOUNT, MsSection.CATEGORIES -> {
-                    val pool = if (section == MsSection.ACCOUNT) {
-                        states.filter { it.def.category != Milestones.Category.PER_GAME }
-                    } else states
-                    RedesignUnderlineTabs(Milestones.Tier.entries.map { it.label }, tier.ordinal, { tier = Milestones.Tier.entries[it] }, fontPx = 16f)
-                    Spacer(Modifier.height(canvasPx(12f)))
-                    val shown = pool.filter { it.def.tier == tier }
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                        val pool = if (section == MsSection.ACCOUNT) {
+                            states.filter { it.def.category != Milestones.Category.PER_GAME }
+                        } else states
+                        RedesignUnderlineTabs(Milestones.Tier.entries.map { it.label }, tier.ordinal, { tier = Milestones.Tier.entries[it] }, fontPx = 16f)
+                        Spacer(Modifier.height(canvasPx(12f)))
+                        val shown = pool.filter { it.def.tier == tier }
                         if (shown.isEmpty()) Text("No milestones in this group.", style = redesignBody(18f, 500, RedesignMuted))
                         shown.forEachIndexed { index, state ->
                             MilestoneRow(state, if (index == 0) firstFocus else null)
@@ -312,6 +313,14 @@ internal fun MilestonesRedesign(
                     }
                 }
             }
+            ModalHints(
+                listOf(
+                    ControllerHint("D-pad", "Move"),
+                    ControllerHint("A", "Select"),
+                    ControllerHint("B", "Back"),
+                    ControllerHint("LB RB", "Milestone sections"),
+                ),
+            )
         } else {
             MilestoneDetail(
                 title = detail.game.title,

@@ -1726,6 +1726,12 @@ fun HomeBackgroundLayer(
     readabilityVeil: Boolean = true,
     /** False pauses the GIF while another opaque page covers this layer. */
     playing: Boolean = true,
+    /**
+     * False drops the GIF AndroidView. A hardware ImageView can composite
+     * above later Compose layers, so a game-details page must not leave it
+     * in the window.
+     */
+    liveView: Boolean = true,
     /** The missing-download line belongs only on Settings, Home background. */
     showMissingPrompt: Boolean = false,
 ) {
@@ -1769,7 +1775,7 @@ fun HomeBackgroundLayer(
                     .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
                     .padding(horizontal = 12.dp, vertical = 5.dp)
             )
-        } else if (gifDrawable != null) {
+        } else if (gifDrawable != null && liveView) {
             val drawable = gifDrawable
             AndroidView(
                 factory = { ctx ->

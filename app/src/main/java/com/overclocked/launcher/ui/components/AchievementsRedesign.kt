@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -129,15 +130,17 @@ internal fun AchievementsRedesign(
 
     Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f)).padding(bottom = canvasPx(72f))) {
         if (detailGame == null || detailProgress == null) {
-            Spacer(Modifier.height(canvasPx(18f)))
-            Row(Modifier.fillMaxWidth().height(canvasPx(156f)), verticalAlignment = Alignment.CenterVertically) {
+            val overviewHeader: @Composable () -> Unit = {
+            Column {
+            Spacer(Modifier.height(canvasPx(16f)))
+            Row(Modifier.fillMaxWidth().height(canvasPx(140f)), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.width(canvasPx(530f)), verticalAlignment = Alignment.CenterVertically) {
-                    ProgressRing(if (total == 0) 0 else unlocked * 100 / total, sizePx = 118f)
+                    ProgressRing(if (total == 0) 0 else unlocked * 100 / total, sizePx = 106f)
                     Spacer(Modifier.width(canvasPx(18f)))
                     Column {
                         Text("LIBRARY PROGRESS", style = redesignMono(15f, 700, RedesignMuted))
                         Row(verticalAlignment = Alignment.Bottom) {
-                            Text("$unlocked", style = redesignTitle(58f, 600))
+                            Text("$unlocked", style = redesignTitle(52f, 600))
                             Text(" / $total", style = redesignTitle(28f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
                         }
                         Text("achievements unlocked", style = redesignBody(18f, 500, RedesignMuted))
@@ -146,19 +149,19 @@ internal fun AchievementsRedesign(
                 Box(Modifier.width(canvasPx(1f)).height(canvasPx(92f)).background(RedesignLine))
                 Column(Modifier.width(canvasPx(420f)).padding(start = canvasPx(28f))) {
                     Row(verticalAlignment = Alignment.Bottom) {
-                        Text("$earnedPts", style = redesignTitle(58f, 600))
+                        Text("$earnedPts", style = redesignTitle(52f, 600))
                         Text(" / $allPts", style = redesignTitle(28f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
                     }
                     Text("RetroAchievements points", style = redesignBody(18f, 500, RedesignMuted))
                 }
                 Box(Modifier.width(canvasPx(1f)).height(canvasPx(92f)).background(RedesignLine))
                 Column(Modifier.width(canvasPx(260f)).padding(start = canvasPx(28f))) {
-                    Text("$mastered", style = redesignTitle(58f, 600))
+                    Text("$mastered", style = redesignTitle(52f, 600))
                     Text("Games mastered", style = redesignBody(18f, 500, RedesignMuted))
                 }
                 Box(Modifier.width(canvasPx(1f)).height(canvasPx(92f)).background(RedesignLine))
                 Column(Modifier.width(canvasPx(260f)).padding(start = canvasPx(28f))) {
-                    Text("${ok.size}", style = redesignTitle(58f, 600))
+                    Text("${ok.size}", style = redesignTitle(52f, 600))
                     Text("Games tracked", style = redesignBody(18f, 500, RedesignMuted))
                 }
                 Spacer(Modifier.weight(1f))
@@ -187,8 +190,8 @@ internal fun AchievementsRedesign(
             }
             RedesignHairline()
             Spacer(Modifier.height(canvasPx(8f)))
-            Row(Modifier.fillMaxWidth().height(canvasPx(66f)), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                RedesignUnderlineTabs(AchSortMode.entries.map { it.label }, sort.ordinal, { sort = AchSortMode.entries[it] }, fontPx = 19f)
+            Row(Modifier.fillMaxWidth().height(canvasPx(52f)), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                RedesignUnderlineTabs(AchSortMode.entries.map { it.label }, sort.ordinal, { sort = AchSortMode.entries[it] }, fontPx = 16f, gapPx = 16f)
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text("Rift points", style = redesignBody(16f, 500, RedesignMuted))
                     Spacer(Modifier.width(canvasPx(10f)))
@@ -196,16 +199,17 @@ internal fun AchievementsRedesign(
                 }
             }
             RedesignHairline()
-            Spacer(Modifier.height(canvasPx(16f)))
-            when {
-                username == null -> Text("Sign in to RetroAchievements in Settings, Accounts.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
-                sorted.isEmpty() -> Text("No RetroAchievements games in this library.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
-                else -> LazyVerticalGrid(
+            Spacer(Modifier.height(canvasPx(12f)))
+            }
+            }
+            if (username != null && sorted.isNotEmpty()) {
+                LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
                     horizontalArrangement = Arrangement.spacedBy(canvasPx(30f)),
                     verticalArrangement = Arrangement.spacedBy(canvasPx(22f)),
                     modifier = Modifier.weight(1f),
                 ) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { overviewHeader() }
                     itemsIndexed(sorted, key = { _, game -> game.id }) { index, game ->
                         val progress = ok[game.id]
                         val percent = if (progress == null || progress.achievements.isEmpty()) 0 else progress.unlockedCount * 100 / progress.achievements.size
@@ -223,6 +227,15 @@ internal fun AchievementsRedesign(
                             onClick = { if (progress != null) detailId = game.id },
                             landscape = true,
                         )
+                    }
+                }
+            } else {
+                Column(Modifier.weight(1f)) {
+                    overviewHeader()
+                    if (username == null) {
+                        Text("Sign in to RetroAchievements in Settings, Accounts.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
+                    } else {
+                        Text("No RetroAchievements games in this library.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
                     }
                 }
             }

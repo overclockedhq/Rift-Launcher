@@ -228,6 +228,7 @@ internal fun RedesignUnderlineTabs(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     fontPx: Float = 22f,
+    gapPx: Float = 28f,
 ) {
     val accent = LocalAccentColor.current
     val reduce = LocalReduceEffects.current
@@ -245,11 +246,13 @@ internal fun RedesignUnderlineTabs(
         label = "uline-w",
     )
     Box(modifier) {
-        Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
+        Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(gapPx))) {
             labels.forEachIndexed { index, label ->
                 Text(
                     label,
                     style = redesignTitle(fontPx, 600, if (index == selected) RedesignText else RedesignTabIdle),
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .onGloballyPositioned { coords ->
                             positions[index] = coords.positionInParent().x to coords.size.width.toFloat()

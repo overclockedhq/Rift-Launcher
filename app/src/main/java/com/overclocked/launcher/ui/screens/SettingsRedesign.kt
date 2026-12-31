@@ -304,7 +304,7 @@ internal fun SettingsRedesignRail(
                     .clip(RoundedCornerShape(m.px(3f)))
                     .background(accent),
             )
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxSize()) {
                 pages.forEach { tab ->
                     val selected = !searching && page == tab
                     val feature = tab == SettingsPage.DOWNLOADS
@@ -321,7 +321,7 @@ internal fun SettingsRedesignRail(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .height(m.px(80f))
+                            .weight(1f)
                             .clip(RoundedCornerShape(m.px(14f)))
                             .focusRequester(tabFocusRequesters.getOrPut(tab.name) { FocusRequester() })
                             .onFocusChanged { if (it.isFocused) onTabFocusLanded(tab.name) }
@@ -358,11 +358,6 @@ internal fun SettingsRedesignRail(
                 }
             }
         }
-        Text(
-            "Press / to search",
-            style = settingsBody(14f, 500, SettingsMuted),
-            modifier = Modifier.padding(top = m.px(12f), bottom = m.px(8f)),
-        )
     }
 }
 

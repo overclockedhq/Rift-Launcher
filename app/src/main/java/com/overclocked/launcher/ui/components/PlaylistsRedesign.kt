@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed as lazyItemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -556,59 +558,61 @@ private fun IssueContents(
 ) {
     val accent = LocalAccentColor.current
     val first = firstFocus
-    var focusedGame by remember { mutableStateOf(issue.games.firstOrNull()) }
     LaunchedEffect(issue.key, issue.games.size) {
         kotlinx.coroutines.delay(40)
         runCatching { first.requestFocus() }
     }
     val minutes = issue.games.sumOf { playtime["game:${it.id}"]?.totalMinutes ?: 0 }
-    Box(Modifier.fillMaxSize().padding(start = canvasPx(64f), end = canvasPx(64f), bottom = canvasPx(96f))) {
+    Box(Modifier.fillMaxSize().padding(start = canvasPx(64f), end = canvasPx(64f), bottom = canvasPx(108f))) {
         Row(Modifier.fillMaxSize()) {
-            Column(Modifier.width(canvasPx(350f)).fillMaxHeight().padding(end = canvasPx(36f))) {
-                Text("PLAYLISTS", style = redesignMono(13f))
-                Spacer(Modifier.height(canvasPx(14f)))
-                issues.forEachIndexed { index, row ->
-                    var focused by remember { mutableStateOf(false) }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .onFocusChanged {
-                                focused = it.isFocused
-                                if (it.isFocused) onSelect(index)
+            Column(Modifier.width(canvasPx(400f)).fillMaxHeight().padding(end = canvasPx(28f))) {
+                Text("PLAYLISTS", style = redesignMono(14f))
+                Spacer(Modifier.height(canvasPx(12f)))
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(canvasPx(8f)),
+                ) {
+                    lazyItemsIndexed(issues) { index, row ->
+                        var focused by remember { mutableStateOf(false) }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged {
+                                    focused = it.isFocused
+                                    if (it.isFocused) onSelect(index)
+                                }
+                                .focusOutline(focused = focused)
+                                .clickable { onSelect(index) }
+                                .padding(vertical = canvasPx(14f), horizontal = canvasPx(10f)),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (index == selected) Box(Modifier.width(canvasPx(3f)).height(canvasPx(64f)).background(accent))
+                            Spacer(Modifier.width(canvasPx(12f)))
+                            Text(row.number, style = redesignMono(17f, 600, if (index == selected) accent else RedesignMuted), modifier = Modifier.width(canvasPx(44f)))
+                            val art = rememberArtworkBitmap(LocalContext.current, row.games.firstOrNull()?.let { gameArtwork[it.id] }, 160)
+                            Box(Modifier.size(canvasPx(72f), canvasPx(100f)).clip(RoundedCornerShape(canvasPx(4f))).background(Color(0xFF1C1B21))) {
+                                if (art != null) Image(art, row.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             }
-                            .clickable { onSelect(index) }
-                            .padding(vertical = canvasPx(16f), horizontal = canvasPx(8f)),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (index == selected) Box(Modifier.width(canvasPx(3f)).height(canvasPx(48f)).background(accent))
-                        Spacer(Modifier.width(canvasPx(12f)))
-                        Text(row.number, style = redesignMono(15f, 600, if (index == selected) accent else RedesignMuted), modifier = Modifier.width(canvasPx(40f)))
-                        val art = rememberArtworkBitmap(LocalContext.current, row.games.firstOrNull()?.let { gameArtwork[it.id] }, 96)
-                        Box(Modifier.size(canvasPx(54f), canvasPx(76f)).clip(RoundedCornerShape(canvasPx(3f))).background(Color(0xFF1C1B21))) {
-                            if (art != null) Image(art, row.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        }
-                        Spacer(Modifier.width(canvasPx(14f)))
-                        Column {
-                            Text(row.title, style = redesignTitle(24f, 600, if (index == selected || focused) RedesignText else RedesignMuted), maxLines = 1)
-                            Text("${row.games.size} GAMES", style = redesignMono(13f))
+                            Spacer(Modifier.width(canvasPx(16f)))
+                            Column {
+                                Text(row.title, style = redesignTitle(28f, 600, if (index == selected || focused) RedesignText else RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${row.games.size} GAMES", style = redesignMono(16f))
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                Text("Focus a tab to switch.", style = redesignBody(12f, 500, RedesignMuted))
-                Text("No backing out.", style = redesignBody(12f, 500, RedesignMuted))
+                Text("Focus a tab to switch.", style = redesignBody(13f, 500, RedesignMuted))
             }
             Box(Modifier.width(1.dp).fillMaxHeight().background(RedesignLine))
             Column(Modifier.weight(1f).padding(start = canvasPx(56f))) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                    Column(Modifier.weight(1f)) {
-                        Text("CONTENTS · ISSUE ${issue.number}", style = redesignMono(13f, 600, accent))
-                        Spacer(Modifier.height(canvasPx(12f)))
-                        Text(issue.title, style = redesignTitle(68f, 700))
-                        Spacer(Modifier.height(canvasPx(12f)))
-                        Text(issue.subtitle, style = redesignBody(20f, 500, RedesignSecondary))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(48f))) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text("CONTENTS · ISSUE ${issue.number}", style = redesignMono(13f, 600, accent))
+                    Spacer(Modifier.height(canvasPx(8f)))
+                    Text(issue.title, style = redesignTitle(48f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(canvasPx(6f)))
+                    Text(issue.subtitle, style = redesignBody(18f, 500, RedesignSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(canvasPx(10f)))
+                    Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(36f))) {
                         StatBlock("GAMES", "${issue.games.size}")
                         StatBlock("LOGGED", formatPlaytime(minutes))
                         StatBlock("LAST PLAYED", lastPlayedLabel(issue.games, playtime))
@@ -622,6 +626,7 @@ private fun IssueContents(
                     horizontalArrangement = Arrangement.spacedBy(canvasPx(40f)),
                     verticalArrangement = Arrangement.spacedBy(canvasPx(22f)),
                     modifier = Modifier.weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = canvasPx(28f)),
                 ) {
                     itemsIndexed(issue.games, key = { _, game -> game.id }) { index, game ->
                         val art = rememberArtworkBitmap(LocalContext.current, gameArtwork[game.id], 256)
@@ -631,17 +636,14 @@ private fun IssueContents(
                         Row(
                             Modifier
                                 .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
-                                .onFocusChanged {
-                                    focused = it.isFocused
-                                    if (it.isFocused) focusedGame = game
-                                }
-                                .focusOutline()
+                                .onFocusChanged { focused = it.isFocused }
+                                .focusOutline(focused = focused, cornerRadius = canvasPx(6f), outset = canvasPx(4f))
                                 .clickable { onOpenGame(game) }
-                                .padding(bottom = canvasPx(18f)),
+                                .padding(canvasPx(6f)),
                         ) {
                             Box(
                                 Modifier
-                                    .size(canvasPx(104f), canvasPx(144f))
+                                    .size(canvasPx(116f), canvasPx(160f))
                                     .redesignFocusLift(focused, 5f, 1.035f)
                                     .clip(RoundedCornerShape(canvasPx(4f)))
                                     .background(Color(0xFF1C1B21)),
@@ -652,7 +654,7 @@ private fun IssueContents(
                             Column {
                                 Text("%02d".format(index + 1), style = redesignMono(15f, 600, accent))
                                 Spacer(Modifier.height(canvasPx(8f)))
-                                Text(game.title, style = redesignTitle(25f, 600), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(game.title, style = redesignTitle(27f, 600), maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(canvasPx(10f)))
                                 Text(listOfNotNull(game.system.label, year?.toString()).joinToString(" · "), style = redesignBody(17f, 500, RedesignSecondary), maxLines = 1)
                                 Text(playLine(entry), style = redesignMono(14f))
@@ -662,21 +664,17 @@ private fun IssueContents(
                 }
             }
         }
-        Row(
-            Modifier.align(Alignment.BottomEnd).padding(bottom = canvasPx(8f)),
-            horizontalArrangement = Arrangement.spacedBy(canvasPx(44f)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            focusedGame?.let {
-                Text("FOCUSED: ${it.title.uppercase(Locale.US)} · ${it.system.label.uppercase(Locale.US)}", style = redesignMono(14f))
-            }
-            Text("Mark as beaten", style = redesignTitle(24f, 600, RedesignSecondary))
-            Text(
-                if (issue.key == "surprise") "Surprise me" else "Play",
-                style = redesignTitle(24f, 600, RedesignText),
-                modifier = Modifier.clickable { if (issue.key == "surprise") onSurprise() else onLaunch() },
-            )
-        }
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(canvasPx(72f))
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color.Transparent, Color(0xF2121116)),
+                    ),
+                ),
+        )
         ModalHints(
             listOf(
                 ControllerHint("D-pad", "Navigate"),
