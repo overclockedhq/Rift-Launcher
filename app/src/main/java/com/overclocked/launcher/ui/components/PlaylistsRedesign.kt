@@ -155,7 +155,7 @@ internal fun PlaylistsRedesign(
         return
     }
 
-    Box(modifier.fillMaxSize().padding(horizontal = canvasPx(64f))) {
+    Box(modifier.fillMaxSize().background(Color(0xFF121116)).padding(horizontal = canvasPx(64f))) {
         if (openCollection == null) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
                 IssueEditorial(issue, playtime, Modifier.weight(0.9f))
@@ -230,24 +230,38 @@ private fun IssueEditorial(issue: RackIssue, playtime: Map<String, PlaytimeEntry
     Column(modifier.fillMaxHeight()) {
         Text("PLAYLISTS · ISSUE ${issueNumber(issue, playtime)}${if (issue.auto) " · AUTO" else ""}", style = redesignMono(13f, 600, accent))
         Spacer(Modifier.height(canvasPx(12f)))
-        Text(issue.title, style = redesignTitle(64f, 700), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(issue.title, style = redesignTitle(72f, 700), maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(issue.subtitle, style = redesignBody(18f, 500, RedesignSecondary), maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(canvasPx(18f)))
         RedesignHairline()
+        val lastPlayed = issue.games.maxOfOrNull { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L } ?: 0L
+        val lastLabel = if (lastPlayed <= 0L) "Never" else {
+            val days = ((System.currentTimeMillis() - lastPlayed) / 86_400_000L).toInt()
+            when {
+                days <= 0 -> "today"
+                days == 1 -> "yesterday"
+                else -> "${days}d ago"
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(12f)), horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
             Column { Text("${issue.games.size}", style = redesignTitle(28f, 700, accent)); Text("Games", style = redesignBody(14f, 500, RedesignMuted)) }
             Column { Text(formatPlaytime(minutes), style = redesignTitle(28f, 700, accent)); Text("Total time", style = redesignBody(14f, 500, RedesignMuted)) }
+            Column { Text(lastLabel, style = redesignTitle(28f, 700, accent)); Text("Last played", style = redesignBody(14f, 500, RedesignMuted)) }
         }
         RedesignHairline()
         Spacer(Modifier.height(canvasPx(12f)))
         Text("CONTENTS", style = redesignMono(13f))
         issue.games.take(6).forEachIndexed { index, game ->
-            Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(6f))) {
+            Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(6f)), verticalAlignment = Alignment.CenterVertically) {
                 Text("%02d".format(index + 1), style = redesignMono(13f, 600, accent))
                 Spacer(Modifier.width(canvasPx(10f)))
-                Text(game.title, style = redesignBody(16f, 500), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(game.title, style = redesignBody(16f, 500), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.weight(1f).padding(horizontal = canvasPx(8f)).height(1.dp).background(RedesignLine))
+                Text("p.${index + 2}", style = redesignMono(12f, 500, RedesignMuted))
             }
         }
+        Spacer(Modifier.weight(1f))
+        Text("P. ${issueNumber(issue, playtime)}", style = redesignMono(12f, 600, RedesignMuted))
     }
 }
 
@@ -268,8 +282,8 @@ private fun IssueCover(
     Box(modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
         Box(
             Modifier
-                .width(canvasPx(280f))
-                .height(canvasPx(400f))
+                .width(canvasPx(340f))
+                .height(canvasPx(480f))
                 .focusRequester(focusRequester)
                 .onFocusChanged { focused = it.isFocused }
                 .redesignFocusLift(focused, 8f, 1.025f)

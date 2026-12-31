@@ -138,6 +138,11 @@ internal fun AchievementsRedesign(
                                 val result = RetroAchievements.refreshProgress(context, game, force = true)
                                 val progress = result?.progress
                                 if (progress != null) states = states + (game.id to RetroAchievements.ResolveResult.Ok(progress))
+                                if (result != null) {
+                                    com.overclocked.launcher.data.enqueueRaUnlockToasts(
+                                        game.id, game.title, result.newlyUnlocked, result.pointsAwarded,
+                                    )
+                                }
                             }
                             refreshing = false
                         }

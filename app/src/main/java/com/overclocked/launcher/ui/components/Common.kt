@@ -74,6 +74,7 @@ import com.overclocked.launcher.controlcenter.glow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.border
 import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1776,12 +1777,17 @@ fun HomeBackgroundLayer(
                     }
                 },
                 update = { view ->
-                    view.setImageDrawable(drawable)
-                    val animated = drawable as? android.graphics.drawable.AnimatedImageDrawable
-                    if (playing) animated?.start() else animated?.stop()
+                    runCatching {
+                        if (view.drawable !== drawable) view.setImageDrawable(drawable)
+                        val animated = drawable as? android.graphics.drawable.AnimatedImageDrawable
+                        if (playing) animated?.start() else animated?.stop()
+                    }
                 },
                 onRelease = { view ->
-                    (view.drawable as? android.graphics.drawable.AnimatedImageDrawable)?.stop()
+                    runCatching {
+                        (view.drawable as? android.graphics.drawable.AnimatedImageDrawable)?.stop()
+                        view.setImageDrawable(null)
+                    }
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -1793,7 +1799,7 @@ fun HomeBackgroundLayer(
         } else if (customBitmap != null || previewImage != null) {
             if (previewImage != null) {
                 Image(previewImage, null, contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.24f), modifier = Modifier.fillMaxSize())
-            } else if (customBitmap != null) {
+            } else if (customBitmap != null && runCatching { !customBitmap.asAndroidBitmap().isRecycled }.getOrDefault(true)) {
                 Image(
                     bitmap = customBitmap,
                     contentDescription = null,

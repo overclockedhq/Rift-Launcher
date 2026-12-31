@@ -174,7 +174,13 @@ fun RiftToastHost(
 ) {
     val queue by RiftToastBus.queue.collectAsState()
     val foreground by com.overclocked.launcher.data.RiftForeground.isForeground.collectAsState()
-    if (interactive && !foreground) return
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
+    val resumed = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+    // In-app host follows the activity, not only the foreground flag.
+    // A paused launcher must not animate a toast away unseen, and a
+    // resumed launcher must still draw queued unlocks if the flag lags.
+    if (interactive && !resumed) return
     if (!interactive && foreground) return
     val head = queue.firstOrNull() ?: return
     if (holdAppUpdate && head.kind == RiftToastKind.APP_UPDATE) return

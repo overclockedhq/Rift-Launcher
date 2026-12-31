@@ -1,11 +1,11 @@
 package com.overclocked.launcher.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,25 +22,37 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.overclocked.launcher.controlcenter.CcIcons
+import com.overclocked.launcher.data.ArtworkFit
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameSystem
+import com.overclocked.launcher.data.PlaytimeEntry
+import com.overclocked.launcher.data.RomScanner
+import com.overclocked.launcher.ui.components.ConsoleArtColumn
+import com.overclocked.launcher.ui.components.ConsoleUnderlineChoice
+import com.overclocked.launcher.ui.components.ControllerHint
+import com.overclocked.launcher.ui.components.ModalHints
 import com.overclocked.launcher.ui.components.RedesignHairline
 import com.overclocked.launcher.ui.components.RedesignUnderlineTabs
+import com.overclocked.launcher.ui.components.ShelfManageData
+import com.overclocked.launcher.ui.components.ShelfManageRow
 import com.overclocked.launcher.ui.components.canvasPx
 import com.overclocked.launcher.ui.components.redesignBody
 import com.overclocked.launcher.ui.components.redesignMono
@@ -48,13 +60,17 @@ import com.overclocked.launcher.ui.components.redesignTitle
 import com.overclocked.launcher.ui.components.rememberArtworkBitmap
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 
 @Composable
 internal fun PlatformsRedesign(
     romFolders: Map<String, List<String>>,
     parentRomFolder: String?,
     parentMatchedSystems: Set<String>,
+    parentMatchedFolders: Map<String, String> = emptyMap(),
     games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry> = emptyMap(),
     consoleArtwork: Map<String, String>,
     gameArtwork: Map<String, String>,
     onAddFolder: (GameSystem) -> Unit,
@@ -63,6 +79,9 @@ internal fun PlatformsRedesign(
     onOpenDroidDeck: () -> Unit,
     onBack: () -> Unit,
     onScrapeConsole: (GameSystem) -> Unit,
+    onPickConsoleArtwork: (GameSystem) -> Unit = {},
+    onScrapeConsoleArtwork: (GameSystem) -> Unit = {},
+    onRemoveConsoleArtwork: (GameSystem) -> Unit = {},
     onRescan: () -> Unit,
     scanning: Boolean,
     bottomClearance: Dp,
@@ -83,7 +102,7 @@ internal fun PlatformsRedesign(
     var adding by remember { mutableStateOf(false) }
     val shown = if (tab == 0) systems.filter { linked(it) } else systems
     val first = remember { FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(tab, detail) {
+    LaunchedEffect(tab, detail) {
         kotlinx.coroutines.delay(60)
         runCatching { first.requestFocus() }
     }
@@ -98,174 +117,284 @@ internal fun PlatformsRedesign(
 
     val platformScale = maxOf(com.overclocked.launcher.ui.components.canvasScale(), 0.78f)
     androidx.compose.runtime.CompositionLocalProvider(com.overclocked.launcher.ui.components.LocalCanvasScale provides platformScale) {
-    Column(Modifier.fillMaxSize().background(Color(0xFF121116)).padding(start = canvasPx(64f), end = canvasPx(64f), top = canvasPx(78f), bottom = canvasPx(28f))) {
-        Text("Back", style = redesignTitle(18f, 600, accent), modifier = Modifier.clickable(onClick = onBack))
-        Text(if (tab == 0) "Platforms" else "Per-console settings", style = redesignTitle(42f, 700))
-        Text(
-            if (tab == 0) "Every linked platform, its folders, and its games. ${shown.count { it != GameSystem.PC }} linked."
-            else "Default emulator, drive mode, and artwork for each console's games.",
-            style = redesignBody(18f, 500, Color(0xFF9A98A6)),
-        )
-        Spacer(Modifier.height(canvasPx(14f)))
-        RedesignUnderlineTabs(listOf("Platforms", "Per-console settings"), tab, { tab = it })
-        Spacer(Modifier.height(canvasPx(14f)))
-        if (parentRomFolder != null) {
-            Text("ROMs · parent folder matched", style = redesignBody(16f, 500, Color(0xFFC9C6D2)), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(canvasPx(10f)))
-        }
         val open = detail
-        val reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
-        @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
-        androidx.compose.animation.SharedTransitionLayout(Modifier.weight(1f)) {
-        androidx.compose.animation.AnimatedContent(
-            targetState = open,
-            transitionSpec = {
-                val enterMs = if (reduce) 0 else if (targetState != null) 500 else 420
-                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(enterMs, easing = com.overclocked.launcher.ui.components.RedesignEase)) +
-                    androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(enterMs, easing = com.overclocked.launcher.ui.components.RedesignEase)) { if (targetState != null) it / 8 else -it / 8 })
-                    .togetherWith(
-                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(enterMs, easing = com.overclocked.launcher.ui.components.RedesignEase)) +
-                            androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(enterMs, easing = com.overclocked.launcher.ui.components.RedesignEase)) { if (targetState != null) -it / 8 else it / 8 }
+        if (open != null) {
+            PlatformDetail(
+                system = open,
+                folders = romFolders[open.name].orEmpty(),
+                parentFolder = parentMatchedFolders[open.name],
+                fromParent = open.name in parentMatchedSystems,
+                games = games.filter { it.system == open },
+                playtime = playtime,
+                artworkPath = consoleArtwork[open.name],
+                scraped = games.count { it.system == open && gameArtwork[it.id] != null },
+                emulator = consoleDefaultEmulators[open.name]?.takeIf { it.isNotBlank() } ?: open.defaultEmulator,
+                driveMode = consoleDriveModes[open.name],
+                scanning = scanning,
+                first = first,
+                onEmulator = { onConsoleDefaultEmulatorSelected(open, it) },
+                onDrive = { onConsoleDriveModeSelected(open, it) },
+                onAddFolder = { onAddFolder(open) },
+                onReplaceFolder = { onReplaceFolder(open, it) },
+                onRemoveFolder = { onRemoveFolder(open, it) },
+                onPickArtwork = { onPickConsoleArtwork(open) },
+                onScrapeArtwork = { onScrapeConsoleArtwork(open) },
+                onRemoveArtwork = { onRemoveConsoleArtwork(open) },
+                onRescan = onRescan,
+                onScrapeMissing = { onScrapeConsole(open) },
+                onOpenDroidDeck = onOpenDroidDeck,
+                onBack = { detail = null },
+                bottomClearance = bottomClearance,
+            )
+        } else {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF121116))
+                    .padding(start = canvasPx(48f), end = canvasPx(48f), top = canvasPx(56f), bottom = canvasPx(16f)),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Back", style = redesignTitle(16f, 600, accent), modifier = Modifier.clickable(onClick = onBack))
+                        Text(if (tab == 0) "Platforms" else "Per-console settings", style = redesignTitle(36f, 700))
+                        Text(
+                            if (tab == 0) "Every linked platform, its folders, and its games. ${shown.count { it != GameSystem.PC }} linked."
+                            else "Default emulator, drive mode, and artwork for each console's games.",
+                            style = redesignBody(15f, 500, Color(0xFF9A98A6)),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        "+ Add platform",
+                        style = redesignTitle(16f, 700, Color.White),
+                        modifier = Modifier
+                            .background(accent, androidx.compose.foundation.shape.RoundedCornerShape(canvasPx(8f)))
+                            .clickable { adding = true }
+                            .padding(horizontal = canvasPx(14f), vertical = canvasPx(8f)),
                     )
-            },
-            label = "platform-open",
-            modifier = Modifier.fillMaxSize().clip(androidx.compose.ui.graphics.RectangleShape),
-        ) { shownDetail ->
-        val open = shownDetail
-        if (open == null) {
-            if (shown.isEmpty()) {
-                Text("No platforms linked yet.", style = redesignBody(18f, 500, Color(0xFF9A98A6)))
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(canvasPx(56f)),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    itemsIndexed(shown, key = { _, system -> system.name }) { index, system ->
-                        val count = games.count { it.system == system }
-                        val context = LocalContext.current
-                        val art = rememberArtworkBitmap(context, consoleArtwork[system.name], 128)
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(canvasPx(96f))
-                                .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
-                                .clickable { detail = system },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                Modifier
-                                    .width(canvasPx(72f))
-                                    .height(canvasPx(72f))
-                                    .background(Color(0xFF1C1B21))
-                                    .then(
-                                        with(this@SharedTransitionLayout) {
-                                            Modifier.sharedElement(
-                                                rememberSharedContentState(key = "platform-art-${system.name}"),
-                                                animatedVisibilityScope = this@AnimatedContent,
-                                            )
-                                        }
-                                    ),
-                            ) {
-                                if (art != null) Image(art, system.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            }
-                            Spacer(Modifier.width(canvasPx(12f)))
-                            Column(Modifier.weight(1f)) {
-                                Text(system.label, style = redesignTitle(24f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("$count games", style = redesignBody(16f, 500, Color(0xFF9A98A6)))
-                            }
-                        }
-                        RedesignHairline()
+                }
+                Spacer(Modifier.height(canvasPx(10f)))
+                RedesignUnderlineTabs(listOf("Platforms", "Per-console settings"), tab, { tab = it })
+                Spacer(Modifier.height(canvasPx(8f)))
+                if (parentRomFolder != null) {
+                    Text("ROMs · parent folder matched", style = redesignBody(14f, 500, Color(0xFFC9C6D2)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(canvasPx(6f)))
+                }
+                if (adding) {
+                    val unlinked = systems.filterNot { linked(it) }
+                    if (unlinked.isEmpty()) Text("Every platform Rift supports is already linked.", style = redesignBody(15f, 500, Color(0xFF9A98A6)))
+                    unlinked.forEach { system ->
+                        Text(system.label, style = redesignTitle(16f, 600), modifier = Modifier.clickable { onAddFolder(system); adding = false }.padding(vertical = canvasPx(6f)))
                     }
                 }
-            }
-            Text("+ Add platform", style = redesignTitle(18f, 700, accent), modifier = Modifier.clickable { adding = true }.padding(vertical = canvasPx(10f)))
-            if (adding) {
-                val unlinked = systems.filterNot { linked(it) }
-                if (unlinked.isEmpty()) Text("Every platform Rift supports is already linked.", style = redesignBody(15f, 500, Color(0xFF9A98A6)))
-                unlinked.forEach { system ->
-                    Text(system.label, style = redesignTitle(16f, 600), modifier = Modifier.clickable { onAddFolder(system); adding = false }.padding(vertical = canvasPx(6f)))
-                }
-            }
-        } else {
-            val folders = romFolders[open.name].orEmpty()
-            val count = games.count { it.system == open }
-            val scraped = games.count { it.system == open && gameArtwork[it.id] != null }
-            Row(Modifier.fillMaxSize()) {
-                val context = LocalContext.current
-                val art = rememberArtworkBitmap(context, consoleArtwork[open.name], 720)
-                Box(
-                    Modifier
-                        .width(canvasPx(520f))
-                        .fillMaxHeight()
-                        .background(Color(0xFF1C1B21))
-                        .then(
-                            with(this@SharedTransitionLayout) {
-                                Modifier.sharedElement(
-                                    rememberSharedContentState(key = "platform-art-${open.name}"),
-                                    animatedVisibilityScope = this@AnimatedContent,
-                                )
+                if (shown.isEmpty()) {
+                    Text("No platforms linked yet.", style = redesignBody(16f, 500, Color(0xFF9A98A6)))
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        horizontalArrangement = Arrangement.spacedBy(canvasPx(28f)),
+                        verticalArrangement = Arrangement.spacedBy(canvasPx(2f)),
+                        modifier = Modifier.weight(1f).padding(top = canvasPx(8f)),
+                    ) {
+                        itemsIndexed(shown, key = { _, system -> system.name }) { index, system ->
+                            val count = games.count { it.system == system }
+                            val scraped = games.count { it.system == system && gameArtwork[it.id] != null }
+                            val folders = romFolders[system.name].orEmpty()
+                            val folderLabel = folders.firstOrNull()?.let { RomScanner.folderDisplayName(it) }
+                                ?: if (system.name in parentMatchedSystems) "From parent folder" else "No folder"
+                            val emulator = consoleDefaultEmulators[system.name] ?: system.defaultEmulator
+                            val context = LocalContext.current
+                            val art = rememberArtworkBitmap(context, consoleArtwork[system.name], 128)
+                            Column {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(canvasPx(72f))
+                                        .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
+                                        .clickable { detail = system },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(Modifier.width(canvasPx(48f)).height(canvasPx(48f)).background(Color(0xFF1C1B21))) {
+                                        if (art != null) Image(art, system.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                    }
+                                    Spacer(Modifier.width(canvasPx(10f)))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(system.label, style = redesignTitle(18f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("$count games · $folderLabel", style = redesignBody(13f, 500, Color(0xFF9A98A6)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(emulator, style = redesignTitle(14f, 600, accent), maxLines = 1)
+                                        Text("$scraped of $count scraped", style = redesignMono(11f, 500, Color(0xFF9A98A6)), maxLines = 1)
+                                    }
+                                }
+                                RedesignHairline()
                             }
-                        ),
-                ) {
-                    if (art != null) Image(art, open.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        }
+                    }
                 }
-                Column(Modifier.weight(1f).padding(start = canvasPx(28f)).verticalScroll(rememberScrollState())) {
-                    Text("PER-CONSOLE SETTINGS", style = redesignMono(13f, 600, accent))
-                    Text(open.label, style = redesignTitle(40f, 700))
-                    Text("${folders.size} folder(s) linked · $count game(s)", style = redesignBody(16f, 500, Color(0xFF9A98A6)))
-                    Spacer(Modifier.height(canvasPx(16f)))
-                    Text(if (open == GameSystem.PC) "Default front-end" else "Default emulator", style = redesignBody(16f, 600))
-                    val emulatorChoices = (listOf(open.defaultEmulator) + open.alternates).distinct()
-                    val currentEmulator = consoleDefaultEmulators[open.name]?.takeIf { it in emulatorChoices } ?: open.defaultEmulator
-                    RedesignUnderlineTabs(
-                        labels = emulatorChoices,
-                        selected = emulatorChoices.indexOf(currentEmulator).coerceAtLeast(0),
-                        onSelect = { onConsoleDefaultEmulatorSelected(open, emulatorChoices[it]) },
-                        fontPx = 16f,
+                Spacer(Modifier.height(bottomClearance))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlatformDetail(
+    system: GameSystem,
+    folders: List<String>,
+    parentFolder: String?,
+    fromParent: Boolean,
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    artworkPath: String?,
+    scraped: Int,
+    emulator: String,
+    driveMode: com.overclocked.launcher.clustertune.ClusterTune.DriveMode?,
+    scanning: Boolean,
+    first: FocusRequester,
+    onEmulator: (String) -> Unit,
+    onDrive: (com.overclocked.launcher.clustertune.ClusterTune.DriveMode?) -> Unit,
+    onAddFolder: () -> Unit,
+    onReplaceFolder: (String) -> Unit,
+    onRemoveFolder: (String) -> Unit,
+    onPickArtwork: () -> Unit,
+    onScrapeArtwork: () -> Unit,
+    onRemoveArtwork: () -> Unit,
+    onRescan: () -> Unit,
+    onScrapeMissing: () -> Unit,
+    onOpenDroidDeck: () -> Unit,
+    onBack: () -> Unit,
+    bottomClearance: Dp,
+) {
+    val accent = LocalAccentColor.current
+    val count = games.size
+    val lastMs = games.maxOfOrNull { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L } ?: 0L
+    val lastPlayed = if (lastMs <= 0L) "Never played" else {
+        val days = ((System.currentTimeMillis() - lastMs) / 86_400_000L).toInt()
+        "Last played " + when {
+            days <= 0 -> "today"
+            days == 1 -> "yesterday"
+            else -> "${days}d ago"
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF121116))) {
+        val unit = maxWidth / 100f
+        val panelWidth = maxWidth
+        val uSp = with(LocalDensity.current) { unit.toSp().value }
+        Column(Modifier.fillMaxSize().padding(bottom = bottomClearance)) {
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.width(panelWidth * 0.28f).fillMaxHeight()) {
+                    ConsoleArtColumn(
+                        system = system,
+                        emulatorLabel = emulator,
+                        gamesCount = count,
+                        lastPlayedText = lastPlayed,
+                        artworkPath = artworkPath,
+                        artworkFit = ArtworkFit.DEFAULT,
+                        unit = unit,
+                        uSp = uSp,
                     )
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(start = unit * 2.4f, end = unit * 2.2f, top = 56.dp, bottom = unit)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text("Back", style = redesignTitle(15f, 600, accent), modifier = Modifier.clickable(onClick = onBack))
+                    Text("CONSOLE OPTIONS · ${system.label.uppercase()}", style = redesignMono(12f, 700, accent))
+                    Text(system.label, style = redesignTitle(36f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Setup lives here. The detail stays clean.", style = redesignBody(14f, 500, Color(0xFF9A98A6)))
                     Spacer(Modifier.height(canvasPx(12f)))
-                    Text("Drive mode", style = redesignBody(16f, 600))
-                    val driveLabels = listOf("Default") + com.overclocked.launcher.clustertune.ClusterTune.DriveMode.entries.map { it.label }
-                    val currentDrive = consoleDriveModes[open.name]
-                    RedesignUnderlineTabs(
-                        labels = driveLabels,
-                        selected = currentDrive?.let { driveLabels.indexOf(it.label) } ?: 0,
-                        onSelect = { index ->
-                            onConsoleDriveModeSelected(open, com.overclocked.launcher.clustertune.ClusterTune.DriveMode.entries.getOrNull(index - 1))
+                    Text("DEFAULTS", style = redesignMono(12f, 700, Color(0xFF9A98A6)))
+                    ConsoleUnderlineChoice(
+                        label = if (system == GameSystem.SWITCH) "Drive mode" else "Performance profile",
+                        options = listOf("Default") + com.overclocked.launcher.clustertune.ClusterTune.DriveMode.entries.map { it.label },
+                        selected = driveMode?.label ?: "Default",
+                        firstFocus = first,
+                        onSelect = { label ->
+                            onDrive(com.overclocked.launcher.clustertune.ClusterTune.DriveMode.entries.firstOrNull { it.label == label })
                         },
-                        fontPx = 16f,
                     )
-                    Spacer(Modifier.height(canvasPx(12f)))
-                    if (open == GameSystem.PC) {
-                        Text("Opens DroidDeck. No ROM folder needed.", style = redesignBody(15f, 500, Color(0xFFC9C6D2)))
-                        Text("Open DroidDeck", style = redesignTitle(16f, 700, accent), modifier = Modifier.clickable(onClick = onOpenDroidDeck))
-                    } else if (folders.isEmpty()) {
-                        Text("No folder linked yet", style = redesignBody(15f, 500, Color(0xFF9A98A6)))
-                        Text("Add folder", style = redesignTitle(16f, 700, accent), modifier = Modifier.clickable { onAddFolder(open) })
-                    } else {
+                    ConsoleUnderlineChoice(
+                        label = if (system == GameSystem.PC) "Default front-end" else "Default emulator",
+                        options = (listOf(system.defaultEmulator) + system.alternates).distinct(),
+                        selected = emulator,
+                        firstFocus = null,
+                        onSelect = onEmulator,
+                    )
+                    Spacer(Modifier.height(canvasPx(8f)))
+                    Text("MANAGE", style = redesignMono(12f, 700, Color(0xFF9A98A6)))
+                    val manage = buildList {
+                        if (system == GameSystem.PC) {
+                            add(ShelfManageData(CcIcons.Disk, "Open DroidDeck", null, false, onOpenDroidDeck))
+                        } else {
+                            add(ShelfManageData(CcIcons.Disk, "ROM folders", "${folders.size} linked", false, onAddFolder))
+                            add(ShelfManageData(CcIcons.Plus, "Add folder", null, false, onAddFolder))
+                        }
+                        add(ShelfManageData(CcIcons.ImageIcon, "Change artwork", null, false, onPickArtwork))
+                        add(ShelfManageData(Icons.Filled.Search, "Scrape missing art", null, false, onScrapeMissing))
+                        add(ShelfManageData(CcIcons.GridIcon, "Browse artwork", null, false, onPickArtwork))
+                        add(ShelfManageData(CcIcons.Sliders, "Artwork fit", null, false, onPickArtwork))
+                        if (artworkPath != null) add(ShelfManageData(CcIcons.Trash, "Remove artwork", null, true, onRemoveArtwork))
+                        add(ShelfManageData(CcIcons.Disk, if (scanning) "Rescanning" else "Rescan", "$count found", false, onRescan))
+                    }
+                    manage.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(10f))) {
+                            ShelfManageRow(row[0], Modifier.weight(1f), canvasPx(10f))
+                            if (row.size > 1) ShelfManageRow(row[1], Modifier.weight(1f), canvasPx(10f))
+                            else Spacer(Modifier.weight(1f))
+                        }
+                    }
+                    if (system != GameSystem.PC) {
+                        Spacer(Modifier.height(canvasPx(8f)))
+                        if (folders.isEmpty() && !fromParent) {
+                            Text("No folder linked yet", style = redesignBody(14f, 500, Color(0xFF9A98A6)))
+                        }
                         folders.forEach { uri ->
-                            Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(8f))) {
-                                Text(uri.substringAfterLast('/').ifBlank { uri }, style = redesignBody(15f, 500), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("Change", style = redesignTitle(15f, 600, accent), modifier = Modifier.clickable { onReplaceFolder(open, uri) })
-                                Spacer(Modifier.width(canvasPx(12f)))
-                                Text("Remove", style = redesignTitle(15f, 600, accent), modifier = Modifier.clickable { onRemoveFolder(open, uri) })
+                            Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(6f)), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(RomScanner.folderDisplayName(uri), style = redesignBody(14f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (fromParent || uri == parentFolder) {
+                                        Text("From parent folder", style = redesignBody(12f, 500, Color(0xFF9A98A6)))
+                                    }
+                                }
+                                Text("Change", style = redesignTitle(14f, 600, accent), modifier = Modifier.clickable { onReplaceFolder(uri) }.padding(horizontal = canvasPx(8f)))
+                                Text("Remove", style = redesignTitle(14f, 600, accent), modifier = Modifier.clickable { onRemoveFolder(uri) })
                             }
                             RedesignHairline()
                         }
-                        Text("Add folder", style = redesignTitle(16f, 700, accent), modifier = Modifier.clickable { onAddFolder(open) })
+                        if (fromParent && folders.isEmpty() && parentFolder != null) {
+                            Text(RomScanner.folderDisplayName(parentFolder), style = redesignBody(14f, 500), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("From parent folder", style = redesignBody(12f, 500, Color(0xFF9A98A6)))
+                        }
+                        Text(
+                            if (scanning) "Rescanning" else "$count found",
+                            style = redesignBody(14f, 500, Color(0xFFC9C6D2)),
+                        )
+                        Text("$scraped of $count scraped", style = redesignBody(14f, 500, Color(0xFFC9C6D2)))
+                        val missing = count == 0 || scraped >= count
+                        Text(
+                            "Scrape missing",
+                            style = redesignTitle(15f, 700, if (missing) Color(0xFF6E6C78) else accent),
+                            modifier = Modifier.clickable(enabled = !missing, onClick = onScrapeMissing),
+                        )
+                        Text("Scrape console image", style = redesignTitle(14f, 600, accent), modifier = Modifier.clickable(onClick = onScrapeArtwork).padding(top = canvasPx(4f)))
+                    } else {
+                        Text("Opens DroidDeck. No ROM folder needed.", style = redesignBody(14f, 500, Color(0xFFC9C6D2)))
                     }
-                    Spacer(Modifier.height(canvasPx(12f)))
-                    Text(if (scanning) "Rescanning..." else "$count found", style = redesignBody(15f, 500, Color(0xFFC9C6D2)))
-                    Text("Rescan", style = redesignTitle(16f, 700, accent), modifier = Modifier.then(Modifier.focusRequester(first)).clickable(onClick = onRescan))
-                    Text("$scraped of $count scraped", style = redesignBody(15f, 500, Color(0xFFC9C6D2)))
-                    Text("Scrape missing", style = redesignTitle(16f, 700, accent), modifier = Modifier.clickable { onScrapeConsole(open) })
                 }
             }
+            ModalHints(
+                listOf(
+                    ControllerHint("D-pad", "Move"),
+                    ControllerHint("A", "Select"),
+                    ControllerHint("B", "Back to platforms"),
+                ),
+                Modifier.padding(start = canvasPx(24f), top = canvasPx(4f), bottom = canvasPx(6f)),
+            )
         }
-        }
-        }
-        Spacer(Modifier.height(bottomClearance))
-    }
     }
 }

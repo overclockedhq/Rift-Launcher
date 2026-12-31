@@ -2177,7 +2177,15 @@ internal fun ShelfManageRow(data: ShelfManageData, modifier: Modifier = Modifier
         modifier
             .background(if (highlighted) accent.copy(alpha = 0.12f) else Color.Transparent)
             .drawBehind {
-                if (focused) drawRect(accent, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height))
+                if (focused) {
+                    // Keep the accent bar inside the corner-bracket focus mark.
+                    val inset = 5.dp.toPx()
+                    drawRect(
+                        accent,
+                        topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
+                        size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height - inset * 2f),
+                    )
+                }
                 drawLine(Color.White.copy(alpha = 0.08f), androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height))
             }
             .onFocusChanged { focused = it.isFocused }
