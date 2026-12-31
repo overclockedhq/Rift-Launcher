@@ -44,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,6 +76,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -180,6 +182,7 @@ fun AppDrawerTab(
     val unusedController = controllerType
     var category by remember { mutableStateOf(AppCategory.ALL) }
     var menuApp by remember { mutableStateOf<InstalledApp?>(null) }
+    val menuIconBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     var focusedApp by remember { mutableStateOf<InstalledApp?>(null) }
     var lastMenuPkg by remember { mutableStateOf<String?>(null) }
     val appFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
@@ -351,9 +354,15 @@ fun AppDrawerTab(
             gridState.scrollRowsAnimated(target, columns, motionReduced)
         }
 
+        val sheetOpen = menuApp != null
+        val sheetScale by animateFloatAsState(if (sheetOpen) 0.98f else 1f, tween(if (motionReduced) 100 else 320, easing = AllAppsEase), label = "sheet-scale")
         Box(
             Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = sheetScale
+                    scaleY = sheetScale
+                }
                 .onPreviewKeyEvent { event ->
                     if (menuApp != null) return@onPreviewKeyEvent false
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -585,6 +594,7 @@ fun AppDrawerTab(
                                         }
                                     }
                                 },
+                                onIconBounds = { menuIconBounds[app.packageName] = it },
                                 modifier = Modifier
                                     .focusRequester(
                                         appFocusRequesters.getOrPut(app.packageName) { FocusRequester() }
@@ -645,17 +655,18 @@ fun AppDrawerTab(
             isGame = target.isGame(appGameOverrides),
             isPinned = target.packageName in pinnedAppPackages,
             hasCustomArtwork = customArt != null,
-            onLaunch = { menuApp = null; onLaunchApp(target) },
+            onLaunch = { onLaunchApp(target) },
             onToggleFavorite = { onToggleFavoriteApp(target) },
             onTogglePin = { onPinApp(target) },
-            onEditArtwork = { menuApp = null; onEditAppArtwork(target) },
-            onEditMetadata = { menuApp = null; onEditAppMetadata(target) },
+            onEditArtwork = { onEditAppArtwork(target) },
+            onEditMetadata = { onEditAppMetadata(target) },
             onSetGame = { game -> onSetAppGame(target, game) },
             onSetCategory = { cat -> onSetCategory(target, cat) },
-            onResetArtwork = { menuApp = null; onResetAppArtwork(target) },
-            onAppInfo = { menuApp = null; onAppInfo(target) },
-            onUninstall = { menuApp = null; onUninstall(target) },
-            onDismiss = { menuApp = null }
+            onResetArtwork = { onResetAppArtwork(target) },
+            onAppInfo = { onAppInfo(target) },
+            onUninstall = { onUninstall(target) },
+            onDismiss = { menuApp = null },
+            sourceBounds = menuIconBounds[target.packageName]
         )
     }
 }
@@ -1020,6 +1031,7 @@ private fun GridAppTile(
     onLongClick: () -> Unit,
     onFocused: () -> Unit,
     onHoverFocus: () -> Unit,
+    onIconBounds: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     fun px(v: Float) = (v * scale).dp
@@ -1118,6 +1130,7 @@ private fun GridAppTile(
                     clip = false
                 }
                 .focusOutline(cornerRadius = iconRadius, focused = focused, outset = px(8f))
+                .onGloballyPositioned { onIconBounds(it.boundsInRoot()) }
                 .registerResumeTile("app:${app.packageName}"),
             contentAlignment = Alignment.Center
         ) {

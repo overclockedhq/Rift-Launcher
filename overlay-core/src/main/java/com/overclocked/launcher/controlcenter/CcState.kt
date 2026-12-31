@@ -152,6 +152,9 @@ open class CcActions {
     open fun stickTarget(t: JoystickLight.Target) {}
     open fun stickColor(rgb: Int) {}
     open fun stickBrightness(v: Float) {}
+    open fun stickColors(left: Int, right: Int, target: JoystickLight.Target) {}
+    open fun stickSaturation(v: Float) {}
+    open fun stickVividness(v: Float) {}
     open fun enterEdit() {}
     open fun cancelEdit() {}
     open fun doneEdit() {}
