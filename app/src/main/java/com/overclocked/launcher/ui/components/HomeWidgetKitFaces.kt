@@ -15,14 +15,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,7 +26,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,7 +34,6 @@ import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.focusOutline
-import kotlinx.coroutines.launch
 
 @Composable
 fun KitArt(bitmap: ImageBitmap?, modifier: Modifier = Modifier, crop: Boolean = true) {
@@ -273,6 +266,7 @@ fun KitGamesFace(
     heroArtwork: Map<String, String> = emptyMap(),
     editing: Boolean = false,
     initialIndex: Int = 0,
+    focused: Boolean = false,
     firstCoverFocus: androidx.compose.ui.focus.FocusRequester? = null,
     onCoverFocused: (GameEntry) -> Unit = {},
     onCoverActivate: () -> Unit = {},
@@ -291,19 +285,39 @@ fun KitGamesFace(
             KitHead("All games", "$count in library")
             Spacer(Modifier.height(canvasPx(if (rows <= 1) 8f else 16f)))
             if (games.isNotEmpty()) {
-                KitGamesScrollRow(
-                    games = games,
-                    artwork = artwork,
-                    heroArtwork = heroArtwork,
-                    editing = editing,
-                    initialIndex = initialIndex,
-                    firstCoverFocus = firstCoverFocus,
-                    rows = if (rows >= 3) 2 else 1,
-                    onCoverFocused = onCoverFocused,
-                    onCoverActivate = onCoverActivate,
-                    onCoverBlur = onCoverBlur,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
+                // Same size switch as GamesWidget BOX_ART: the
+                // upward cover wall when the tile has room for
+                // several covers (cellRows >= 3 and spanCols >= 4),
+                // otherwise the sideways carousel.
+                val motion = Modifier.weight(1f).fillMaxWidth()
+                if (rows >= 3 && cols >= 4) {
+                    BoxArtWall(
+                        entries = games,
+                        gameArtwork = artwork,
+                        gameHeroArtwork = heroArtwork,
+                        columns = cols.coerceIn(4, 12),
+                        focused = focused,
+                        modifier = motion,
+                        editing = editing,
+                        firstCoverFocus = firstCoverFocus,
+                        onCoverFocused = onCoverFocused,
+                        onCoverActivate = onCoverActivate,
+                        onCoverBlur = onCoverBlur,
+                    )
+                } else {
+                    BoxArtCarousel(
+                        entries = games,
+                        gameArtwork = artwork,
+                        gameHeroArtwork = heroArtwork,
+                        focused = focused,
+                        modifier = motion,
+                        editing = editing,
+                        firstCoverFocus = firstCoverFocus,
+                        onCoverFocused = onCoverFocused,
+                        onCoverActivate = onCoverActivate,
+                        onCoverBlur = onCoverBlur,
+                    )
+                }
             } else {
                 val n = if (step == 1) 4 else cols.coerceAtMost(12)
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(8f))) {
@@ -316,94 +330,6 @@ fun KitGamesFace(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun KitGamesScrollRow(
-    games: List<GameEntry>,
-    artwork: Map<String, String>,
-    heroArtwork: Map<String, String>,
-    editing: Boolean,
-    initialIndex: Int,
-    firstCoverFocus: androidx.compose.ui.focus.FocusRequester?,
-    rows: Int,
-    onCoverFocused: (GameEntry) -> Unit,
-    onCoverActivate: () -> Unit,
-    onCoverBlur: () -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
-    val gridRows = rows.coerceIn(1, 2)
-    val columns = ((games.size + gridRows - 1) / gridRows).coerceAtLeast(1)
-    val startCol = (initialIndex / gridRows).coerceIn(0, (columns - 1).coerceAtLeast(0))
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = startCol)
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val firstFocus = firstCoverFocus ?: remember { androidx.compose.ui.focus.FocusRequester() }
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
-    val gap = canvasPx(8f)
-    val visible = if (gridRows == 2) 4 else 6
-    val colW = ((maxWidth - gap * (visible - 1)) / visible).coerceAtLeast(canvasPx(36f))
-    androidx.compose.foundation.lazy.LazyRow(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(gap),
-        userScrollEnabled = true,
-    ) {
-        items(columns, key = { it }) { col ->
-            Column(
-                Modifier.fillMaxHeight().width(colW),
-                verticalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                repeat(gridRows) { row ->
-                    val index = col * gridRows + row
-                    val game = games.getOrNull(index)
-                    if (game == null) {
-                        Spacer(Modifier.weight(1f))
-                    } else {
-                        var focused by remember(game.id) { mutableStateOf(false) }
-                        val scale by androidx.compose.animation.core.animateFloatAsState(
-                            targetValue = if (focused) 1.08f else 1f,
-                            animationSpec = androidx.compose.animation.core.tween(180),
-                            label = "all-games-cover-scale",
-                        )
-                        val lift by androidx.compose.animation.core.animateFloatAsState(
-                            targetValue = if (focused) -6f else 0f,
-                            animationSpec = androidx.compose.animation.core.tween(180),
-                            label = "all-games-cover-lift",
-                        )
-                        val art = rememberArtworkBitmap(
-                            LocalContext.current,
-                            artwork[game.id] ?: heroArtwork[game.id],
-                            240,
-                        )
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .graphicsLayer {
-                                    scaleX = scale
-                                    scaleY = scale
-                                    translationY = lift
-                                }
-                                .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
-                                .onFocusChanged {
-                                    focused = it.isFocused
-                                    if (it.isFocused) {
-                                        onCoverFocused(game)
-                                        scope.launch { listState.animateScrollToItem(col) }
-                                    } else if (!it.hasFocus) {
-                                        onCoverBlur()
-                                    }
-                                }
-                                .then(if (!editing) Modifier.clickable(onClick = onCoverActivate) else Modifier),
-                        ) {
-                            KitArt(art, Modifier.fillMaxSize().clip(RoundedCornerShape(canvasPx(6f))))
-                        }
-                    }
-                }
-            }
-        }
-    }
     }
 }
 

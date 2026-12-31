@@ -137,19 +137,53 @@ class LibraryCompatRenderTest {
         }
     }
 
-    @Test fun allGamesScrolled() = shoot("all-games-scrolled-832") {
+    private fun allGamesArt() = Fake.games.associate { it.id to Fake.keyart } +
+        Fake.games.associate { (it.id + "b") to Fake.keyart }
+
+    private fun allGamesLibrary() =
+        Fake.games + Fake.games.map { it.copy(id = it.id + "b", title = it.title + " II") }
+
+    @Test fun allGamesSmallRow() = shoot("all-games-small-row-832") {
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.width(360.dp).height(220.dp).homeKitSurface()) {
+            Box(Modifier.width(277.dp).height(139.dp).homeKitSurface()) {
                 KitGamesFace(
                     cols = 4,
-                    rows = 3,
+                    rows = 2,
                     count = 54,
                     covers = emptyList(),
-                    games = Fake.games + Fake.games.map { it.copy(id = it.id + "b", title = it.title + " II") },
-                    artwork = Fake.games.associate { it.id to Fake.keyart } + Fake.games.associate { (it.id + "b") to Fake.keyart },
+                    games = allGamesLibrary(),
+                    artwork = allGamesArt(),
                     heroArtwork = Fake.games.associate { it.id to Fake.keyart },
-                    initialIndex = 4,
                 )
+            }
+        }
+    }
+
+    @Test fun allGamesLargeWall() = shoot("all-games-large-wall-832") {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Box(Modifier.width(277.dp).height(208.dp).homeKitSurface()) {
+                    KitGamesFace(
+                        cols = 4,
+                        rows = 3,
+                        count = 54,
+                        covers = emptyList(),
+                        games = allGamesLibrary(),
+                        artwork = allGamesArt(),
+                        heroArtwork = Fake.games.associate { it.id to Fake.keyart },
+                    )
+                }
+                Box(Modifier.width(554.dp).height(208.dp).homeKitSurface()) {
+                    KitGamesFace(
+                        cols = 8,
+                        rows = 3,
+                        count = 54,
+                        covers = emptyList(),
+                        games = allGamesLibrary(),
+                        artwork = allGamesArt(),
+                        heroArtwork = Fake.games.associate { it.id to Fake.keyart },
+                    )
+                }
             }
         }
     }
