@@ -2969,7 +2969,7 @@ private val HomeWidgetShape: androidx.compose.ui.graphics.Shape
         "bit", "zine" -> RoundedCornerShape(0.dp)
         "aero" -> RoundedCornerShape(18.dp)
         "field" -> RoundedCornerShape(4.dp)
-        else -> RoundedCornerShape(20.dp)
+        else -> RoundedCornerShape(12.dp)
     }
 
 /**
@@ -3448,7 +3448,7 @@ private fun JumpBackInHeroCard(
                                 }
                             }
                         }
-                        if (resumeRunning && resumeFocused) ResumeChip(Modifier.fillMaxSize())
+                        // Hero already has the Resume button. The extra A Resume chip is omitted.
                     }
                 }
                 @Composable
@@ -3563,9 +3563,10 @@ private fun JumpBackInRailCell(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (cellH >= 64f) {
+                    val secondary = meta.takeIf { it.isNotBlank() && !it.equals(game.title, ignoreCase = true) }
+                    if (cellH >= 64f && secondary != null) {
                         Text(
-                            meta,
+                            secondary,
                             style = sans(9.5f, 700, OverclockedColors.TextMuted),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -6829,7 +6830,7 @@ private fun ThermalsWidgetCard(
         sub = "session",
         fraction = tempFraction(peak),
         color = tempValueColor(peak),
-        valueSize = if (oneRow) 15f else 20f,
+        valueSize = if (oneRow) 13f else 18f,
         modifier = modifier
     )
 

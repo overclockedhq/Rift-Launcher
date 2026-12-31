@@ -240,6 +240,8 @@ import kotlinx.coroutines.withContext
 /** Shared with the activity key handler so artwork screens can own LB/RB. */
 internal object ArtworkShoulderBus {
     @Volatile var ownsShoulders: Boolean = false
+    /** Editor registers this so LB/RB cycle artwork tabs even if focus is elsewhere. */
+    @Volatile var onShoulder: ((Int) -> Unit)? = null
 }
 
 class MainActivity : ComponentActivity() {
@@ -384,6 +386,16 @@ class MainActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER ->
                     com.overclocked.launcher.data.UiSounds.playSelect()
             }
+        }
+        // Artwork editor owns LB/RB before Compose or Back can treat them as leaving the editor.
+        if (ArtworkShoulderBus.ownsShoulders &&
+            (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R1)
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                val step = if (event.keyCode == KeyEvent.KEYCODE_BUTTON_R1) 1 else -1
+                ArtworkShoulderBus.onShoulder?.invoke(step)
+            }
+            return true
         }
         return super.dispatchKeyEvent(event)
     }
@@ -4698,36 +4710,37 @@ fun LauncherApp(
         val attemptMs = System.currentTimeMillis()
         scope.launch {
             repository.markSessionResumed(attemptMs)
-            if (!resumeMotionReduced) {
+            val canOverlay = android.provider.Settings.canDrawOverlays(context)
+            if (resumeMotionReduced) {
+                resumeUi.diveProgress.snapTo(1f)
+                resumeUi.diveFade.snapTo(1f)
+            } else {
                 resumeUi.diveProgress.snapTo(0f)
                 resumeUi.diveFade.snapTo(1f)
                 resumeUi.diveHolding = false
-                resumeUi.diveProgress.animateTo(
-                    1f,
-                    tween(ResumeMath.DIVE_MS, easing = androidx.compose.animation.core.LinearEasing),
-                )
+                launch {
+                    resumeUi.diveProgress.animateTo(
+                        1f,
+                        tween(ResumeMath.DIVE_MS, easing = androidx.compose.animation.core.LinearEasing),
+                    )
+                }
             }
-            // Cancelled mid-dive (Home/Back before the fire):
-            // nothing to cover, nothing to bring forward.
+            // Early handoff only when draw-over-apps is granted. Otherwise the
+            // game starts later, once the surface covers the screen, with no error.
+            val fireAt = when {
+                resumeMotionReduced -> 0L
+                canOverlay -> ResumeMath.DIVE_FIRE_MS.toLong()
+                else -> 580L
+            }
+            if (fireAt > 0L) kotlinx.coroutines.delay(fireAt)
             if (!resumeUi.diveActive) {
                 com.overclocked.launcher.ui.components.DiveVeilOverlay.hide()
                 return@launch
             }
-            // Dive veil (Chris's overlay design): the veil is
-            // a TYPE_APPLICATION_OVERLAY window at full
-            // opacity BEFORE the bring-forward is issued, so
-            // Android's task-switch slide plays underneath it
-            // instead of after it. The in-window veil
-            // (diveHolding) stays composed beneath as the
-            // fallback when overlay permission is missing.
-            // The fire therefore moves from DIVE_FIRE_AT to
-            // dive-complete (~100 ms later) — the sequence
-            // Chris asked for: dive completes, veil up,
-            // bring-forward, hold through slide + settle,
-            // fade. moveTaskToFront and the tap gate are
-            // untouched.
             resumeUi.diveHolding = true
-            val veilOverlay = com.overclocked.launcher.ui.components.DiveVeilOverlay.show(context, accentArgb)
+            val veilOverlay = if (canOverlay) {
+                com.overclocked.launcher.ui.components.DiveVeilOverlay.show(context, accentArgb)
+            } else false
             if (veilOverlay) {
                 com.overclocked.launcher.ui.components.DiveVeilOverlay.awaitPresented()
             }
@@ -4738,6 +4751,10 @@ fun LauncherApp(
             )
             if (!resumeUi.diveFired) {
                 fireResumeIntent(pkg, game, targetKey, attemptMs)
+            }
+            if (!resumeMotionReduced) {
+                val remain = (ResumeMath.DIVE_MS - fireAt).coerceAtLeast(0L)
+                kotlinx.coroutines.delay(remain)
             }
             // Hold through the slide: release once the game
             // has held the foreground (ON_PAUSE flips

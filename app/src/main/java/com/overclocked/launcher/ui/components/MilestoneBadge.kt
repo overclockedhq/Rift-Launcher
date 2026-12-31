@@ -59,10 +59,13 @@ internal fun MilestoneBadge(
         legendary -> MilestoneGold
         else -> RedesignMuted
     }
-    var fill by remember(def?.id, earned) { mutableStateOf(if (reduce) progress else 0f) }
-    LaunchedEffect(def?.id) {
-        fill = if (reduce) progress.coerceIn(0f, 1f) else progress.coerceIn(0f, 1f)
+    val fillAnim = remember(def?.id) { androidx.compose.animation.core.Animatable(if (reduce) progress.coerceIn(0f, 1f) else 0f) }
+    LaunchedEffect(def?.id, progress, earned) {
+        val target = if (earned) 1f else progress.coerceIn(0f, 1f)
+        if (reduce) fillAnim.snapTo(target)
+        else fillAnim.animateTo(target, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
     }
+    val fill = fillAnim.value
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(size)) {
             val stroke = this.size.minDimension * 0.06f

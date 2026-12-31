@@ -158,6 +158,7 @@ internal class VolumeOverlayWindow(private val service: VolumeAccessibilityServi
             registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
             return
         }
+        applyWindowBlur(holder, blur, lp)
         root = holder
         params = lp
         attached = true
@@ -174,21 +175,20 @@ internal class VolumeOverlayWindow(private val service: VolumeAccessibilityServi
         lp.height = next.height
         lp.x = next.x
         runCatching { wm.updateViewLayout(view, lp) }
+        applyWindowBlur(view, VolumeSession.state.value.blurEnabled, lp)
     }
 
     private fun layoutParams(expanded: Boolean, blur: Boolean): WindowManager.LayoutParams {
         val metrics = service.resources.displayMetrics
-        val scale = overlayScale(metrics.widthPixels, metrics.heightPixels, currentUiScale(service))
-        val widthPx = ((if (expanded) 360f else 80f) * scale).toInt().coerceAtLeast(1)
-        val heightPx = (432f * scale).toInt().coerceAtLeast(1)
-        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        val scale = overlayPanelScale(metrics.widthPixels, metrics.heightPixels, currentUiScale(service))
+        // Window includes the 32 px enter/exit travel so the strip is never clipped.
+        val widthPx = (((if (expanded) VOLUME_EXPANDED_W else VOLUME_COMPACT_W) + VOLUME_TRAVEL) * scale).toInt().coerceAtLeast(1)
+        val heightPx = (VOLUME_HEIGHT * scale).toInt().coerceAtLeast(1)
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-        if (blur && Build.VERSION.SDK_INT >= 31) {
-            flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-        }
         return WindowManager.LayoutParams(
             widthPx,
             heightPx,
@@ -198,14 +198,29 @@ internal class VolumeOverlayWindow(private val service: VolumeAccessibilityServi
         ).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             title = "RiftVolume"
-            if (blur && Build.VERSION.SDK_INT >= 31) {
-                blurBehindRadius = (16f * scale).toInt().coerceAtLeast(1)
-            }
             if (Build.VERSION.SDK_INT >= 28) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+    }
+
+    /** Blur only the overlay window bounds. FLAG_BLUR_BEHIND blurs the whole display on this device. */
+    private fun applyWindowBlur(view: android.view.View, blur: Boolean, lp: WindowManager.LayoutParams) {
+        if (!blur || Build.VERSION.SDK_INT < 31) return
+        val radius = (16f * overlayPanelScale(
+            service.resources.displayMetrics.widthPixels,
+            service.resources.displayMetrics.heightPixels,
+            currentUiScale(service),
+        )).toInt().coerceAtLeast(1)
+        runCatching {
+            val root = view.rootView
+            val method = root.javaClass.methods.firstOrNull { it.name == "setBackgroundBlurRadius" && it.parameterTypes.size == 1 }
+            method?.invoke(root, radius)
+        }
+        // Keep the window itself free of behind-blur flags.
+        lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
     }
 
     private fun blurAvailable(): Boolean {
@@ -214,10 +229,21 @@ internal class VolumeOverlayWindow(private val service: VolumeAccessibilityServi
     }
 }
 
+/** Spec sizes before Christopher's 1.5x stock-panel bump. */
+internal const val VOLUME_COMPACT_W = 80f
+internal const val VOLUME_EXPANDED_W = 360f
+internal const val VOLUME_HEIGHT = 432f
+internal const val VOLUME_TRAVEL = 32f
+internal const val VOLUME_PANEL_BUMP = 1.5f
+
 internal fun overlayScale(widthPx: Int, heightPx: Int, uiScale: Float): Float {
     val fit = minOf(widthPx / 1920f, heightPx / 1080f).coerceAtLeast(0.2f)
     return fit * uiScale.coerceIn(0.5f, 1.4f)
 }
+
+/** Compact and expanded volume panel, scaled as one piece to about 1.5x the spec. */
+internal fun overlayPanelScale(widthPx: Int, heightPx: Int, uiScale: Float): Float =
+    overlayScale(widthPx, heightPx, uiScale) * VOLUME_PANEL_BUMP
 
 internal fun currentUiScale(context: Context): Float {
     return runCatching {

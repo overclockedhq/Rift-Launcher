@@ -1125,6 +1125,10 @@ fun AddWidgetPickerSheet(
                     ) {
                         Column(modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 12.dp)) {
                             Text(
+                                "Every widget previews itself.",
+                                style = sans(13f, 500, MockMuted),
+                            )
+                            Text(
                                 when (step) {
                                     PickerStep.MAIN -> "Add a widget"
                                     PickerStep.GAME -> "Pick a game"

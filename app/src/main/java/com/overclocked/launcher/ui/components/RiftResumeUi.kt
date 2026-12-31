@@ -490,6 +490,16 @@ fun RunningIndicator(
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
+        SplitEdgeFracture.draw(
+            scope = this,
+            colors = colors,
+            variant = variant,
+            seed = variant.name + w.toInt() + "x" + h.toInt(),
+            progress = sealProgress,
+            focus = 0f,
+            pulse = if (animated) pulsePhase else 0.5f,
+        )
+        return@Canvas
         val sx = w / 100f
         val sy = h / 100f
         // Banner: uniform corner-anchored geometry and a

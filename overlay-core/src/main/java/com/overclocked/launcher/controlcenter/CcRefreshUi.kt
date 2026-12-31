@@ -113,7 +113,7 @@ internal fun RefreshHeader(
         )
         Spacer(Modifier.weight(1f))
         if (LocalCcShowStatusPill.current) {
-            OverlayRuntime.host().StatusBar(accent, Modifier)
+            RefreshStatusRow()
         }
         if (!ui.config.hidden(CcSection.OVERLAY_TOGGLE)) {
             RefreshOvl(ui.config.overlayOn, accent, edit, onOverlayToggle)
@@ -149,6 +149,34 @@ internal fun RefreshSettingsButton(accent: Color) {
         contentAlignment = Alignment.Center,
     ) {
         CcIcon(CcIcons.Sliders, if (open) accent else Color(0xFFD9D7DF), 26.dp)
+    }
+}
+
+@Composable
+private fun RefreshStatusRow() {
+    val context = LocalContext.current
+    var clock by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        while (true) {
+            clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+            delay(15_000)
+        }
+    }
+    val wifi = remember {
+        runCatching {
+            val wm = context.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+            wm?.isWifiEnabled == true
+        }.getOrDefault(false)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
+            listOf(6, 9, 12, 15).forEachIndexed { i, h ->
+                Box(Modifier.width(3.dp).height(h.dp).background(if (wifi || i < 3) CcInkRefresh else CcMutedRefresh, RoundedCornerShape(1.dp)))
+            }
+        }
+        Text(clock, style = riftTitle(18f, 500, CcInkRefresh))
+        CcIcon(CcIcons.Wifi, if (wifi) CcInkRefresh else CcMutedRefresh, 18.dp)
+        CcIcon(CcIcons.Bluetooth, CcMutedRefresh, 18.dp)
     }
 }
 
@@ -459,11 +487,13 @@ internal fun RefreshUnderlineSeg(
         }
         Box(Modifier.fillMaxWidth().height(3.dp)) {
             val label = options.getOrNull(idx)?.second ?: ""
-            val approx = (label.length * 10).dp
+            val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+            val measured = measurer.measure(label, style = sans(19f, 600, accent)).size.width.toFloat()
+            val underlineW by animateFloatAsState(measured, tween(if (reduce) 0 else 300, easing = CcEase), label = "segW")
             Box(
                 Modifier
-                    .offset { IntOffset((underlineX * rowW + (rowW * slot - approx.toPx()) / 2f).roundToInt(), 0) }
-                    .width(approx)
+                    .offset { IntOffset((underlineX * rowW + (rowW * slot - underlineW) / 2f).roundToInt(), 0) }
+                    .width(with(androidx.compose.ui.platform.LocalDensity.current) { underlineW.toDp() })
                     .height(3.dp)
                     .background(accent, RoundedCornerShape(1.dp)),
             )
@@ -539,7 +569,9 @@ internal fun RefreshTile(
         CcIcon(t.id.icon(), if (on) accent else CcMutedRefresh, 27.dp)
         Column(Modifier.weight(1f)) {
             Text(t.label, style = sans(15.5f, 600, CcInkRefresh), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(state.uppercase(), style = mono(12f, 500, if (t.failed) Cc.Bad else if (on) Color(0xFFD9B0B0) else CcMutedRefresh, 0.04f), modifier = Modifier.padding(top = 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            androidx.compose.animation.Crossfade(targetState = state.uppercase(), animationSpec = tween(if (reduce) 0 else 280), label = "tileState") { shown ->
+                Text(shown, style = mono(12f, 500, if (t.failed) Cc.Bad else if (on) Color(0xFFD9B0B0) else CcMutedRefresh, 0.04f), modifier = Modifier.padding(top = 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -627,14 +659,19 @@ internal fun RefreshScrollFade(content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun androidx.compose.foundation.layout.BoxScope.RefreshOverlayPopover(ui: CcUi, a: CcActions, accent: Color) {
+internal fun androidx.compose.foundation.layout.BoxScope.RefreshOverlayPopover(ui: CcUi, a: CcActions, accent: Color, closing: Boolean = false, onClosed: () -> Unit = {}) {
     val reduce = LocalCcReduceMotion.current
     val first = remember { FocusRequester() }
     val appear = remember { Animatable(if (reduce) 1f else 0f) }
-    LaunchedEffect(Unit) {
-        if (!reduce) appear.animateTo(1f, tween(280, easing = CcEase))
-        delay(60)
-        runCatching { first.requestFocus() }
+    LaunchedEffect(closing) {
+        if (closing) {
+            if (!reduce) appear.animateTo(0f, tween(180, easing = CcEase))
+            onClosed()
+        } else {
+            if (!reduce) appear.animateTo(1f, tween(280, easing = CcEase)) else appear.snapTo(1f)
+            delay(60)
+            runCatching { first.requestFocus() }
+        }
     }
     Box(
         Modifier.matchParentSize()
@@ -650,7 +687,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.RefreshOverlayPopover(u
             .width(604.dp)
             .graphicsLayer {
                 alpha = appear.value
-                val s = 0.92f + 0.08f * appear.value
+                val s = if (closing) 0.95f + 0.05f * appear.value else 0.92f + 0.08f * appear.value
                 scaleX = s
                 scaleY = s
                 translationY = -8.dp.toPx() * (1f - appear.value)

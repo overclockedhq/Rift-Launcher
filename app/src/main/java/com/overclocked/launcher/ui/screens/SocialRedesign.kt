@@ -21,6 +21,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -357,14 +358,21 @@ private fun SocialRedesign(
                 }
                 }
             }
-            com.overclocked.launcher.ui.components.ModalHints(
-                listOf(
-                    com.overclocked.launcher.ui.components.ControllerHint("D-pad", "Move"),
-                    com.overclocked.launcher.ui.components.ControllerHint("A", "Options"),
-                    com.overclocked.launcher.ui.components.ControllerHint("B", "Back"),
-                    com.overclocked.launcher.ui.components.ControllerHint("X", "Refresh"),
-                ),
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(top = canvasPx(6f)),
+                horizontalArrangement = Arrangement.spacedBy(canvasPx(18f)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf("D-pad" to "Move", "A" to "Options", "B" to "Back", "X" to "Refresh").forEach { (key, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(canvasPx(18f)).border(1.dp, SocialMuted, CircleShape), contentAlignment = Alignment.Center) {
+                            Text(key.take(1), style = redesignMono(9f, 600, SocialMuted))
+                        }
+                        Spacer(Modifier.width(canvasPx(6f)))
+                        Text(label.uppercase(), style = redesignMono(10f, 500, SocialMuted))
+                    }
+                }
+            }
         }
         if (blurAmount.value > 0.01f) {
             Box(Modifier.fillMaxSize().background(Color(0xB80C0B10).copy(alpha = 0.72f * blurAmount.value)))
@@ -618,11 +626,11 @@ private fun NexusPaneView(
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(SocialLine))
             when (pane) {
-                NexusPane.FRIENDS -> NexusFriends(social, searchFocus, onOpenFriend, onRefresh)
-                NexusPane.FEED -> SimpleList(social.feed.map { "${it.displayName}  ${it.title.ifBlank { it.text }}" }, "No activity yet")
+                NexusPane.FRIENDS -> NexusFriends(social, searchFocus, onOpenFriend, onRefresh, onSeeFeed = { onPane(NexusPane.FEED) })
+                NexusPane.FEED -> NexusFeed(social.feed)
                 NexusPane.MESSAGES -> SimpleList(social.threads.map { "${it.displayName}  ${it.lastText.orEmpty()}" }, "0 unread messages")
                 NexusPane.CLIPS -> SimpleList(social.clips.map { it.title.ifBlank { it.game } }, "No clips shared yet")
-                NexusPane.BOARDS -> SimpleList(social.global.take(12).map { "${it.displayName}  ${it.riftScore} RP" }, "No leaderboard yet")
+                NexusPane.BOARDS -> NexusBoards(social)
             }
         }
     }
@@ -669,7 +677,7 @@ private fun RankRing(rank: String, modifier: Modifier) {
 }
 
 @Composable
-private fun NexusFriends(social: Ochq.SocialState, searchFocus: FocusRequester, onOpenFriend: (String) -> Unit, onRefresh: () -> Unit) {
+private fun NexusFriends(social: Ochq.SocialState, searchFocus: FocusRequester, onOpenFriend: (String) -> Unit, onRefresh: () -> Unit, onSeeFeed: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
@@ -683,28 +691,41 @@ private fun NexusFriends(social: Ochq.SocialState, searchFocus: FocusRequester, 
         delay(350)
         results = Ochq.searchUsers(context, q).getOrDefault(emptyList())
     }
-    Column(Modifier.fillMaxSize().padding(top = canvasPx(8f))) {
+    Row(Modifier.fillMaxSize().padding(top = canvasPx(8f))) {
+    Column(Modifier.weight(1.15f).fillMaxHeight()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Friends", style = redesignTitle(16f, 600), modifier = Modifier.weight(1f))
             Text("${social.friends.size} friends", style = redesignBody(12f, 500, SocialMuted))
             Spacer(Modifier.width(canvasPx(10f)))
             Text(if (social.loading) "Refreshing" else "Refresh", style = redesignBody(12f, 600, LocalAccentColor.current), modifier = Modifier.focusOutline().clickable(onClick = onRefresh))
         }
-        BasicTextField(
-            value = query,
-            onValueChange = { query = it.take(32) },
-            singleLine = true,
-            textStyle = TextStyle(color = SocialText),
-            cursorBrush = SolidColor(LocalAccentColor.current),
-            modifier = Modifier.fillMaxWidth().focusRequester(searchFocus).padding(vertical = canvasPx(8f)),
-            decorationBox = { inner ->
-                if (query.isEmpty()) Text("Add friend by name or handle", style = redesignBody(13f, 500, SocialMuted))
-                inner()
-            },
-        )
+        Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(8f)), verticalAlignment = Alignment.CenterVertically) {
+            Text("⌕", style = redesignTitle(16f, 600, SocialMuted))
+            Spacer(Modifier.width(canvasPx(8f)))
+            BasicTextField(
+                value = query,
+                onValueChange = { query = it.take(32) },
+                singleLine = true,
+                textStyle = TextStyle(color = SocialText),
+                cursorBrush = SolidColor(LocalAccentColor.current),
+                modifier = Modifier.weight(1f).focusRequester(searchFocus),
+                decorationBox = { inner ->
+                    if (query.isEmpty()) Text("Add friend by name or handle", style = redesignBody(13f, 500, SocialMuted))
+                    inner()
+                },
+            )
+            Spacer(Modifier.width(canvasPx(8f)))
+            Box(Modifier.size(canvasPx(22f)).border(1.dp, Color(0xFF57C785), CircleShape), contentAlignment = Alignment.Center) {
+                Text("A", style = redesignMono(10f, 600, Color(0xFF57C785)))
+            }
+        }
         Box(Modifier.fillMaxWidth().height(1.dp).background(SocialLine))
         if (social.friends.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(top = canvasPx(18f)), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(canvasPx(36f)).border(1.dp, SocialMuted, CircleShape), contentAlignment = Alignment.Center) {
+                    Text("☺", style = redesignTitle(16f, 600, SocialMuted))
+                }
+                Spacer(Modifier.height(canvasPx(8f)))
                 Text("No friends to show yet", style = redesignTitle(16f, 600))
                 Text("Search by name or handle to add someone to your Nexus friends.", style = redesignBody(12f, 500, SocialMuted))
                 ShimmerTrack()
@@ -742,6 +763,26 @@ private fun NexusFriends(social: Ochq.SocialState, searchFocus: FocusRequester, 
             )
         }
     }
+    Box(Modifier.width(1.dp).fillMaxHeight().background(SocialLine))
+    Column(Modifier.weight(0.85f).fillMaxHeight().padding(start = canvasPx(14f))) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Activity", style = redesignTitle(16f, 600), modifier = Modifier.weight(1f))
+            Text("See feed", style = redesignBody(12f, 600, LocalAccentColor.current), modifier = Modifier.focusOutline().clickable(onClick = onSeeFeed))
+        }
+        Spacer(Modifier.height(canvasPx(8f)))
+        val activity = social.feed.take(3)
+        if (activity.isEmpty()) {
+            Text("No activity yet", style = redesignBody(12f, 500, SocialMuted))
+        } else {
+            activity.forEach { event ->
+                ActivityRow(event)
+            }
+        }
+        Spacer(Modifier.height(canvasPx(12f)))
+        Text("Recent clips", style = redesignTitle(14f, 600))
+        Text(if (social.clips.isEmpty()) "No clips shared yet" else social.clips.first().title.ifBlank { social.clips.first().game }, style = redesignBody(12f, 500, SocialMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    }
 }
 
 @Composable
@@ -751,6 +792,103 @@ private fun ShimmerTrack() {
     val x by shift.animateFloat(-1f, 2.5f, infiniteRepeatable(tween(if (reduce) 1 else 1600, easing = LinearEasing), RepeatMode.Restart), label = "shim")
     Box(Modifier.padding(top = canvasPx(16f)).width(canvasPx(140f)).height(canvasPx(2f)).background(SocialLine)) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(0.4f).offset(x = canvasPx(140f) * x).background(LocalAccentColor.current))
+    }
+}
+
+@Composable
+private fun ActivityRow(event: Ochq.FeedEvent) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = canvasPx(8f)).focusOutline(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NexusAvatar(event.displayName, event.avatarUrl, LocalAccentColor.current, canvasPx(28f))
+        Spacer(Modifier.width(canvasPx(8f)))
+        Column(Modifier.weight(1f)) {
+            Text("played · ${event.minutes} min", style = redesignBody(11f, 500, SocialMuted), maxLines = 1)
+            Text(event.title.ifBlank { event.text }, style = redesignTitle(13f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("Played", style = redesignMono(10f, 600, LocalAccentColor.current))
+        Spacer(Modifier.width(canvasPx(8f)))
+        Text(ago(event.at).ifBlank { event.at }, style = redesignMono(10f, 500, SocialMuted), maxLines = 1)
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(SocialLine))
+}
+
+@Composable
+private fun NexusFeed(feed: List<Ochq.FeedEvent>) {
+    Column(Modifier.fillMaxSize().padding(top = canvasPx(8f))) {
+        Text("Feed", style = redesignTitle(16f, 600))
+        Spacer(Modifier.height(canvasPx(8f)))
+        if (feed.isEmpty()) {
+            Text("No activity yet", style = redesignBody(13f, 500, SocialMuted))
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(feed, key = { it.id }) { event ->
+                    Row(
+                        Modifier.fillMaxWidth().height(canvasPx(64f)).focusOutline().padding(horizontal = canvasPx(6f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NexusAvatar(event.displayName, event.avatarUrl, LocalAccentColor.current, canvasPx(36f))
+                        Spacer(Modifier.width(canvasPx(10f)))
+                        Box(Modifier.size(canvasPx(40f)).clip(RoundedCornerShape(canvasPx(6f))).background(Color(0xFF1C1B21))) {
+                            if (!event.artworkUrl.isNullOrBlank()) {
+                                // Artwork loads through the shared remote cache when a URL is present.
+                                var art by remember(event.artworkUrl) { mutableStateOf<ImageBitmap?>(null) }
+                                val context = LocalContext.current
+                                LaunchedEffect(event.artworkUrl) {
+                                    art = withContext(Dispatchers.IO) { RemoteImageCache.bitmap(context, event.artworkUrl!!, 128)?.asImageBitmap() }
+                                }
+                                if (art != null) Image(art!!, event.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            }
+                        }
+                        Spacer(Modifier.width(canvasPx(10f)))
+                        Column(Modifier.weight(1f)) {
+                            Text(event.displayName, style = redesignTitle(14f, 600), maxLines = 1)
+                            Text("played · ${event.minutes} min", style = redesignBody(12f, 500, SocialMuted), maxLines = 1)
+                            Text(event.title.ifBlank { event.text }, style = redesignBody(12f, 500, SocialText), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("Played", style = redesignMono(11f, 600, LocalAccentColor.current))
+                        Spacer(Modifier.width(canvasPx(10f)))
+                        Text(ago(event.at).ifBlank { event.at }, style = redesignMono(11f, 500, SocialMuted))
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(SocialLine))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NexusBoards(social: Ochq.SocialState) {
+    val rows = buildList {
+        social.me?.let { add(it) }
+        addAll(social.global)
+        addAll(social.friends)
+    }.distinctBy { it.username }.sortedByDescending { it.riftScore }
+    Column(Modifier.fillMaxSize().padding(top = canvasPx(8f))) {
+        Text("Leaderboards", style = redesignTitle(16f, 600))
+        Spacer(Modifier.height(canvasPx(8f)))
+        if (rows.isEmpty()) {
+            Text("No leaderboard yet", style = redesignBody(13f, 500, SocialMuted))
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(rows.size) { index ->
+                    val person = rows[index]
+                    val first = index == 0
+                    Row(
+                        Modifier.fillMaxWidth().height(canvasPx(52f)).focusOutline().padding(horizontal = canvasPx(6f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("#${index + 1}", style = redesignTitle(16f, 700, if (first) LocalAccentColor.current else SocialMuted), modifier = Modifier.width(canvasPx(36f)))
+                        NexusAvatar(person.displayName, person.avatarUrl, LocalAccentColor.current, canvasPx(32f))
+                        Spacer(Modifier.width(canvasPx(10f)))
+                        Text(person.displayName, style = redesignTitle(14f, 600, if (first) LocalAccentColor.current else SocialText), modifier = Modifier.weight(1f), maxLines = 1)
+                        Text("${person.riftScore} RP", style = redesignTitle(14f, 600, if (first) LocalAccentColor.current else SocialText))
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(SocialLine))
+                }
+            }
+        }
     }
 }
 
@@ -1130,8 +1268,9 @@ private fun FriendActionMenu(
                 }
             }
             Spacer(Modifier.height(canvasPx(8f)))
-            Text(target.name, style = redesignTitle(18f, 600, SocialText))
-            Text(target.status, style = redesignBody(12f, 500, SocialMuted))
+            val nameEnter = if (reduce) 1f else ((t - (180f / 520f)) / (240f / 520f)).coerceIn(0f, 1f)
+            Text(target.name, style = redesignTitle(18f, 600, SocialText), modifier = Modifier.graphicsLayer { alpha = nameEnter; translationY = (1f - nameEnter) * 10f })
+            Text(target.status, style = redesignBody(12f, 500, SocialMuted), modifier = Modifier.graphicsLayer { alpha = nameEnter })
             Spacer(Modifier.height(canvasPx(12f)))
             actions.forEachIndexed { index, (label, action) ->
                 val start = 0.22f + index * 0.055f

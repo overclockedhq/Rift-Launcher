@@ -100,6 +100,7 @@ fun CompactBottomControlCenter(
     CompositionLocalProvider(
         LocalCcAccent provides accent,
         LocalCcShowStatusPill provides false,
+        LocalCcRefresh provides true,
         LocalCcOverlayMenuAnchor provides { r: Rect -> menuAnchor = r.translate(-panelRoot) },
     ) {
         Box(

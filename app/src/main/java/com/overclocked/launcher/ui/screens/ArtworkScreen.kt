@@ -1040,11 +1040,12 @@ private fun ArtworkGameListRedesign(
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "< Back",
-                    style = com.overclocked.launcher.ui.components.redesignTitle(21f, 600, accent),
+                    "Back",
+                    style = com.overclocked.launcher.ui.components.redesignTitle(20f, 700, Color(0xFF161116)),
                     modifier = Modifier
+                        .background(accent, RoundedCornerShape(com.overclocked.launcher.ui.components.canvasPx(8f)))
                         .clickable(onClick = onBack)
-                        .padding(vertical = com.overclocked.launcher.ui.components.canvasPx(8f)),
+                        .padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(18f), vertical = com.overclocked.launcher.ui.components.canvasPx(10f)),
                 )
                 Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(18f)))
                 Box(
@@ -1060,11 +1061,11 @@ private fun ArtworkGameListRedesign(
                 }
                 Text(
                     if (scraping) "Scraping" else "Scrape artwork",
-                    style = com.overclocked.launcher.ui.components.redesignTitle(16f, 700, Color.White),
+                    style = com.overclocked.launcher.ui.components.redesignTitle(22f, 700, Color.White),
                     modifier = Modifier
                         .background(accent, RoundedCornerShape(com.overclocked.launcher.ui.components.canvasPx(8f)))
                         .clickable(enabled = !scraping, onClick = onScrapeAll)
-                        .padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(16f), vertical = com.overclocked.launcher.ui.components.canvasPx(10f)),
+                        .padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(22f), vertical = com.overclocked.launcher.ui.components.canvasPx(14f)),
                 )
             }
             Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(18f)))
@@ -1103,7 +1104,7 @@ private fun ArtworkGameListRedesign(
             }
             Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(16f)))
             LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
+                columns = GridCells.Fixed(5),
                 horizontalArrangement = Arrangement.spacedBy(com.overclocked.launcher.ui.components.canvasPx(22f)),
                 verticalArrangement = Arrangement.spacedBy(com.overclocked.launcher.ui.components.canvasPx(22f)),
                 modifier = Modifier.weight(1f),
@@ -1126,11 +1127,11 @@ private fun ArtworkGameListRedesign(
                             if (art != null) Image(art, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         }
                         Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(8f)))
-                        Text(game.title, style = com.overclocked.launcher.ui.components.redesignTitle(18f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(game.system.label, style = com.overclocked.launcher.ui.components.redesignBody(14f, 500, com.overclocked.launcher.ui.components.RedesignMuted), maxLines = 1)
+                        Text(game.title, style = com.overclocked.launcher.ui.components.redesignTitle(22f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(game.system.label, style = com.overclocked.launcher.ui.components.redesignBody(17f, 500, com.overclocked.launcher.ui.components.RedesignMuted), maxLines = 1)
                         Text(
                             if (outcomes[game.id] != null) "Scraped" else "Scrape",
-                            style = com.overclocked.launcher.ui.components.redesignTitle(14f, 600, accent),
+                            style = com.overclocked.launcher.ui.components.redesignTitle(18f, 600, accent),
                             modifier = Modifier.clickable { onScrape(game) }.padding(top = com.overclocked.launcher.ui.components.canvasPx(4f)),
                         )
                     }
