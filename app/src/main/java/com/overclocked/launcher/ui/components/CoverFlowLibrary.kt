@@ -560,29 +560,28 @@ fun CoverFlowLibrary(
         val hPx = with(density) { maxHeight.toPx() }
         // B77: a tighter caption and a shorter reflection give the covers more of the
         // height (the caption sits just above the dock now, see LibraryScreen).
-        val captionPx = with(density) { 58.dp.toPx() }
+        val captionPx = with(density) { 52.dp.toPx() }
         val areaH = (hPx - captionPx).coerceAtLeast(with(density) { 160.dp.toPx() })
-        // Cover + its reflection fit the area; the cover never takes more than ~40% of the width.
-        // Mockup covers are 380x532 on a 1920x1080 canvas. Size from the
-        // laid-out area so a handheld still gets the same share of the screen
-        // even when pixel density would otherwise shrink the carousel.
-        val screenH = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() }
-        val fit = min(wPx / 1920f, screenH / 1080f)
-        var coverH = 532f * fit
-        var coverW = 380f * fit
-        if (coverH > areaH * 0.92f) {
-            val shrink = (areaH * 0.92f) / coverH
+        // Fill the free vertical space under the header. The old
+        // 532/1080 fit plus the 0.92 area clamp left the Odin cover
+        // near the previous size, so the carousel uses the laid-out
+        // height and only shrinks if the cover would pass the sides.
+        var coverH = areaH * 0.98f
+        var coverW = coverH * (380f / 532f)
+        val maxW = wPx * 0.46f
+        if (coverW > maxW) {
+            val shrink = maxW / coverW
             coverH *= shrink
             coverW *= shrink
         }
         val coverScale = coverH / 532f
         val geo = CfGeo(
             cx = wPx / 2f,
-            top = (188f * fit - with(density) { 96.dp.toPx() }).coerceAtLeast(0f),
+            top = 0f,
             coverW = coverW, coverH = coverH,
             firstOffset = coverW * (375f / 380f),
             sideStep = coverW * (139f / 380f),
-            reflH = coverH * (125f / 532f)
+            reflH = coverH * (72f / 532f)
         )
         // 0.5.6 transition fix: opening a detail makes LibraryScreen
         // shrink this view's top/bottom padding (and hide its
@@ -751,6 +750,7 @@ fun CoverFlowLibrary(
                             position = { position.value },
                             geo = effectiveGeo,
                             favorite = isFavorite(game),
+                            showFocus = carouselFocused && i == centered,
                         )
                     }
                 }
@@ -1014,6 +1014,7 @@ private fun CoverFlowBox(
     position: () -> Float,
     geo: CfGeo,
     favorite: Boolean,
+    showFocus: Boolean = false,
 ) {
     val context = LocalContext.current
     val accent = LocalAccentColor.current
@@ -1051,7 +1052,7 @@ private fun CoverFlowBox(
             }
     ) {
         Column {
-            Box(Modifier.size(coverWDp, coverHDp)) {
+            Box(Modifier.size(coverWDp, coverHDp).then(if (showFocus) Modifier.focusOutline() else Modifier)) {
                 CoverFace(art = art, title = game.title, modifier = Modifier.fillMaxSize())
                 // Shade: side covers are darker, as if further from the light.
                 Canvas(Modifier.fillMaxSize()) {
@@ -2215,14 +2216,11 @@ private fun <T> PerfChipRow(
             options.forEachIndexed { index, (text, value) ->
                 val isSelected = value == selected
                 var focused by remember { mutableStateOf(false) }
-                androidx.compose.runtime.CompositionLocalProvider(
-                    com.overclocked.launcher.ui.theme.LocalFocusOutlineStyle provides com.overclocked.launcher.data.FocusOutlineStyle.CORNERS
-                ) {
                 Box(
                     Modifier
                         .then(if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
                         .onFocusChanged { focused = it.isFocused }
-                        .focusOutline(cornerRadius = 4.dp, outset = 3.dp)
+                        .focusOutline()
                         .clickable { onSelect(value) }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                         .drawBehind {
@@ -2240,7 +2238,6 @@ private fun <T> PerfChipRow(
                         style = sans(13f, 600, if (isSelected) lightAccent else OverclockedColors.TextPrimary.copy(alpha = 0.85f)),
                         maxLines = 1
                     )
-                }
                 }
                 Spacer(Modifier.width(6.dp))
             }

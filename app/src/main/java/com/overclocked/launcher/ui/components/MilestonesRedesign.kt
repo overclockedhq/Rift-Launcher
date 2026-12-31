@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import com.overclocked.launcher.ui.theme.focusOutline
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -167,7 +168,7 @@ internal fun MilestonesRedesign(
     val totalMinutes = playtime.entries.filter { it.key.startsWith("game:") }.sumOf { it.value.totalMinutes }
     val timeSpent = states.firstOrNull { it.def.id == "total-10" } ?: next
     val hoursPlayed = totalMinutes / 60f
-    Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f))) {
+    Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f)).padding(bottom = canvasPx(72f))) {
         if (detail == null) {
             Spacer(Modifier.height(canvasPx(18f)))
             playingUnlock?.let { unlocked ->
@@ -401,7 +402,7 @@ internal fun GameProgressCard(
         Modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused }
-            .redesignFocusLift(focused)
+            .focusOutline(focused = focused)
             .clickable(onClick = onClick)
             .focusable(),
     ) {
@@ -411,7 +412,6 @@ internal fun GameProgressCard(
                 .height(canvasPx(174f))
                 .clip(RoundedCornerShape(canvasPx(16f)))
                 .background(Color(0xFF1C1B21))
-                .then(if (focused) Modifier.border(canvasPx(3f), LocalAccentColor.current, RoundedCornerShape(canvasPx(16f))) else Modifier)
                 .redesignFocusLift(focused),
         ) {
             if (art != null) {
@@ -421,9 +421,9 @@ internal fun GameProgressCard(
         Spacer(Modifier.height(canvasPx(8f)))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(title, style = redesignTitle(21f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(subtitle, style = redesignBody(14f, 500, RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (detail != null) Text(detail, style = redesignBody(13f, 500, RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, style = redesignTitle(26f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = redesignBody(18f, 500, RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (detail != null) Text(detail, style = redesignBody(16f, 500, RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             ProgressRing(percent, sizePx = 49f)
         }
@@ -477,10 +477,10 @@ private fun MilestoneDetail(
         2 -> states.filter { !it.unlocked }
         else -> states
     }
-    Row(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f)) {
+    Row(Modifier.fillMaxSize().background(Color(0xF2121116))) {
+        Column(Modifier.weight(1f).fillMaxHeight()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (art != null) androidx.compose.foundation.Image(art, title, Modifier.size(canvasPx(92f)).clip(RoundedCornerShape(canvasPx(8f))), contentScale = ContentScale.Crop)
+                if (art != null) androidx.compose.foundation.Image(art, title, Modifier.size(canvasPx(120f)).clip(RoundedCornerShape(canvasPx(8f))), contentScale = ContentScale.Crop)
                 Spacer(Modifier.width(canvasPx(16f)))
                 Column(Modifier.weight(1f)) {
                     Text(title, style = redesignTitle(32f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -494,36 +494,42 @@ private fun MilestoneDetail(
             if (shown.isEmpty()) {
                 Text("Nothing in this filter.", style = redesignBody(18f, 500, RedesignMuted))
             } else {
-                LazyVerticalGrid(columns = GridCells.Fixed(4), horizontalArrangement = Arrangement.spacedBy(canvasPx(12f)), verticalArrangement = Arrangement.spacedBy(canvasPx(12f))) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    horizontalArrangement = Arrangement.spacedBy(canvasPx(18f)),
+                    verticalArrangement = Arrangement.spacedBy(canvasPx(14f)),
+                    modifier = Modifier.weight(1f),
+                ) {
                     itemsIndexed(shown, key = { _, state -> state.def.id }) { index, state ->
                         var focusedNow by remember { mutableStateOf(false) }
                         Column(
                             Modifier
                                 .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
                                 .onFocusChanged { focusedNow = it.isFocused; if (it.isFocused) onFocus(state) }
-                                .redesignFocusLift(focusedNow, 2f, 1.01f)
+                                .focusOutline(focused = focusedNow)
                                 .clickable { onFocus(state) }
-                                .padding(canvasPx(8f)),
+                                .padding(canvasPx(14f)),
                         ) {
-                            Text(state.def.title, style = redesignTitle(16f, 600, if (state.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(if (state.unlocked) "Earned" else state.progressText, style = redesignBody(13f, 500, RedesignMuted), maxLines = 1)
+                            Text(state.def.title, style = redesignTitle(24f, 600, if (state.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(state.def.description, style = redesignBody(16f, 500, RedesignMuted), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(if (state.unlocked) "Earned" else state.progressText, style = redesignBody(16f, 500, RedesignSecondary), maxLines = 1)
                         }
                     }
                 }
             }
         }
         Box(Modifier.width(1.dp).fillMaxHeight().background(RedesignLine))
-        Column(Modifier.width(canvasPx(360f)).padding(start = canvasPx(20f))) {
+        Column(Modifier.width(canvasPx(420f)).padding(start = canvasPx(24f))) {
             val item = focused ?: shown.firstOrNull()
             if (item == null) {
-                Text("Select a milestone.", style = redesignBody(16f, 500, RedesignMuted))
+                Text("Select a milestone.", style = redesignBody(18f, 500, RedesignMuted))
             } else {
-                Text(item.def.title, style = redesignTitle(24f, 700))
-                Spacer(Modifier.height(canvasPx(8f)))
-                Text(item.def.description, style = redesignBody(16f, 500, RedesignSecondary))
-                Spacer(Modifier.height(canvasPx(12f)))
-                Text(if (item.unlocked) "Earned" else item.progressText, style = redesignBody(16f, 600, RedesignText))
-                Text("+${item.def.points} pts", style = redesignTitle(18f, 700, LocalAccentColor.current))
+                Text(item.def.title, style = redesignTitle(32f, 700))
+                Spacer(Modifier.height(canvasPx(10f)))
+                Text(item.def.description, style = redesignBody(20f, 500, RedesignSecondary))
+                Spacer(Modifier.height(canvasPx(14f)))
+                Text(if (item.unlocked) "Earned" else item.progressText, style = redesignBody(20f, 600, RedesignText))
+                Text("+${item.def.points} pts", style = redesignTitle(24f, 700, LocalAccentColor.current))
             }
         }
     }

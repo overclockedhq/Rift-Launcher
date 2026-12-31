@@ -352,6 +352,16 @@ private fun DrawScope.drawOutlineShape(
             val top = inset
             val right = size.width - inset
             val bottom = size.height - inset
+            // Settings focus keeps a left accent bar inside the corner brackets.
+            if (!underlay) {
+                val barW = 3.dp.toPx()
+                val barH = size.height * 0.46f
+                drawRect(
+                    color = color,
+                    topLeft = Offset(left + 5.dp.toPx(), (size.height - barH) / 2f),
+                    size = Size(barW, barH),
+                )
+            }
             // Four L-shaped corner brackets.
             drawLine(color, Offset(left, top + arm), Offset(left, top), strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
             drawLine(color, Offset(left, top), Offset(left + arm, top), strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)

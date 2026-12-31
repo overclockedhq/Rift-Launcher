@@ -34,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import com.overclocked.launcher.ui.theme.focusOutline
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -125,7 +127,7 @@ internal fun AchievementsRedesign(
     val detailGame = raGames.firstOrNull { it.id == detailId }
     val detailProgress = detailId?.let { ok[it] }
 
-    Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f))) {
+    Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f)).padding(bottom = canvasPx(72f))) {
         if (detailGame == null || detailProgress == null) {
             Spacer(Modifier.height(canvasPx(18f)))
             Row(Modifier.fillMaxWidth().height(canvasPx(156f)), verticalAlignment = Alignment.CenterVertically) {
@@ -224,6 +226,13 @@ internal fun AchievementsRedesign(
                     }
                 }
             }
+            ModalHints(
+                listOf(
+                    ControllerHint("D-pad", "Move"),
+                    ControllerHint("A", "Select"),
+                    ControllerHint("B", "Back"),
+                ),
+            )
         } else {
             val achievements = detailProgress.achievements
             val shown = when (filter) {
@@ -231,10 +240,10 @@ internal fun AchievementsRedesign(
                 2 -> achievements.filter { !it.unlocked }
                 else -> achievements
             }
-            Row(Modifier.fillMaxSize()) {
-                Column(Modifier.weight(1f)) {
-                    Text(detailGame.title, style = redesignTitle(32f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${detailProgress.unlockedCount} of ${achievements.size}", style = redesignBody(16f, 500, RedesignMuted))
+            Row(Modifier.fillMaxSize().background(Color(0xF2121116))) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    Text(detailGame.title, style = redesignTitle(40f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${detailProgress.unlockedCount} of ${achievements.size}", style = redesignBody(20f, 500, RedesignMuted))
                     Spacer(Modifier.height(canvasPx(12f)))
                     RedesignUnderlineTabs(
                         listOf("All ${achievements.size}", "Earned ${achievements.count { it.unlocked }}", "Locked ${achievements.count { !it.unlocked }}"),
@@ -246,7 +255,7 @@ internal fun AchievementsRedesign(
                     if (shown.isEmpty()) {
                         Text("Nothing in this filter.", style = redesignBody(18f, 500, RedesignMuted))
                     } else {
-                        LazyVerticalGrid(columns = GridCells.Fixed(4), horizontalArrangement = Arrangement.spacedBy(canvasPx(12f)), verticalArrangement = Arrangement.spacedBy(canvasPx(12f)), modifier = Modifier.weight(1f)) {
+                        LazyVerticalGrid(columns = GridCells.Fixed(3), horizontalArrangement = Arrangement.spacedBy(canvasPx(18f)), verticalArrangement = Arrangement.spacedBy(canvasPx(18f)), modifier = Modifier.weight(1f)) {
                             itemsIndexed(shown, key = { _, item -> item.id }) { index, item ->
                                 AchievementCell(item, if (index == 0) firstFocus else null) { focusedAch = item }
                             }
@@ -254,16 +263,16 @@ internal fun AchievementsRedesign(
                     }
                 }
                 Box(Modifier.width(1.dp).fillMaxHeight().background(RedesignLine))
-                Column(Modifier.width(canvasPx(360f)).padding(start = canvasPx(20f))) {
+                Column(Modifier.width(canvasPx(420f)).padding(start = canvasPx(24f))) {
                     val item = focusedAch ?: shown.firstOrNull()
-                    if (item == null) Text("Select an achievement.", style = redesignBody(16f, 500, RedesignMuted))
+                    if (item == null) Text("Select an achievement.", style = redesignBody(18f, 500, RedesignMuted))
                     else {
-                        Text(item.title, style = redesignTitle(24f, 700))
-                        Spacer(Modifier.height(canvasPx(8f)))
-                        Text(item.description, style = redesignBody(16f, 500, RedesignSecondary))
-                        Spacer(Modifier.height(canvasPx(8f)))
-                        Text(if (item.unlocked) "Earned" else "Locked", style = redesignBody(16f, 600, if (item.unlocked) RedesignOk else RedesignMuted))
-                        Text("${item.points} pts", style = redesignTitle(18f, 700, accent))
+                        Text(item.title, style = redesignTitle(32f, 700))
+                        Spacer(Modifier.height(canvasPx(10f)))
+                        Text(item.description, style = redesignBody(20f, 500, RedesignSecondary))
+                        Spacer(Modifier.height(canvasPx(10f)))
+                        Text(if (item.unlocked) "Earned" else "Locked", style = redesignBody(20f, 600, if (item.unlocked) RedesignOk else RedesignMuted))
+                        Text("${item.points} pts", style = redesignTitle(24f, 700, accent))
                     }
                 }
             }
@@ -279,15 +288,19 @@ private fun AchievementCell(item: RetroAchievements.RaAchievement, focus: FocusR
         val url = RetroAchievements.badgeUrl(item.badgeName, item.unlocked)
         badge = if (url == null) null else withContext(Dispatchers.IO) { RemoteImageCache.bitmap(context, url, 128)?.asImageBitmap() }
     }
+    var focused by remember { mutableStateOf(false) }
     Column(
         Modifier
             .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
+            .focusOutline(focused = focused)
             .clickable { onFocus() }
-            .padding(canvasPx(6f)),
+            .padding(canvasPx(8f)),
     ) {
-        Box(Modifier.size(canvasPx(72f)).clip(RoundedCornerShape(canvasPx(8f))).background(Color(0xFF1C1B21)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(canvasPx(144f)).clip(RoundedCornerShape(canvasPx(10f))).background(Color(0xFF1C1B21)), contentAlignment = Alignment.Center) {
             if (badge != null) Image(badge!!, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
-        Text(item.title, style = redesignTitle(14f, 600, if (item.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.title, style = redesignTitle(22f, 600, if (item.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.description, style = redesignBody(16f, 500, RedesignMuted), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

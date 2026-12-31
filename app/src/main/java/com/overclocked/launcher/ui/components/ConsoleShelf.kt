@@ -1082,7 +1082,7 @@ private fun ConsoleShelfRow(
                 ),
                 shape
             )
-            .border(1.dp, if (focused) accent else Color.White.copy(alpha = 0.07f), shape)
+            .border(1.dp, Color.White.copy(alpha = 0.07f), shape)
             .clip(shape)
             .focusRequester(focusRequester)
             .then(
@@ -1920,6 +1920,7 @@ private fun ConsoleSetupRow(
                     true
                 }
                 .onFocusChanged { focused = it.isFocused }
+                .focusOutline(focused = focused)
                 .foundationClickable(
                     indication = null,
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },

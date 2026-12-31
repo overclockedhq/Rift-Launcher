@@ -588,9 +588,9 @@ fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 fun ModalHints(hints: List<ControllerHint>, modifier: Modifier = Modifier) {
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val glyph = canvasPx(26f)
-    val labelSp = with(density) { canvasPx(14f).toSp().value }
-    val glyphSp = with(density) { canvasPx(13f).toSp().value }
+    val glyph = canvasPx(32f)
+    val labelSp = with(density) { canvasPx(16f).toSp().value }
+    val glyphSp = with(density) { canvasPx(15f).toSp().value }
     Row(
         modifier
             .fillMaxWidth()
