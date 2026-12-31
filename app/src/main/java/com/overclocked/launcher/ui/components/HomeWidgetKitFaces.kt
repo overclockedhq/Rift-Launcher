@@ -609,8 +609,16 @@ fun KitTodayFace(cols: Int, rows: Int, played: String, goal: String, fraction: F
     }
 }
 
+data class KitUpdateItem(
+    val name: String,
+    val state: String,
+    val id: String? = null,
+    val logoUrl: String? = null,
+    val logoRes: Int? = null,
+)
+
 @Composable
-fun KitUpdatesFace(cols: Int, rows: Int, ready: Int, items: List<Pair<String, String>>) {
+fun KitUpdatesFace(cols: Int, rows: Int, ready: Int, items: List<KitUpdateItem>) {
     val step = kitStepFor("updates", cols, rows)
     Column(Modifier.fillMaxSize().then(kitPad(cols, rows))) {
         if (step == 0) {
@@ -621,12 +629,26 @@ fun KitUpdatesFace(cols: Int, rows: Int, ready: Int, items: List<Pair<String, St
             }
         } else {
             KitHead("Updates", "$ready ready")
-            items.take(if (step == 1) 3 else 6).forEachIndexed { i, (name, state) ->
+            val shown = items.take(if (step == 1) 3 else 6)
+            shown.forEachIndexed { i, item ->
                 Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, style = kitSans(18f, 600), modifier = Modifier.weight(1f), maxLines = 1)
-                    Text(state, style = kitSans(16f, 400, if (state.contains("ready", true)) LocalAccentColor.current else HomeKit.Muted))
+                    if (!item.id.isNullOrBlank() || !item.logoUrl.isNullOrBlank() || item.logoRes != null) {
+                        EmulatorLogoTile(
+                            name = item.name,
+                            id = item.id,
+                            logoUrl = item.logoUrl,
+                            logoRes = item.logoRes,
+                            size = 28.dp,
+                            corner = 8.dp,
+                            letter = item.name.take(1).uppercase(),
+                            maxDim = 96,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Text(item.name, style = kitSans(18f, 600), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(item.state, style = kitSans(16f, 400, if (item.state.contains("ready", true)) LocalAccentColor.current else HomeKit.Muted))
                 }
-                if (i != items.take(if (step == 1) 3 else 6).lastIndex) KitHairline()
+                if (i != shown.lastIndex) KitHairline()
             }
         }
     }

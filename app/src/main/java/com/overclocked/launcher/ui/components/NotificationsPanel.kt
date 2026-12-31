@@ -814,8 +814,23 @@ private fun UpdateAlertRow(
             .padding(horizontal = 11.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(26.dp).background(Cc.Card2, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-            CcIcon(if (alert.kind == "driver") CcIcons.Ram else CcIcons.Pad, kindColor, 13.dp)
+        if (alert.kind == "emulator") {
+            val emuId = alert.key.removePrefix("emu:")
+            val entry = com.overclocked.launcher.data.EmulatorCatalog.byId(emuId)
+            EmulatorLogoTile(
+                name = alert.name,
+                id = emuId,
+                logoUrl = entry?.logoUrl,
+                logoRes = entry?.logoRes,
+                size = 26.dp,
+                corner = 8.dp,
+                letter = alert.name.take(1).uppercase(),
+                maxDim = 96,
+            )
+        } else {
+            Box(Modifier.size(26.dp).background(Cc.Card2, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                CcIcon(CcIcons.Ram, kindColor, 13.dp)
+            }
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {

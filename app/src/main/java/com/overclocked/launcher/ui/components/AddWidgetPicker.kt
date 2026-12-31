@@ -5140,7 +5140,9 @@ private fun UpdatesPreview(
                     row.status,
                     if (row.ready) MockGreen else MockMuted,
                     fs,
-                    logoRes = row.logoRes
+                    logoRes = row.logoRes,
+                    emulatorId = row.id,
+                    logoUrl = row.logoUrl,
                 )
             }
             if (emuRows.size > emuTake) {
@@ -5170,12 +5172,26 @@ private fun PreviewUpdateRow(
     statusColor: Color,
     fs: Float,
     logoRes: Int? = null,
-    logoBitmap: androidx.compose.ui.graphics.ImageBitmap? = null
+    logoBitmap: androidx.compose.ui.graphics.ImageBitmap? = null,
+    emulatorId: String? = null,
+    logoUrl: String? = null,
 ) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         // Bug 10: the preview chip fills edge-to-edge
         // like the placed row's squircle.
         val chipSize = (fs * 2.6f).dp
+        if (!emulatorId.isNullOrBlank() || !logoUrl.isNullOrBlank()) {
+            EmulatorLogoTile(
+                name = name,
+                id = emulatorId,
+                logoUrl = logoUrl,
+                logoRes = logoRes,
+                size = chipSize,
+                corner = (fs * 0.8f).dp,
+                letter = name.take(1).uppercase(),
+                maxDim = 128,
+            )
+        } else {
         Box(
             modifier = Modifier
                 .size(chipSize)
@@ -5187,14 +5203,14 @@ private fun PreviewUpdateRow(
                 logoBitmap != null -> Image(
                     bitmap = logoBitmap,
                     contentDescription = name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(2.dp)
                 )
                 logoRes != null -> Image(
                     painter = painterResource(logoRes),
                     contentDescription = name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(2.dp)
                 )
                 else -> Text(
                     name.take(1).uppercase(),
@@ -5202,6 +5218,7 @@ private fun PreviewUpdateRow(
                     maxLines = 1
                 )
             }
+        }
         }
         Spacer(Modifier.width((fs * 0.8f).dp))
         Column(modifier = Modifier.weight(1f)) {

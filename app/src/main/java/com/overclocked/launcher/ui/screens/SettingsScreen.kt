@@ -5080,6 +5080,8 @@ private fun DownloadsEntryContent(
                     trailing = trailing,
                     icon = if (entry.hasDirectDownload) Icons.Filled.KeyboardArrowDown else Icons.Filled.ExitToApp,
                     logoRes = entry.logoRes,
+                    emulatorId = entry.id,
+                    logoUrl = entry.logoUrl,
                     installed = (entry.packageName != null && installedPkgs.contains(entry.packageName)) ||
                         (entry.altPackageName != null && installedPkgs.contains(entry.altPackageName)),
                     updateAvailable = emuHasUpdate(entry),
@@ -6399,6 +6401,8 @@ private fun DownloadRow(
     icon: ImageVector,
     onClick: () -> Unit,
     logoRes: Int? = null,
+    emulatorId: String? = null,
+    logoUrl: String? = null,
     installed: Boolean = false,
     updateAvailable: Boolean = false
 ) {
@@ -6413,11 +6417,16 @@ private fun DownloadRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         val accent = LocalAccentColor.current
-        if (logoRes != null) {
-            Image(
-                painter = painterResource(logoRes),
-                contentDescription = null,
-                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
+        if (!emulatorId.isNullOrBlank() || logoRes != null || !logoUrl.isNullOrBlank()) {
+            com.overclocked.launcher.ui.components.EmulatorLogoTile(
+                name = title,
+                id = emulatorId,
+                logoUrl = logoUrl,
+                logoRes = logoRes,
+                size = 36.dp,
+                corner = 10.dp,
+                letter = title.take(1).uppercase(),
+                maxDim = 128,
             )
         } else {
             Box(

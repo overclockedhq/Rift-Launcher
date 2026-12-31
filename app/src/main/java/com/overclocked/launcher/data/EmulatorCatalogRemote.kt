@@ -47,6 +47,8 @@ data class EmulatorHubEntry(
     val srcRepo: String = "",
     val links: List<String> = emptyList(),
     val notes: String = "",
+    /** Hub `logo.src`, usually a site-relative path such as `/emu-logos/eden.svg`. */
+    val logoSrc: String = "",
 )
 
 enum class CatalogSource { REMOTE, CACHE, BUNDLED }
@@ -100,6 +102,7 @@ internal fun sanitizeHubEntry(obj: JsonObject): EmulatorHubEntry? {
         srcRepo = src?.string("repo")?.trim().orEmpty(),
         links = hubLinks(obj["links"]),
         notes = obj.string("notes").trim(),
+        logoSrc = hubLogoSrc(obj["logo"]),
     )
 }
 
@@ -175,6 +178,7 @@ fun materializeCatalog(
             pcOnly = false,
             note = notes.ifBlank { base?.note },
             logoRes = base?.logoRes,
+            logoUrl = resolveEmulatorLogoUrl(hub.logoSrc),
             packageName = base?.packageName,
             altPackageName = base?.altPackageName,
             forgejoRepo = forgejoRepo,

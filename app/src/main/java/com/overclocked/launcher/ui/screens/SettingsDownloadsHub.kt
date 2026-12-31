@@ -54,6 +54,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -125,6 +126,8 @@ internal fun downloadsPreviewFallback(page: SettingsPage, downloadsTab: String):
         name = entry.name,
         subtitle = entry.systems,
         logoRes = entry.logoRes,
+        emulatorId = entry.id,
+        logoUrl = entry.logoUrl,
         driver = false,
         progress = 0f,
         installed = false,
@@ -305,6 +308,8 @@ internal fun SettingsDownloadsHubPage(
                         name = entry.name,
                         subtitle = entry.systems + (emuVersion(entry)?.let { " · $it" } ?: ""),
                         logoRes = entry.logoRes,
+                        emulatorId = entry.id,
+                        logoUrl = entry.logoUrl,
                         driver = false,
                         progress = when {
                             installed -> 1f
@@ -635,21 +640,18 @@ private fun EmulatorTile(
                 )
             }
             Box(Modifier.size(m.px(100f))) {
-                if (entry.logoRes != null) {
-                    Image(
-                        painter = painterResource(entry.logoRes),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .scale(if (focused) 1.06f else 1f)
-                            .clip(RoundedCornerShape(m.px(26f))),
-                    )
-                } else {
-                    Box(
-                        Modifier.fillMaxSize().clip(RoundedCornerShape(m.px(26f))).background(Color(0xFF222027)),
-                        contentAlignment = Alignment.Center,
-                    ) { Text(entry.name.take(2), style = settingsTitle(22f, 700)) }
-                }
+                com.overclocked.launcher.ui.components.EmulatorLogoTile(
+                    name = entry.name,
+                    id = entry.id,
+                    logoUrl = entry.logoUrl,
+                    logoRes = entry.logoRes,
+                    size = m.px(100f),
+                    corner = m.px(26f),
+                    letter = entry.name.take(2),
+                    letterSize = 22.sp,
+                    maxDim = 320,
+                    modifier = Modifier.scale(if (focused) 1.06f else 1f),
+                )
                 if (downloading) {
                     Box(
                         Modifier.fillMaxSize().clip(RoundedCornerShape(m.px(26f))).background(Color(0x8C0A090D)),

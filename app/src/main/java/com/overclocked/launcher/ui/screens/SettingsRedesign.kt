@@ -583,6 +583,8 @@ internal data class SettingsDownloadPreview(
     val installed: Boolean,
     val downloading: Boolean,
     val stepInstall: String,
+    val emulatorId: String? = null,
+    val logoUrl: String? = null,
 )
 
 @Composable
@@ -603,11 +605,17 @@ private fun SettingsDownloadPreviewPane(preview: SettingsDownloadPreview) {
                 stroke = m.px(5f),
             )
             Box(Modifier.size(m.px(156f)), contentAlignment = Alignment.Center) {
-                if (preview.logoRes != null) {
-                    androidx.compose.foundation.Image(
-                        painter = androidx.compose.ui.res.painterResource(preview.logoRes),
-                        contentDescription = null,
-                        modifier = Modifier.size(m.px(156f)).clip(RoundedCornerShape(m.px(38f))),
+                if (!preview.driver && (preview.logoRes != null || !preview.logoUrl.isNullOrBlank() || !preview.emulatorId.isNullOrBlank())) {
+                    com.overclocked.launcher.ui.components.EmulatorLogoTile(
+                        name = preview.name,
+                        id = preview.emulatorId,
+                        logoUrl = preview.logoUrl,
+                        logoRes = preview.logoRes,
+                        size = m.px(156f),
+                        corner = m.px(38f),
+                        letter = preview.name.take(2),
+                        letterSize = 28.sp,
+                        maxDim = 384,
                     )
                 } else {
                     Box(
