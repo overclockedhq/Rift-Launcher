@@ -83,7 +83,7 @@ class CompatRunReportRenderTest {
 
     @Test fun ratingPicked() = shoot(
         "02-rating-picked",
-        CompatRunReportPreview(ratingIndex = 0, remainingMs = 8_000L, focus = "r0"),
+        CompatRunReportPreview(ratingIndex = 0, remainingMs = 8_000L, focus = "send"),
     )
 
     @Test fun typing() = shoot(
@@ -102,6 +102,36 @@ class CompatRunReportRenderTest {
         "03-details-expanded",
         CompatRunReportPreview(ratingIndex = 0, remainingMs = 10_000L, details = true, focus = "details"),
     )
+
+    @Test fun entranceMid() = shoot(
+        "motion-entrance-120",
+        CompatRunReportPreview(motionMs = 120f, motion = "entrance"),
+    )
+
+    @Test fun detailsMid() = shoot(
+        "motion-details-220",
+        CompatRunReportPreview(ratingIndex = 0, remainingMs = 10_000L, details = true, focus = "details", motionMs = 220f, motion = "details"),
+    )
+
+    @Test fun resultMid() = paparazzi.snapshot("motion-result-180") {
+        stage {
+            CompatRunReportResult(
+                status = CompatReports.Prompt.Status(
+                    message = "Report sent",
+                    kind = CompatReports.StatusKind.SENT,
+                    game = "Hades",
+                    rating = "Perfect",
+                    emulator = "Eden (stable)",
+                    notes = typingNotes,
+                    prepared = prepared,
+                    driver = prepared.driver,
+                ),
+                onOpenNexusSignIn = {},
+                preview = CompatRunReportPreview(sent = true, notes = typingNotes, cover = cover(), motionMs = 180f, motion = "result"),
+                coverOverride = cover(),
+            )
+        }
+    }
 
     @Test fun sent() = paparazzi.snapshot("04-sent") {
         stage {
