@@ -12,14 +12,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
 import com.overclocked.launcher.data.CompatReports
 import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import android.provider.Settings
+import android.view.View
 import kotlinx.coroutines.delay
 
 @Composable
@@ -28,16 +27,17 @@ fun CompatReportHost(
     onPickConfigFolder: (String) -> Unit,
     onOpenNexusSignIn: () -> Unit,
     modifier: Modifier = Modifier,
+    returnFocus: FocusRequester? = null,
 ) {
     val prompt by CompatReports.prompt.collectAsState()
     val context = LocalContext.current
     val view = LocalView.current
-    val focusManager = LocalFocusManager.current
-    val restoreFocus = remember { FocusRequester() }
     val reduced = rememberReportHostReducedMotion()
     var retained by remember { mutableStateOf<CompatReports.Prompt>(CompatReports.Prompt.Hidden) }
     var lastAsk by remember { mutableStateOf<CompatReports.Prompt.Ask?>(null) }
     var closing by remember { mutableStateOf(false) }
+    var previousView by remember { mutableStateOf<View?>(null) }
+    var previousRequester by remember { mutableStateOf<FocusRequester?>(null) }
     LaunchedEffect(Unit) {
         CompatReports.init(context)
         CompatReports.flush(context)
@@ -45,7 +45,12 @@ fun CompatReportHost(
     LaunchedEffect(prompt) {
         val current = prompt
         if (current is CompatReports.Prompt.Ask) lastAsk = current
+        if (current is CompatReports.Prompt.SignIn) lastAsk = null
         if (current !is CompatReports.Prompt.Hidden) {
+            if (retained is CompatReports.Prompt.Hidden) {
+                previousView = view.findFocus()
+                previousRequester = returnFocus
+            }
             retained = current
             closing = false
         } else if (retained !is CompatReports.Prompt.Hidden) {
@@ -62,15 +67,24 @@ fun CompatReportHost(
         if (retained is CompatReports.Prompt.Hidden) {
             onDispose { }
         } else {
-            val previous = view.findFocus()
+            if (previousView == null) previousView = view.findFocus()
+            if (previousRequester == null) previousRequester = returnFocus
             onDispose {
-                previous?.post { runCatching { previous.requestFocus() } }
-                runCatching { restoreFocus.requestFocus() }
+                val restoreView = previousView
+                val restoreRequester = previousRequester ?: returnFocus
+                restoreView?.post { runCatching { restoreView.requestFocus() } }
+                restoreRequester?.let { requester ->
+                    restoreView?.post { runCatching { requester.requestFocus() } }
+                        ?: runCatching { requester.requestFocus() }
+                }
+                previousView = null
+                previousRequester = null
             }
         }
     }
-    Box(modifier.fillMaxSize().focusRequester(restoreFocus)) {
-        val askForStatus = (retained as? CompatReports.Prompt.Status)?.let { lastAsk }
+    Box(modifier.fillMaxSize()) {
+        val status = retained as? CompatReports.Prompt.Status
+        val askForStatus = status?.let { lastAsk }
         if (retained is CompatReports.Prompt.Ask || askForStatus != null) {
             val ask = (retained as? CompatReports.Prompt.Ask) ?: askForStatus!!
             CompatRunReportAsk(
@@ -80,10 +94,9 @@ fun CompatReportHost(
                 modifier = Modifier.fillMaxSize(),
                 restore = ask,
                 closing = closing,
-                result = retained as? CompatReports.Prompt.Status,
+                result = status,
                 onOpenNexusSignIn = onOpenNexusSignIn,
             )
-            val status = retained as? CompatReports.Prompt.Status
             if (status != null && !closing && status.kind != CompatReports.StatusKind.INVALID) {
                 LaunchedEffect(status.message, status.kind, status.notes) {
                     delay(2200)

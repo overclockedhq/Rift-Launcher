@@ -5,6 +5,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -68,6 +69,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyCode
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
@@ -76,7 +78,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selectableGroup
 import androidx.compose.ui.semantics.selected
@@ -357,8 +361,10 @@ private fun CompatRunReportScaffold(
             formAlpha.snapTo(0f)
             resultAlpha.snapTo(1f)
         } else {
-            formAlpha.animateTo(0f, tween(150, easing = ReportEase))
-            resultAlpha.animateTo(1f, tween(300, easing = ReportEase))
+            kotlinx.coroutines.coroutineScope {
+                launch { formAlpha.animateTo(0f, tween(150, easing = ReportEase)) }
+                launch { resultAlpha.animateTo(1f, tween(300, easing = ReportEase)) }
+            }
         }
     }
     val username = Ochq.state.value.username
@@ -383,7 +389,23 @@ private fun CompatRunReportScaffold(
         onNotNow()
     }
 
-    BackHandler(enabled = preview == null) { back() }
+    BackHandler(enabled = preview == null) {
+        if (result != null) {
+            if (!closing) CompatReports.dismiss()
+        } else back()
+    }
+    var resultFocus by remember { mutableStateOf("closeResult") }
+    var resultKeyDown by remember { mutableIntStateOf(-1) }
+    val resultRootFocus = remember { FocusRequester() }
+    LaunchedEffect(result) {
+        if (result != null) {
+            resultFocus = if (result.kind == CompatReports.StatusKind.INVALID) "retry" else "closeResult"
+            repeat(8) {
+                if (runCatching { resultRootFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+                delay(16)
+            }
+        }
+    }
 
     val rootFocus = remember { FocusRequester() }
     val commentFocus = remember { FocusRequester() }
@@ -432,11 +454,24 @@ private fun CompatRunReportScaffold(
                 .background(ReportBg)
                 .border(width = px(1f), color = ReportLine)
                 .drawBehind { drawLine(ReportTopLine, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = px(1f).toPx()) }
-                .focusRequester(rootFocus)
+                .focusRequester(if (result != null) resultRootFocus else rootFocus)
                 .focusable()
                 .onPreviewKeyEvent { event ->
-                    if (preview != null || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent preview != null
-                    if (closing || result != null) return@onPreviewKeyEvent true
+                    if (preview != null) return@onPreviewKeyEvent true
+                    if (result != null) {
+                        if (closing) return@onPreviewKeyEvent true
+                        if (event.type == KeyEventType.KeyDown) {
+                            resultKeyDown = event.nativeKeyEvent.keyCode
+                            return@onPreviewKeyEvent handleResultKey(event, result, resultFocus) { resultFocus = it }
+                        }
+                        if (event.type == KeyEventType.KeyUp && resultKeyDown != event.nativeKeyEvent.keyCode) {
+                            return@onPreviewKeyEvent handleResultKey(event, result, resultFocus) { resultFocus = it }
+                        }
+                        if (event.type == KeyEventType.KeyUp) resultKeyDown = -1
+                        return@onPreviewKeyEvent true
+                    }
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (closing) return@onPreviewKeyEvent true
                     if (holder.editing) {
                         if (event.key == Key.Back || event.key == Key.ButtonB || event.key == Key.Escape) {
                             leaveComment(); true
@@ -546,11 +581,12 @@ private fun CompatRunReportScaffold(
                 focus = focus,
                 details = details,
                 ratingPicked = ratingIndex != null,
-                needsFolder = prepared.needsFolder,
+                needsFolder = if (result != null) null else prepared.needsFolder,
                 username = username,
                 glass = glass,
                 px = px,
                 sp = sp,
+                dismissOnly = result != null,
                 folderFocused = focus == "folder",
                 onFolder = { if (!closing && result == null) prepared.needsFolder?.let(onPickConfigFolder) },
             )
@@ -563,6 +599,8 @@ private fun CompatRunReportScaffold(
                     px = px,
                     sp = sp,
                     alpha = resultAlpha.value,
+                    focus = resultFocus,
+                    onFocus = { resultFocus = it },
                     onOpenNexusSignIn = onOpenNexusSignIn,
                 )
             }
@@ -652,7 +690,13 @@ private fun CompatRunReportResultScaffold(
                             true
                         }
                         Key.ButtonB, Key.Back, Key.Escape -> { CompatReports.dismiss(); true }
-                        else -> true
+                        else -> {
+                            val code = event.nativeKeyEvent.keyCode
+                            if (code == android.view.KeyEvent.KEYCODE_BUTTON_B || code == android.view.KeyEvent.KEYCODE_BACK) {
+                                CompatReports.dismiss()
+                            }
+                            true
+                        }
                     }
                 },
         ) {
@@ -892,7 +936,7 @@ private fun ReportHeader(
         }
         Text(
             if (details) "Hide details  −" else "Details  +",
-            style = bodyStyle(sp(16f), 400, if (focus == "details") ReportText else ReportMuted),
+            style = bodyStyle(sp(16f), 400, focusLabelColor(focus == "details")),
             modifier = Modifier
                 .then(focusWash(focus == "details", accent))
                 .clickable(onClick = onDetails)
@@ -1085,7 +1129,7 @@ private fun ReportLower(
                     }
                     else -> {
                         Text("Auto-sending in", style = bodyStyle(sp(19f), 400, ReportText))
-                        CountdownNumber(seconds, accent, sp, reduced, preview)
+                        CountdownNumber(seconds, accent, px, sp, reduced, preview)
                     }
                 }
             }
@@ -1094,8 +1138,8 @@ private fun ReportLower(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(px(22f))) {
-            Text("Not now", style = bodyStyle(sp(16f), 400, if (focus == "later") ReportText else ReportMuted), modifier = Modifier.then(focusWash(focus == "later", accent)).clickable(onClick = onNotNow).padding(px(8f)))
-            Text("Don't ask again", style = bodyStyle(sp(16f), 400, if (focus == "never") ReportText else ReportMuted), modifier = Modifier.then(focusWash(focus == "never", accent)).clickable(onClick = onNever).padding(px(8f)))
+            Text("Not now", style = bodyStyle(sp(16f), 400, focusLabelColor(focus == "later")), modifier = Modifier.then(focusWash(focus == "later", accent)).clickable(onClick = onNotNow).padding(px(8f)))
+            Text("Don't ask again", style = bodyStyle(sp(16f), 400, focusLabelColor(focus == "never")), modifier = Modifier.then(focusWash(focus == "never", accent)).clickable(onClick = onNever).padding(px(8f)))
             Box(Modifier.width(px(142f)).height(px(56f)), contentAlignment = Alignment.Center) {
                 SendButton(ratingPicked, sending, focus == "send", accent, px, sp, reduced, preview, onSend)
             }
@@ -1395,6 +1439,7 @@ private fun rememberColumnIn(preview: CompatRunReportPreview?, reduced: Boolean,
 private fun CountdownNumber(
     seconds: Int,
     accent: Color,
+    px: (Float) -> androidx.compose.ui.unit.Dp,
     sp: (Float) -> androidx.compose.ui.unit.TextUnit,
     reduced: Boolean,
     preview: CompatRunReportPreview?,
@@ -1408,7 +1453,7 @@ private fun CountdownNumber(
             rise.animateTo(1f, tween(180, easing = ReportEase))
         }
     }
-    val risePx = with(LocalDensity.current) { 5.dp.toPx() }
+    val risePx = with(LocalDensity.current) { px(5f).toPx() }
     Text(
         "$seconds",
         style = titleStyle(sp(25f), 600, accent, sp(30f)),
@@ -1485,6 +1530,8 @@ private fun androidx.compose.foundation.layout.BoxScope.ResultBody(
     px: (Float) -> androidx.compose.ui.unit.Dp,
     sp: (Float) -> androidx.compose.ui.unit.TextUnit,
     alpha: Float,
+    focus: String,
+    onFocus: (String) -> Unit,
     onOpenNexusSignIn: () -> Unit,
 ) {
     val queued = status.kind == CompatReports.StatusKind.QUEUED
@@ -1492,10 +1539,15 @@ private fun androidx.compose.foundation.layout.BoxScope.ResultBody(
     val sent = !queued && !invalid
     val notes = status.notes
     val hasComment = notes.isNotBlank()
+    val announce = LocalView.current
+    LaunchedEffect(status.message, status.kind) {
+        announce.announceForAccessibility(status.message.ifBlank { if (sent) "Report sent" else "Could not send that report" })
+    }
     Row(
         Modifier
             .fillMaxSize()
             .padding(start = px(40f), end = px(40f), top = px(if (hasComment) 12f else 26f), bottom = px(46f))
+            .semantics { liveRegion = LiveRegionMode.Polite }
             .graphicsLayer {
                 this.alpha = alpha
                 translationY = (1f - alpha) * px(12f).toPx()
@@ -1546,11 +1598,28 @@ private fun androidx.compose.foundation.layout.BoxScope.ResultBody(
         }
         if (invalid) {
             Row(horizontalArrangement = Arrangement.spacedBy(px(18f)), verticalAlignment = Alignment.CenterVertically) {
-                Text("Not now", style = bodyStyle(sp(16f), 400, ReportMuted), modifier = Modifier.clickable { CompatReports.dismiss() }.padding(px(8f)))
+                Text(
+                    "Not now",
+                    style = bodyStyle(sp(16f), 400, if (focus == "later") ReportText else ReportMuted),
+                    modifier = Modifier
+                        .then(focusWash(focus == "later", accent))
+                        .clickable {
+                            onFocus("later")
+                            CompatReports.dismiss()
+                        }
+                        .padding(px(8f)),
+                )
                 Box(
-                    Modifier.height(px(56f)).clip(RoundedCornerShape(px(6f))).background(accent).clickable {
-                        status.prepared?.let { CompatReports.backToReport(it, status.rating, status.notes, status.driver) }
-                    }.padding(horizontal = px(22f)),
+                    Modifier
+                        .height(px(56f))
+                        .clip(RoundedCornerShape(px(6f)))
+                        .background(accent)
+                        .then(if (focus == "retry") Modifier.border(px(2f), ReportText, RoundedCornerShape(px(6f))) else Modifier)
+                        .clickable {
+                            onFocus("retry")
+                            status.prepared?.let { CompatReports.backToReport(it, status.rating, status.notes, status.driver) }
+                        }
+                        .padding(horizontal = px(22f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text("Back to report", style = titleStyle(sp(20f), 600, sendInk(accent)))
@@ -1583,6 +1652,57 @@ private fun rememberReportReducedMotion(): Boolean {
             animator == 0f || transition == 0f
         }
     }
+}
+
+private fun handleResultKey(
+    event: androidx.compose.ui.input.key.KeyEvent,
+    status: CompatReports.Prompt.Status,
+    focus: String,
+    onFocus: (String) -> Unit,
+): Boolean {
+    val invalid = status.kind == CompatReports.StatusKind.INVALID
+    val code = event.nativeKeyEvent.keyCode
+    val left = event.key == Key.DirectionLeft || code == android.view.KeyEvent.KEYCODE_DPAD_LEFT
+    val right = event.key == Key.DirectionRight || code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+    val activate = event.key == Key.ButtonA || event.key == Key.Enter || event.key == Key.DirectionCenter ||
+        code == android.view.KeyEvent.KEYCODE_BUTTON_A || code == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+        code == android.view.KeyEvent.KEYCODE_ENTER
+    val dismiss = event.key == Key.ButtonB || event.key == Key.Back || event.key == Key.Escape ||
+        code == android.view.KeyEvent.KEYCODE_BUTTON_B || code == android.view.KeyEvent.KEYCODE_BACK ||
+        code == android.view.KeyEvent.KEYCODE_ESCAPE
+    return when {
+        left -> {
+            if (invalid) onFocus("later")
+            true
+        }
+        right -> {
+            if (invalid) onFocus("retry")
+            true
+        }
+        activate -> {
+            if (invalid && focus == "retry") {
+                status.prepared?.let { CompatReports.backToReport(it, status.rating, status.notes, status.driver) }
+            } else {
+                CompatReports.dismiss()
+            }
+            true
+        }
+        dismiss -> {
+            CompatReports.dismiss()
+            true
+        }
+        else -> true
+    }
+}
+
+@Composable
+private fun focusLabelColor(focused: Boolean): Color {
+    val color by animateColorAsState(
+        if (focused) ReportText else ReportMuted,
+        tween(180),
+        label = "focusLabel",
+    )
+    return color
 }
 
 private fun handleAskKey(

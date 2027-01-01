@@ -561,6 +561,13 @@ internal fun LauncherUi.LauncherThemedOverlays(box: androidx.compose.foundation.
                     onPickConfigFolder = { pickCompatFolder(it) },
                     onOpenNexusSignIn = { screen = Screen.SETTINGS },
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxSize(),
+                    returnFocus = when (screen) {
+                        Screen.HOME -> homeContentFocusRequester
+                        Screen.LIBRARY -> libraryContentFocusRequester
+                        Screen.APPS -> appsContentFocusRequester
+                        Screen.SETTINGS -> settingsContentFocusRequester
+                        else -> homeFocusRequester
+                    },
                 )
 
                 // (The Through the Tear overlay moved out of
