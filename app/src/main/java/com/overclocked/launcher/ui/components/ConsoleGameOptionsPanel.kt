@@ -1,8 +1,11 @@
 package com.overclocked.launcher.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +90,7 @@ import com.overclocked.launcher.ui.theme.readableOn
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val PanelEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 private val CloseEase = CubicBezierEasing(0.4f, 0f, 0.8f, 0.5f)
@@ -221,6 +227,7 @@ private fun ConsoleGameOptionsBody(
     var closing by remember { mutableStateOf(previewCloseMs != null) }
     var clock by remember { mutableFloatStateOf(previewTimeMs ?: previewCloseMs ?: if (settled) 2000f else 0f) }
     var pressed by remember { mutableStateOf(false) }
+    var pressTick by remember { mutableIntStateOf(0) }
     val bounds = remember { mutableStateMapOf<String, Rect>() }
     val itemCoords = remember { mutableStateMapOf<String, LayoutCoordinates>() }
     var bodyCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -266,6 +273,12 @@ private fun ConsoleGameOptionsBody(
             delay(1800)
             savedNote = null
         }
+    }
+    LaunchedEffect(pressTick) {
+        if (pressTick == 0) return@LaunchedEffect
+        pressed = true
+        delay(120)
+        pressed = false
     }
     LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
 
@@ -318,7 +331,7 @@ private fun ConsoleGameOptionsBody(
     fun activate() {
         when (focusId) {
             "play" -> {
-                pressed = true
+                pressTick++
                 onPlay()
             }
             "fill" -> applyFit(ArtworkFitMode.FILL)
@@ -405,6 +418,23 @@ private fun ConsoleGameOptionsBody(
     val coverPose = if (closing) coverClose(closeT, reduce) else coverEnter(openT, reduce, settled)
     val glowA = if (reduce || settled) 1f else timed(openT, 160f, 700f, CssEase)
     val sheenT = if (reduce || settled) 1f else timed(openT, 380f, 900f, SheenEase)
+    var shownCaption by remember { mutableStateOf(caption) }
+    val captionA = remember { Animatable(1f) }
+    val captionRise = remember { Animatable(0f) }
+    LaunchedEffect(caption, reduce, settled) {
+        if (caption == shownCaption) return@LaunchedEffect
+        if (reduce || settled) {
+            shownCaption = caption
+            captionA.snapTo(1f)
+            captionRise.snapTo(0f)
+            return@LaunchedEffect
+        }
+        captionA.snapTo(0f)
+        captionRise.snapTo(5f)
+        shownCaption = caption
+        launch { captionA.animateTo(1f, tween(260, easing = PanelEase)) }
+        captionRise.animateTo(0f, tween(260, easing = PanelEase))
+    }
 
     BoxWithConstraints(
         Modifier
@@ -487,9 +517,15 @@ private fun ConsoleGameOptionsBody(
                     scale = scale,
                 )
                 Text(
-                    caption,
+                    shownCaption,
                     style = kitSans(17f, 400, CaptionColor),
-                    modifier = Modifier.align(Alignment.TopCenter).offset(y = dp(884f)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = dp(884f))
+                        .graphicsLayer {
+                            alpha = captionA.value
+                            translationY = captionRise.value * scale
+                        },
                 )
                 Row(
                     Modifier
@@ -501,7 +537,7 @@ private fun ConsoleGameOptionsBody(
                             alpha = p
                             translationX = if (reduce) 0f else (1f - p) * 28f * scale
                         }
-                        .drawBehind { drawLine(Color.White.copy(alpha = 0.12f), Offset.Zero, Offset(size.width, 0f)) }
+                        .drawBehind { drawLine(Color.White.copy(alpha = 0.08f), Offset.Zero, Offset(size.width, 0f)) }
                         .padding(top = dp(23f)),
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -530,12 +566,14 @@ private fun ConsoleGameOptionsBody(
                     }
                     .clickable(enabled = false) {},
             ) {
-                val longTitle = game.title.length > 22
+                var shrinkTitle by remember(game.title) { mutableStateOf(false) }
+                var titleLines by remember(game.title) { mutableIntStateOf(1) }
+                val longTitle = shrinkTitle
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(dp(150f))
-                        .padding(start = dp(52f), end = dp(52f), top = dp(8f))
+                        .heightIn(min = dp(150f))
+                        .padding(start = dp(52f), end = dp(52f), top = dp(8f), bottom = if (titleLines > 2) dp(12f) else 0.dp)
                         .enter(openT, 40f, reduce, settled, scale),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -546,8 +584,12 @@ private fun ConsoleGameOptionsBody(
                                 letterSpacing = canvasSp(if (longTitle) -0.8f else -1.8f).spUnit(),
                                 lineHeight = canvasSp(if (longTitle) 41.8f else 58.8f).spUnit(),
                             ),
-                            maxLines = 2,
+                            maxLines = if (longTitle) 6 else 2,
                             overflow = TextOverflow.Clip,
+                            onTextLayout = { layout ->
+                                titleLines = layout.lineCount
+                                if (!shrinkTitle && layout.hasVisualOverflow) shrinkTitle = true
+                            },
                         )
                         Spacer(Modifier.height(dp(10f)))
                         Text("${game.system.label} · $emulatorLabel", style = kitSans(21f, 400, PanelMuted))
@@ -647,9 +689,9 @@ private fun ConsoleGameOptionsBody(
                                 .enter(openT, 120f, reduce, settled, scale)
                                 .verticalScroll(rememberScrollState()),
                         ) {
-                            PlayButton(emulatorLabel, focusId == "play", pressed, pc) {
+                            PlayButton(emulatorLabel, focusId == "play", pressed, pc, reduce) {
                                 focusId = "play"
-                                pressed = true
+                                pressTick++
                                 onPlay()
                             }
                             Spacer(Modifier.height(dp(40f)))
@@ -938,18 +980,22 @@ private fun FocusWash(target: Rect, segment: Boolean, accent: Color, reduce: Boo
 }
 
 @Composable
-private fun PlayButton(emulator: String, focused: Boolean, pressed: Boolean, pc: Boolean, onClick: () -> Unit) {
+private fun PlayButton(emulator: String, focused: Boolean, pressed: Boolean, pc: Boolean, reduce: Boolean, onClick: () -> Unit) {
     val accent = LocalAccentColor.current
     val scale = canvasScale()
     fun dp(px: Float) = (px * scale).dp
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.985f else 1f,
+        animationSpec = tween(if (reduce) 0 else 120, easing = PanelEase),
+        label = "playPress",
+    )
     Box(Modifier.fillMaxWidth().height(dp(if (pc) 70f else 76f))) {
         Row(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val s = if (pressed) 0.985f else 1f
-                    scaleX = s
-                    scaleY = s
+                    scaleX = pressScale
+                    scaleY = pressScale
                 }
                 .drawBehind {
                     if (focused) {

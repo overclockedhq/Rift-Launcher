@@ -419,6 +419,8 @@ internal fun LockScreenContent(
     // animation, so home is revealed underneath instead of sliding in
     // from the left (the default task-switch).
     var dismissing by remember { mutableStateOf(false) }
+    var hideRequest by remember { mutableStateOf<com.overclocked.launcher.services.PostedNotification?>(null) }
+    var clearRequest by remember { mutableStateOf(false) }
     fun revealAndFinish(afterUnlock: () -> Unit) {
         if (dismissing) return
         dismissing = true
@@ -546,7 +548,7 @@ internal fun LockScreenContent(
                                         }
                                     },
                                     onNow = { dismiss { com.overclocked.launcher.data.RiftRadio.openSheet() } },
-                                    onClear = { dismiss { LauncherNotificationListener.clearAllNotifications() } },
+                                    onClear = { clearRequest = true },
                                     onMore = { showAllNotes = !showAllNotes; expandedPackage = null },
                                     onTab = { tabWidgets = it },
                                 )
@@ -557,12 +559,12 @@ internal fun LockScreenContent(
                             Key.ButtonX -> {
                                 if (lockFocus.kind == LockFocusKind.NOTE) {
                                     visibleNotes.firstOrNull { noteKey(it) == lockFocus.noteKey }?.let { note ->
-                                        dismiss { LauncherNotificationListener.cancelNotification(note) }
+                                        hideRequest = note
                                     }
                                 }
                                 true
                             }
-                            Key.ButtonY -> { dismiss { LauncherNotificationListener.clearAllNotifications() }; true }
+                            Key.ButtonY -> { clearRequest = true; true }
                             Key.LeftBracket, Key.RightBracket -> {
                                 if (lockWidgets.isNotEmpty()) tabWidgets = !tabWidgets
                                 true
@@ -622,8 +624,16 @@ internal fun LockScreenContent(
                             expandedPackage = null
                         }
                     },
-                    onClearAll = { dismiss { LauncherNotificationListener.clearAllNotifications() } },
-                    onHideNote = { note -> dismiss { LauncherNotificationListener.cancelNotification(note) } },
+                    hideRequest = hideRequest,
+                    clearRequest = clearRequest,
+                    onClearAll = {
+                        clearRequest = false
+                        dismiss { LauncherNotificationListener.clearAllNotifications() }
+                    },
+                    onHideNote = { note ->
+                        hideRequest = null
+                        dismiss { LauncherNotificationListener.cancelNotification(note) }
+                    },
                     onToggleAll = { showAllNotes = !showAllNotes; expandedPackage = null },
                     onToggleGroup = { pkg -> expandedPackage = if (expandedPackage == pkg) null else pkg },
                     onTab = { tabWidgets = it },
@@ -848,6 +858,11 @@ internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
     previewElapsedMs: Float = -1f,
     previewUnlockMs: Float = -1f,
     previewTickMs: Float = -1f,
+    previewArriveMs: Float = -1f,
+    previewDismissMs: Float = -1f,
+    previewExpandMs: Float = -1f,
+    hideRequest: com.overclocked.launcher.services.PostedNotification? = null,
+    clearRequest: Boolean = false,
 ) {
     LockScreenRedesign(
         homeBackground = homeBackground,
@@ -887,6 +902,11 @@ internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
         onDismiss = onDismiss,
         onClearAll = onClearAll,
         onHideNote = onHideNote,
+        previewArriveMs = previewArriveMs,
+        previewDismissMs = previewDismissMs,
+        previewExpandMs = previewExpandMs,
+        hideRequest = hideRequest,
+        clearRequest = clearRequest,
         onToggleAll = onToggleAll,
         onToggleGroup = onToggleGroup,
         onTab = onTab,

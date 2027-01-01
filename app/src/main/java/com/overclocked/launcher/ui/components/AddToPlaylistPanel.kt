@@ -925,6 +925,11 @@ private fun MembershipBlock(
     modifier: Modifier = Modifier,
 ) {
     fun dp(px: Float) = (px * scale).dp
+    val known = remember { mutableStateOf(members.map { it.id }.toSet()) }
+    androidx.compose.runtime.SideEffect {
+        val ids = members.map { it.id }.toSet()
+        if (known.value.any { it !in ids }) known.value = known.value.intersect(ids)
+    }
     Column(
         modifier.enter(openT, 200f, reduce, settled, scale),
     ) {
@@ -949,7 +954,6 @@ private fun MembershipBlock(
                     },
                 )
             } else {
-                val known = remember { mutableStateOf(members.map { it.id }.toSet()) }
                 members.forEach { playlist ->
                     MemberLine(
                         playlist = playlist,
@@ -958,10 +962,8 @@ private fun MembershipBlock(
                         reduce = reduce,
                         settled = settled,
                         scale = scale,
+                        onAppeared = { known.value = known.value + playlist.id },
                     )
-                }
-                androidx.compose.runtime.SideEffect {
-                    known.value = known.value + members.map { it.id }
                 }
             }
         }
@@ -976,12 +978,14 @@ private fun MemberLine(
     reduce: Boolean,
     settled: Boolean,
     scale: Float,
+    onAppeared: () -> Unit,
 ) {
     fun dp(px: Float) = (px * scale).dp
     var t by remember(playlist.id) { mutableFloatStateOf(if (!appear || reduce || settled) 1f else 0f) }
-    LaunchedEffect(playlist.id, appear, reduce, settled) {
-        if (!appear || reduce || settled) {
+    LaunchedEffect(playlist.id) {
+        if (t >= 1f || reduce || settled) {
             t = 1f
+            onAppeared()
             return@LaunchedEffect
         }
         val start = withFrameNanos { it }
@@ -990,6 +994,8 @@ private fun MemberLine(
             t = PanelEase.transform(((now - start) / 1_000_000f / 260f).coerceIn(0f, 1f))
             if (t >= 1f) break
         }
+        t = 1f
+        onAppeared()
     }
     Row(
         Modifier
@@ -1202,6 +1208,7 @@ private fun PlaylistRow(
     var pop by remember { mutableFloatStateOf(1f) }
     var checkDraw by remember { mutableFloatStateOf(if (checked) 1f else 0f) }
     var checkFill by remember { mutableFloatStateOf(if (checked) 1f else 0f) }
+    var checkReady by remember { mutableStateOf(false) }
     LaunchedEffect(inserted, reduce, settled) {
         if (!inserted || reduce || settled) {
             insertT = 1f
@@ -1216,10 +1223,11 @@ private fun PlaylistRow(
     }
     LaunchedEffect(checked, reduce) {
         val target = if (checked) 1f else 0f
-        if (reduce || settled) {
+        if (!checkReady || reduce || settled) {
             checkDraw = target
             checkFill = target
             pop = 1f
+            checkReady = true
             return@LaunchedEffect
         }
         val startPop = withFrameNanos { it }
@@ -1233,7 +1241,8 @@ private fun PlaylistRow(
             val delayDraw = if (checked) 60f else 0f
             val dur = if (checked) 220f else 160f
             val raw = ((elapsed - delayDraw) / dur).coerceIn(0f, 1f)
-            checkDraw = if (checked) raw else 1f - raw
+            val drawn = PanelEase.transform(raw)
+            checkDraw = if (checked) drawn else 1f - drawn
             if (p >= 1f && elapsed >= 200f && ((checked && checkDraw >= 1f) || (!checked && checkDraw <= 0f))) break
         }
         pop = 1f
@@ -1438,18 +1447,26 @@ private fun NewPlaylistColumn(
             }
         }
         LaunchedEffect(pressed, reduce) {
-            val target = if (pressed) 0.985f else 1f
             if (reduce) {
-                pressScale = target
+                pressScale = if (pressed) 0.985f else 1f
                 return@LaunchedEffect
             }
-            val startV = pressScale
-            val start = withFrameNanos { it }
-            while (true) {
-                val now = withFrameNanos { it }
-                val u = ((now - start) / 1_000_000f / 120f).coerceIn(0f, 1f)
-                pressScale = startV + (target - startV) * u
-                if (u >= 1f) break
+            suspend fun animateScale(from: Float, to: Float) {
+                val start = withFrameNanos { it }
+                while (true) {
+                    val now = withFrameNanos { it }
+                    val u = PanelEase.transform(((now - start) / 1_000_000f / 120f).coerceIn(0f, 1f))
+                    pressScale = from + (to - from) * u
+                    if (u >= 1f) break
+                }
+                pressScale = to
+            }
+            if (pressed) {
+                animateScale(pressScale, 0.985f)
+            } else if (pressScale != 1f) {
+                if (pressScale > 0.985f) animateScale(pressScale, 0.985f)
+                pressScale = 0.985f
+                animateScale(0.985f, 1f)
             }
         }
         val fill = lerp(InvalidFill, accent, validT)
