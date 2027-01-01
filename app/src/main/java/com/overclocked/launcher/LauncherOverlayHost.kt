@@ -322,8 +322,8 @@ class LauncherOverlayHost(context: Context) : OverlayHost {
                             onOpen = {},
                             interactive = false,
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 92.dp),
+                                .align(Alignment.TopEnd)
+                                .padding(top = 48.dp, end = 22.dp),
                         )
                     }
                 }
@@ -338,7 +338,7 @@ class LauncherOverlayHost(context: Context) : OverlayHost {
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.TOP or Gravity.END
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             title = "RiftToastOverlay"
         }

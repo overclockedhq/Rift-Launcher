@@ -497,7 +497,7 @@ internal fun LauncherUi.LauncherThemedOverlays(box: androidx.compose.foundation.
                 }
 
                 // Signature toast (0.5.6, Blade First): one
-                // bottom-middle toast for every source — Discord
+                // top-right Edge Light toast for every source — Discord
                 // DMs enqueue here; RA unlocks, milestones,
                 // downloads, update alerts and the app-update
                 // heads-up enqueue from their own call sites into
@@ -534,9 +534,14 @@ internal fun LauncherUi.LauncherThemedOverlays(box: androidx.compose.foundation.
                 if (!toastOnBottom) RiftToastHost(
                     holdAppUpdate = overlayUi.updatePrompt != null,
                     onOpen = { event -> openToastTarget(event) },
+                    // Edge Light Blade (Chris Jan 1): top-right,
+                    // under the 40 dp status bar, clear of the dock
+                    // and Jump Back In. Drawn after RadioPanelHost
+                    // above, so the transient Blade layers over the
+                    // Radio panel; later modal overlays still win.
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 92.dp),
+                        .align(Alignment.TopEnd)
+                        .padding(top = 48.dp, end = 22.dp),
                 )
                 // 0.6.0: bottom-screen Presentation (off unless the Displays toggle is on and a second display exists).
                 com.overclocked.launcher.ui.dual.DualScreenHost(accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current)

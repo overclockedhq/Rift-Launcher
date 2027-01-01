@@ -61,7 +61,7 @@ fun DualSimOverlay(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize().background(Color(0xFF121116))) {
         if (showBottom) DualBottomFrame { DualBottomScreen() } else DualTopScreen()
         if (stageVisible) {
-            DualStageToast(Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp))
+            DualStageToast(Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 16.dp))
         }
         val railOnRight = showBottom && dualStatusBarOnBottom()
         SimControls(

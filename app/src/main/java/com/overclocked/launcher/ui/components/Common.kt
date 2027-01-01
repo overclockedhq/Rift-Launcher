@@ -381,7 +381,13 @@ fun StatusBarContent(
                 // equalizer icon is active — accent icon, 18% accent
                 // background, 3px accent underline, .94 press scale,
                 // 160-180ms transitions. Tapping toggles the panel.
-                val panelOpen = radioPanelOpen
+                // Chris Jan 1: inside Control Center the EQ is a
+                // readout only — it keeps dancing, but it is not
+                // pressable there (tapping it opened the Radio
+                // panel behind Control Center). Homepage behavior
+                // is unchanged: tap toggles the panel, with the
+                // active box/underline while it is open.
+                val panelOpen = radioPanelOpen && !controlCenter
                 val reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
                 val bgAlpha by androidx.compose.animation.core.animateFloatAsState(
                     targetValue = if (panelOpen) 0.18f else 0f,
@@ -411,11 +417,17 @@ fun StatusBarContent(
                         // whole status row (accent band + red line).
                         .width(IntrinsicSize.Max)
                         .background(accent.copy(alpha = bgAlpha))
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onTap = { com.overclocked.launcher.data.RiftRadio.toggleSheet() }
-                            )
-                        }
+                        .then(
+                            if (controlCenter) {
+                                Modifier
+                            } else {
+                                Modifier.pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onTap = { com.overclocked.launcher.data.RiftRadio.toggleSheet() }
+                                    )
+                                }
+                            }
+                        )
                         .padding(horizontal = canvasPx(10f), vertical = canvasPx(8f)),
                     contentAlignment = Alignment.Center,
                 ) {
