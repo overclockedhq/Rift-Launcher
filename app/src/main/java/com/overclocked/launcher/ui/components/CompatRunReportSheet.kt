@@ -1,0 +1,1281 @@
+package com.overclocked.launcher.ui.components
+
+import android.os.SystemClock
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.overclocked.launcher.controlcenter.RiftBodyFont
+import com.overclocked.launcher.controlcenter.RiftMonoFont
+import com.overclocked.launcher.controlcenter.RiftTitleFont
+import com.overclocked.launcher.data.CompatReportCountdown
+import com.overclocked.launcher.data.CompatReportNotes
+import com.overclocked.launcher.data.CompatReports
+import com.overclocked.launcher.data.Ochq
+import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.LocalReduceEffects
+import com.overclocked.launcher.ui.theme.clickable
+import com.overclocked.launcher.ui.theme.isGlassTheme
+import kotlin.math.ceil
+import kotlin.math.min
+import kotlinx.coroutines.delay
+
+private val ReportEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+private val ReportDismissEase = CubicBezierEasing(0.4f, 0f, 0.8f, 0.5f)
+private val ReportBg = Color(0xFF121116)
+private val ReportText = Color(0xFFF2F1F5)
+private val ReportMuted = Color(0xFF8F8D99)
+private val ReportStrong = Color(0xFFC9C7D1)
+private val ReportSep = Color(0xFF625F6B)
+private val ReportLine = Color.White.copy(alpha = 0.08f)
+private val ReportTopLine = Color.White.copy(alpha = 0.16f)
+private val ReportSendInk = Color(0xFF171116)
+private val ReportWarn = Color(0xFFC8B8A0)
+
+private val SettingLabels = mapOf(
+    "res_scale" to "Resolution scale",
+    "accuracy" to "Accuracy",
+    "astc" to "ASTC decoding",
+    "astc_recomp" to "ASTC recompression",
+    "vsync" to "VSync",
+    "cpu_acc" to "CPU accuracy",
+    "async_shaders" to "Async shaders",
+    "mode" to "Mode",
+    "gpu_driver" to "GPU driver",
+    "driver_ver" to "Driver version",
+    "shader_backend" to "Shader backend",
+    "backend" to "Backend",
+    "ir" to "Internal resolution",
+    "shader_mode" to "Shader compilation",
+)
+
+/** Frozen stills for Paparazzi. Production never sets this. */
+data class CompatRunReportPreview(
+    val ratingIndex: Int? = null,
+    val remainingMs: Long = 10_000L,
+    val notes: String = "",
+    val paused: Boolean = false,
+    val editing: Boolean = false,
+    val details: Boolean = false,
+    val sent: Boolean = false,
+    val queued: Boolean = false,
+    val sending: Boolean = false,
+    val focus: String = "r0",
+    val cover: ImageBitmap? = null,
+)
+
+@Stable
+class CompatRunReportHolder(
+    prepared: CompatReports.Prepared,
+) {
+    val countdown = CompatReportCountdown()
+    var focus by mutableStateOf("r0")
+    var lastRating by mutableIntStateOf(0)
+    var expand by mutableStateOf<String?>(null)
+    var editing by mutableStateOf(false)
+    var sending by mutableStateOf(false)
+    var driver by mutableStateOf(prepared.driver)
+    var notes by mutableStateOf("")
+    var commentLines by mutableIntStateOf(1)
+    var nowMs by mutableStateOf(SystemClock.elapsedRealtime())
+
+    init {
+        countdown.setDriverQuiet(prepared.driver)
+    }
+
+    fun restore(ask: CompatReports.Prompt.Ask, now: Long) {
+        notes = ask.restoreNotes
+        driver = ask.restoreDriver ?: ask.prepared.driver
+        countdown.restore(ask.restoreRating, ask.restoreNotes, driver, now)
+        ask.restoreRating?.let { rating ->
+            lastRating = CompatReportCountdown.RATINGS.indexOf(rating).coerceAtLeast(0)
+            focus = "r$lastRating"
+        }
+    }
+}
+
+@Composable
+fun CompatRunReportAsk(
+    prepared: CompatReports.Prepared,
+    onPickDriverFolder: () -> Unit,
+    onPickConfigFolder: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    preview: CompatRunReportPreview? = null,
+    coverOverride: ImageBitmap? = null,
+    restore: CompatReports.Prompt.Ask? = null,
+) {
+    val holder = remember(prepared.draft.gameId, preview) { CompatRunReportHolder(prepared) }
+    val context = LocalContext.current
+    val reduced = rememberReportReducedMotion()
+    val inspect = LocalInspectionMode.current
+    LaunchedEffect(prepared, preview, restore) {
+        if (preview == null) holder.restore(
+            restore ?: CompatReports.Prompt.Ask(prepared),
+            SystemClock.elapsedRealtime(),
+        )
+    }
+    if (preview == null) {
+        LaunchedEffect(holder.sending, holder.countdown.rating, holder.driver) {
+            while (true) {
+                val now = SystemClock.elapsedRealtime()
+                holder.nowMs = now
+                if (!holder.sending && holder.countdown.tick(now)) {
+                    holder.sending = true
+                    CompatReports.submitAsync(
+                        context,
+                        prepared,
+                        holder.countdown.rating ?: return@LaunchedEffect,
+                        holder.driver,
+                        null,
+                        holder.countdown.payloadNotes(),
+                    )
+                }
+                withFrameMillis { }
+            }
+        }
+    }
+    CompatRunReportScaffold(
+        prepared = prepared,
+        holder = holder,
+        preview = preview,
+        coverOverride = coverOverride ?: preview?.cover,
+        reduced = reduced || preview != null,
+        inspect = inspect,
+        onPickDriverFolder = onPickDriverFolder,
+        onPickConfigFolder = onPickConfigFolder,
+        onSend = {
+            if (preview != null) return@CompatRunReportScaffold
+            val rating = holder.countdown.rating ?: return@CompatRunReportScaffold
+            if (!holder.countdown.sendNow()) return@CompatRunReportScaffold
+            holder.sending = true
+            holder.editing = false
+            CompatReports.submitAsync(context, prepared, rating, holder.driver, null, holder.countdown.payloadNotes())
+        },
+        onNotNow = { if (preview == null) CompatReports.dismiss() },
+        onNever = { if (preview == null) CompatReports.dontAskAgain(context) },
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun CompatRunReportResult(
+    status: CompatReports.Prompt.Status,
+    onOpenNexusSignIn: () -> Unit,
+    modifier: Modifier = Modifier,
+    preview: CompatRunReportPreview? = null,
+    coverOverride: ImageBitmap? = null,
+) {
+    val reduced = rememberReportReducedMotion()
+    CompatRunReportResultScaffold(
+        status = status,
+        reduced = reduced || preview != null,
+        preview = preview,
+        coverOverride = coverOverride ?: preview?.cover,
+        onOpenNexusSignIn = onOpenNexusSignIn,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun CompatRunReportSignIn(
+    game: String,
+    onOpenNexusSignIn: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    CompatRunReportResultScaffold(
+        status = CompatReports.Prompt.Status(
+            message = "Sign in to Nexus to report how $game ran",
+            kind = CompatReports.StatusKind.INVALID,
+            game = game,
+        ),
+        reduced = rememberReportReducedMotion(),
+        preview = null,
+        coverOverride = null,
+        onOpenNexusSignIn = onOpenNexusSignIn,
+        signIn = true,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun CompatRunReportScaffold(
+    prepared: CompatReports.Prepared,
+    holder: CompatRunReportHolder,
+    preview: CompatRunReportPreview?,
+    coverOverride: ImageBitmap?,
+    reduced: Boolean,
+    inspect: Boolean,
+    onPickDriverFolder: () -> Unit,
+    onPickConfigFolder: (String) -> Unit,
+    onSend: () -> Unit,
+    onNotNow: () -> Unit,
+    onNever: () -> Unit,
+    modifier: Modifier,
+) {
+    val accent = LocalAccentColor.current
+    val glass = isGlassTheme()
+    val cover = coverOverride ?: rememberReportCover(prepared.draft.gameId)
+    val ratingIndex = preview?.ratingIndex ?: holder.countdown.rating?.let { CompatReportCountdown.RATINGS.indexOf(it) }
+    val notes = preview?.notes ?: holder.notes
+    val paused = preview?.paused ?: holder.countdown.commentPaused
+    val editing = preview?.editing ?: holder.editing
+    val details = preview?.details ?: (holder.expand == "details")
+    val driverOpen = preview == null && holder.expand == "driver"
+    val sending = preview?.sending ?: holder.sending
+    val focus = preview?.focus ?: holder.focus
+    val remaining = preview?.remainingMs ?: holder.countdown.remainingMs
+    val seconds = if (ratingIndex == null) 0 else ceil(remaining / 1000.0).toInt().coerceAtLeast(0)
+    val fraction = when {
+        ratingIndex == null -> 0f
+        reduced -> seconds / 10f
+        else -> (remaining / 10_000f).coerceIn(0f, 1f)
+    }
+    val measuredLines = if (preview == null && holder.commentLines > 0) holder.commentLines else commentLineCount(notes, editing || paused, preview)
+    val lines = measuredLines.coerceIn(1, 3)
+    val extra = ((16 + 28 * lines) - 44).coerceAtLeast(0)
+    val expanded = details || driverOpen
+    val sheetW = if (expanded) 1500f else 1160f
+    val sheetH = if (expanded) 798f + extra else 426f + extra
+    val username = Ochq.state.value.username
+
+    fun now() = SystemClock.elapsedRealtime()
+    fun leaveComment() {
+        holder.editing = false
+        holder.countdown.blurComment(now())
+        if (holder.focus == "comment") holder.focus = if (holder.countdown.rating != null) "send" else "r${holder.lastRating}"
+        holder.commentLines = commentLineCount(holder.notes, false, null)
+    }
+    fun back() {
+        if (holder.editing || holder.focus == "comment") {
+            leaveComment(); return
+        }
+        if (holder.expand != null) {
+            val mode = holder.expand
+            holder.expand = null
+            holder.focus = mode ?: "details"
+            return
+        }
+        onNotNow()
+    }
+
+    BackHandler(enabled = preview == null) { back() }
+
+    val rootFocus = remember { FocusRequester() }
+    val commentFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (preview == null) runCatching { rootFocus.requestFocus() } }
+
+    ReportStage(modifier.imePadding(), reduced, preview != null) { px, sp, fit ->
+        val width by animateDpAsState(px(sheetW), tween(if (reduced) 0 else 340, easing = ReportEase), label = "sheetW")
+        val height by animateDpAsState(px(sheetH), tween(if (reduced) 0 else 340, easing = ReportEase), label = "sheetH")
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .width(width)
+                .height(height)
+                .background(ReportBg)
+                .border(width = px(1f), color = ReportLine)
+                .drawBehind { drawLine(ReportTopLine, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = px(1f).toPx()) }
+                .focusRequester(rootFocus)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (preview != null || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent preview != null
+                    if (holder.editing) {
+                        if (event.key == Key.Back || event.key == Key.ButtonB || event.key == Key.Escape) {
+                            leaveComment(); true
+                        } else false
+                    } else handleAskKey(event.key, holder, onSend, ::back, onNever) {
+                        holder.expand = if (holder.expand == "details") null else "details"
+                        holder.focus = "details"
+                    }
+                },
+        ) {
+            ReportHeader(
+                prepared, holder, preview, cover, focus, details, accent, px, sp,
+                onDriver = {
+                    holder.countdown.noteFocusMoved()
+                    holder.expand = if (holder.expand == "driver") null else "driver"
+                    holder.focus = "driver"
+                },
+                onDetails = {
+                    holder.countdown.noteFocusMoved()
+                    holder.expand = if (holder.expand == "details") null else "details"
+                    holder.focus = "details"
+                },
+            )
+            ReportRatings(ratingIndex, focus, accent, px, sp) { index ->
+                if (preview != null || sending) return@ReportRatings
+                holder.focus = "r$index"
+                holder.lastRating = index
+                holder.countdown.pickRating(CompatReportCountdown.RATINGS[index], now())
+            }
+            if (expanded) {
+                Box(Modifier.offset(y = px(220f)).padding(horizontal = px(40f)).fillMaxWidth().height(px(372f))) {
+                    if (driverOpen) {
+                        ReportDrivers(prepared, holder, accent, px, sp, onPickDriverFolder)
+                    } else {
+                        ReportDetails(prepared, px, sp, accent)
+                    }
+                }
+            }
+            ReportComment(
+                notes = notes,
+                lines = lines,
+                editing = editing,
+                focused = focus == "comment",
+                enabled = !sending,
+                top = if (expanded) 602f else 230f,
+                extraTop = 0f,
+                accent = accent,
+                px = px,
+                sp = sp,
+                focusRequester = commentFocus,
+                onFocus = {
+                    if (preview != null) return@ReportComment
+                    holder.focus = "comment"
+                    holder.countdown.focusComment(now())
+                },
+                onEdit = {
+                    if (preview != null || sending) return@ReportComment
+                    holder.editing = true
+                    holder.focus = "comment"
+                    holder.countdown.focusComment(now())
+                    runCatching { commentFocus.requestFocus() }
+                },
+                onChange = { value ->
+                    if (preview != null || sending) return@ReportComment
+                    val capped = CompatReportNotes.capInput(value)
+                    holder.notes = capped
+                    holder.countdown.setNotes(capped, now())
+                    holder.commentLines = commentLineCount(capped, true, null)
+                },
+                onDone = { leaveComment() },
+                onLines = { count -> holder.commentLines = count.coerceIn(1, 3) },
+            )
+            ReportLower(
+                ratingPicked = ratingIndex != null,
+                paused = paused,
+                sending = sending,
+                seconds = seconds,
+                fraction = fraction,
+                focus = focus,
+                accent = accent,
+                px = px,
+                sp = sp,
+                top = if (expanded) 654f + extra else 282f + extra,
+                onNotNow = onNotNow,
+                onNever = onNever,
+                onSend = onSend,
+            )
+            ReportFooter(
+                editing = editing,
+                focus = focus,
+                details = details,
+                ratingPicked = ratingIndex != null,
+                needsFolder = prepared.needsFolder,
+                username = username,
+                glass = glass,
+                px = px,
+                sp = sp,
+                onFolder = { prepared.needsFolder?.let(onPickConfigFolder) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompatRunReportResultScaffold(
+    status: CompatReports.Prompt.Status,
+    reduced: Boolean,
+    preview: CompatRunReportPreview?,
+    coverOverride: ImageBitmap?,
+    onOpenNexusSignIn: () -> Unit,
+    modifier: Modifier,
+    signIn: Boolean = false,
+) {
+    val accent = LocalAccentColor.current
+    val queued = status.kind == CompatReports.StatusKind.QUEUED || preview?.queued == true
+    val invalid = status.kind == CompatReports.StatusKind.INVALID && preview?.sent != true && preview?.queued != true
+    val sent = !queued && !invalid && !signIn
+    val notes = preview?.notes ?: status.notes
+    val hasComment = notes.isNotBlank()
+    val sheetH = if (hasComment && (sent || queued)) 310f else 238f
+    val cover = coverOverride ?: status.prepared?.draft?.gameId?.let { rememberReportCover(it) }
+    var focus by remember { mutableStateOf(if (invalid || signIn) "retry" else "closeResult") }
+    val rootFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (preview == null) runCatching { rootFocus.requestFocus() } }
+    BackHandler(enabled = preview == null) { CompatReports.dismiss() }
+
+    ReportStage(modifier, reduced, preview != null) { px, sp, _ ->
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .width(px(1160f))
+                .height(px(sheetH))
+                .background(ReportBg)
+                .border(px(1f), ReportLine)
+                .focusRequester(rootFocus)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (preview != null || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent preview != null
+                    when (event.key) {
+                        Key.DirectionLeft -> { focus = "closeResult"; true }
+                        Key.DirectionRight -> { if (invalid || signIn) focus = "retry"; true }
+                        Key.ButtonA, Key.Enter, Key.DirectionCenter -> {
+                            if (focus == "retry") {
+                                if (signIn) onOpenNexusSignIn()
+                                else status.prepared?.let { CompatReports.backToReport(it, status.rating, status.notes, status.driver) }
+                            } else CompatReports.dismiss()
+                            true
+                        }
+                        Key.ButtonB, Key.Back, Key.Escape -> { CompatReports.dismiss(); true }
+                        else -> true
+                    }
+                },
+        ) {
+            Row(
+                Modifier.fillMaxSize().padding(start = px(40f), end = px(40f), top = px(if (hasComment) 12f else 26f), bottom = px(46f)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(px(24f)),
+            ) {
+                ReportCover(cover, status.game.ifBlank { status.prepared?.draft?.game.orEmpty() }, px(112f), px)
+                ResultMark(sent = sent, warn = queued || invalid || signIn, accent = accent, reduced = reduced, sizePx = px(64f))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        when {
+                            signIn -> "Sign in to Nexus"
+                            sent -> "Report sent"
+                            queued -> "Saved for later"
+                            else -> "Could not send that report"
+                        },
+                        style = titleStyle(sp(if (invalid && !signIn) 34f else 42f), 600, ReportText, sp(48f)),
+                    )
+                    Spacer(Modifier.height(px(8f)))
+                    Text(
+                        when {
+                            signIn -> status.message
+                            sent -> "Thanks, added to the Overclocked compatibility list."
+                            queued -> status.message
+                            else -> "Go back to the report to try again."
+                        },
+                        style = bodyStyle(sp(20f), 400, ReportText, sp(28f)),
+                    )
+                    val meta = listOfNotNull(
+                        status.game.takeIf { it.isNotBlank() },
+                        status.rating,
+                        status.emulator.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    if (meta.isNotBlank() && !signIn) {
+                        Spacer(Modifier.height(px(10f)))
+                        Text(meta, style = monoStyle(sp(14f), ReportMuted))
+                    }
+                    if (hasComment && (sent || queued)) {
+                        Spacer(Modifier.height(px(12f)))
+                        Text(
+                            (if (queued) "Comment saved: " else "Comment included: ") + "“${notes.trim()}”",
+                            style = bodyStyle(sp(17f), 400, ReportStrong, sp(24f)),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (invalid || signIn) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(px(18f)), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Not now", style = bodyStyle(sp(16f), 400, ReportMuted), modifier = Modifier.clickable { CompatReports.dismiss() }.padding(px(8f)))
+                        Box(
+                            Modifier
+                                .height(px(56f))
+                                .clip(RoundedCornerShape(px(6f)))
+                                .background(accent)
+                                .then(if (focus == "retry") Modifier.border(px(2f), ReportText, RoundedCornerShape(px(6f))) else Modifier)
+                                .clickable {
+                                    if (signIn) onOpenNexusSignIn()
+                                    else status.prepared?.let { CompatReports.backToReport(it, status.rating, status.notes, status.driver) }
+                                }
+                                .padding(horizontal = px(22f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(if (signIn) "Sign in to Nexus" else "Back to report", style = titleStyle(sp(20f), 600, sendInk(accent)))
+                        }
+                    }
+                }
+            }
+            ReportFooter(
+                editing = false,
+                focus = focus,
+                details = false,
+                ratingPicked = false,
+                needsFolder = null,
+                username = Ochq.state.value.username,
+                glass = isGlassTheme(),
+                px = px,
+                sp = sp,
+                dismissOnly = true,
+                onFolder = {},
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReportStage(
+    modifier: Modifier,
+    reduced: Boolean,
+    settled: Boolean,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.(px: (Float) -> androidx.compose.ui.unit.Dp, sp: (Float) -> androidx.compose.ui.unit.TextUnit, fit: Float) -> Unit,
+) {
+    val enter = remember { Animatable(if (settled || reduced) 1f else 0f) }
+    val scrim = remember { Animatable(if (settled) 1f else 0f) }
+    LaunchedEffect(settled, reduced) {
+        if (settled) {
+            enter.snapTo(1f); scrim.snapTo(1f)
+        } else if (reduced) {
+            enter.animateTo(1f, tween(100)); scrim.animateTo(1f, tween(100))
+        } else {
+            scrim.animateTo(1f, tween(280, easing = ReportEase))
+            enter.animateTo(1f, tween(340, easing = ReportEase))
+        }
+    }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val fit = min(constraints.maxWidth / 1920f, constraints.maxHeight / 1080f)
+        val canvasPx: (Float) -> androidx.compose.ui.unit.Dp = { v -> with(density) { (v * fit).toDp() } }
+        val canvasSp: (Float) -> androidx.compose.ui.unit.TextUnit = { v -> with(density) { (v * fit).toSp() } }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x38121116))))
+                .alpha(scrim.value),
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = if (reduced) 0f else (1f - enter.value) * size.height * 0.18f
+                    alpha = if (reduced) enter.value else 1f
+                },
+        ) {
+            content(canvasPx, canvasSp, fit)
+        }
+    }
+}
+
+@Composable
+private fun ReportHeader(
+    prepared: CompatReports.Prepared,
+    holder: CompatRunReportHolder,
+    preview: CompatRunReportPreview?,
+    cover: ImageBitmap?,
+    focus: String,
+    details: Boolean,
+    accent: Color,
+    px: (Float) -> androidx.compose.ui.unit.Dp,
+    sp: (Float) -> androidx.compose.ui.unit.TextUnit,
+    onDriver: () -> Unit,
+    onDetails: () -> Unit,
+) {
+    val driver = preview?.let { prepared.driver } ?: holder.driver
+    Row(
+        Modifier.offset(y = px(26f)).padding(horizontal = px(40f)).fillMaxWidth().height(px(88f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(px(22f)),
+    ) {
+        ReportCover(cover, prepared.draft.game, px(88f), px)
+        Column(Modifier.weight(1f)) {
+            Text(
+                "How did ${prepared.draft.game} run?",
+                style = titleStyle(sp(42f), 600, ReportText, sp(48f)),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(Modifier.padding(top = px(9f)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(px(12f))) {
+                Text("${prepared.draft.platform} · ${prepared.siteEmulator}", style = monoStyle(sp(14f), ReportStrong))
+                Text("/", style = monoStyle(sp(14f), ReportSep))
+                Text("Driver", style = monoStyle(sp(14f), ReportMuted))
+                Text(
+                    driver,
+                    style = monoStyle(sp(14f), ReportStrong),
+                    modifier = Modifier
+                        .then(focusWash(focus == "driver", accent))
+                        .clickable(onClick = onDriver)
+                        .padding(horizontal = px(6f), vertical = px(4f)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Text(
+            if (details) "Hide details  −" else "Details  +",
+            style = bodyStyle(sp(16f), 400, if (focus == "details") ReportText else ReportMuted),
+            modifier = Modifier
+                .then(focusWash(focus == "details", accent))
+                .clickable(onClick = onDetails)
+                .padding(horizontal = px(6f), vertical = px(8f)),
+        )
+    }
+}
+
+@Composable
+private fun ReportRatings(
+    selected: Int?,
+    focus: String,
+    accent: Color,
+    px: (Float) -> androidx.compose.ui.unit.Dp,
+    sp: (Float) -> androidx.compose.ui.unit.TextUnit,
+    onPick: (Int) -> Unit,
+) {
+    val underlineX by animateDpAsState(px(((selected ?: 0) * 270f)), tween(240, easing = ReportEase), label = "underline")
+    Box(
+        Modifier
+            .offset(y = px(132f))
+            .padding(horizontal = px(40f))
+            .fillMaxWidth()
+            .height(px(88f))
+            .drawBehind { drawLine(ReportLine, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = px(1f).toPx()) }
+            .semantics { role = Role.RadioButton },
+    ) {
+        Row(Modifier.fillMaxSize()) {
+            CompatReportCountdown.RATINGS.forEachIndexed { index, name ->
+                val focused = focus == "r$index"
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .drawBehind {
+                            if (index > 0) drawLine(ReportLine, Offset(0f, px(22f).toPx()), Offset(0f, size.height - px(22f).toPx()), px(1f).toPx())
+                            if (focused) {
+                                drawRect(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.19f), accent.copy(alpha = 0.025f))))
+                                drawRect(accent, size = androidx.compose.ui.geometry.Size(px(3f).toPx(), size.height))
+                            }
+                        }
+                        .clickable { onPick(index) }
+                        .padding(horizontal = px(18f)),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(px(9f))) {
+                        Text(name, style = titleStyle(sp(29f), 500, ReportText, sp(34f)))
+                        if (selected == index) Text("✓", style = bodyStyle(sp(22f), 500, accent))
+                    }
+                    Text(CompatReportCountdown.MEANINGS[index], style = bodyStyle(sp(16f), 400, ReportMuted, sp(22f)))
+                }
+            }
+        }
+        if (selected != null) {
+            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(px(3f))) {
+                repeat(4) { index ->
+                    Box(Modifier.weight(1f).fillMaxHeight().background(if (index == selected) accent else Color.Transparent))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportComment(
+    notes: String,
+    lines: Int,
+    editing: Boolean,
+    focused: Boolean,
+    enabled: Boolean,
+    top: Float,
+    extraTop: Float,
+    accent: Color,
+    px: (Float) -> androidx.compose.ui.unit.Dp,
+    sp: (Float) -> androidx.compose.ui.unit.TextUnit,
+    focusRequester: FocusRequester,
+    onFocus: () -> Unit,
+    onEdit: () -> Unit,
+    onChange: (String) -> Unit,
+    onDone: () -> Unit,
+    onLines: (Int) -> Unit = {},
+) {
+    val height by animateDpAsState(px(16f + 28f * lines), tween(240, easing = ReportEase), label = "commentH")
+    val keyboard = LocalSoftwareKeyboardController.current
+    Row(
+        Modifier
+            .offset(y = px(top + extraTop))
+            .padding(horizontal = px(40f))
+            .fillMaxWidth()
+            .height(height)
+            .drawBehind {
+                val stroke = if (focused || editing) px(2f).toPx() else px(1f).toPx()
+                val color = if (focused || editing) accent else Color.White.copy(alpha = 0.24f)
+                drawLine(color, Offset(0f, size.height), Offset(size.width, size.height), stroke)
+            }
+            .then(if (focused && !editing) Modifier.drawBehind {
+                drawRect(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.14f), accent.copy(alpha = 0.02f))))
+            } else Modifier)
+            .clickable(onClick = onEdit),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(px(18f)),
+    ) {
+        BasicTextField(
+            value = notes,
+            onValueChange = onChange,
+            enabled = enabled,
+            maxLines = 3,
+            textStyle = bodyStyle(sp(19f), 400, ReportText, sp(28f)),
+            cursorBrush = SolidColor(accent),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                keyboard?.hide(); onDone()
+            }),
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = px(7f))
+                .focusRequester(focusRequester)
+                .onFocusChanged { if (it.isFocused) onFocus() },
+            onTextLayout = { layout -> onLines(layout.lineCount) },
+            decorationBox = { inner ->
+                if (notes.isEmpty()) Text("Add a quick comment (optional)", style = bodyStyle(sp(19f), 400, ReportMuted, sp(28f)))
+                inner()
+            },
+        )
+        Text(
+            "${notes.length}/1000",
+            style = monoStyle(sp(13f), if (notes.length >= 1000) accent else ReportMuted),
+            modifier = Modifier.padding(bottom = px(8f)),
+        )
+    }
+}
+
+@Composable
+private fun ReportLower(
+    ratingPicked: Boolean,
+    paused: Boolean,
+    sending: Boolean,
+    seconds: Int,
+    fraction: Float,
+    focus: String,
+    accent: Color,
+    px: (Float) -> androidx.compose.ui.unit.Dp,
+    sp: (Float) -> androidx.compose.ui.unit.TextUnit,
+    top: Float,
+    onNotNow: () -> Unit,
+    onNever: () -> Unit,
+    onSend: () -> Unit,
+) {
+    Row(
+        Modifier.offset(y = px(top)).padding(horizontal = px(40f)).fillMaxWidth().height(px(96f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(Modifier.width(px(390f))) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(px(7f))) {
+                when {
+                    sending -> Text("Sending report…", style = bodyStyle(sp(19f), 400, ReportText))
+                    !ratingPicked -> Text("Pick a rating. It sends in 10 seconds.", style = bodyStyle(sp(19f), 400, ReportMuted))
+                    paused -> {
+                        Text("Paused while you type", style = bodyStyle(sp(19f), 400, ReportText))
+                        Text("· $seconds s", style = bodyStyle(sp(19f), 400, ReportText))
+                    }
+                    else -> {
+                        Text("Auto-sending in", style = bodyStyle(sp(19f), 400, ReportText))
+                        Text("$seconds", style = titleStyle(sp(25f), 600, accent, sp(30f)))
+                    }
+                }
+            }
+            Box(Modifier.padding(top = px(10f)).fillMaxWidth().height(px(2f)).background(ReportLine).alpha(if (ratingPicked && !sending) 1f else 0f)) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(if (paused) accent.copy(alpha = 0.65f) else accent))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(px(22f))) {
+            Text("Not now", style = bodyStyle(sp(16f), 400, if (focus == "later") ReportText else ReportMuted), modifier = Modifier.then(focusWash(focus == "later", accent)).clickable(onClick = onNotNow).padding(px(8f)))
+            Text("Don't ask again", style = bodyStyle(sp(16f), 400, if (focus == "never") ReportText else ReportMuted), modifier = Modifier.then(focusWash(focus == "never", accent)).clickable(onClick = onNever).padding(px(8f)))
+            Box(Modifier.width(px(142f)).height(px(56f)), contentAlignment = Alignment.Center) {
+                if (ratingPicked) {
+                    Row(
+                        Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(px(6f)))
+                            .background(accent)
+                            .then(if (focus == "send") Modifier.border(px(2f), ReportText, RoundedCornerShape(px(6f))) else Modifier)
+                            .clickable(enabled = !sending, onClick = onSend),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Text(if (sending) "Sending…" else "Send", style = titleStyle(sp(if (sending) 18f else 22f), 600, sendInk(accent)))
+                        if (!sending) {
+                            Spacer(Modifier.width(px(12f)))
+                            Box(
+                                Modifier.size(px(22f)).border(px(1f), ReportSendInk.copy(alpha = 0.4f), RoundedCornerShape(px(3f))),
+                                contentAlignment = Alignment.Center,
+                            ) { Text("X", style = monoStyle(sp(12f), ReportSendInk)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.ReportFooter(
+    editing: Boolean,
+    focus: String,
+    details: Boolean,
+    ratingPicked: Boolean,
+    needsFolder: String?,
+    username: String?,
+    glass: Boolean,
+    px: (Float) -> androidx.compose.ui.unit.Dp,
+    sp: (Float) -> androidx.compose.ui.unit.TextUnit,
+    dismissOnly: Boolean = false,
+    onFolder: () -> Unit,
+) {
+    Row(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(px(46f)).background(ReportBg).drawBehind {
+            drawLine(ReportLine, Offset(0f, 0f), Offset(size.width, 0f), px(1f).toPx())
+        }.padding(horizontal = px(40f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(px(24f)),
+    ) {
+        if (dismissOnly) Hint("B", "Dismiss", px, sp)
+        else if (editing) Hint("B", "Close keyboard", px, sp)
+        else {
+            Hint("A", if (focus == "comment") "Add comment" else if (focus.startsWith("r")) "Rate" else "Select", px, sp)
+            Hint("B", if (focus == "comment") "Leave comment" else if (details) "Collapse" else "Dismiss", px, sp)
+            Hint("Y", if (details) "Hide details" else "Details", px, sp)
+            if (ratingPicked) Hint("X", "Send now", px, sp)
+        }
+        Spacer(Modifier.weight(1f))
+        if (needsFolder != null) {
+            Text(
+                if (needsFolder == "ppsspp") "Grant the PPSSPP folder to read settings" else "Grant the Azahar folder to read settings",
+                style = bodyStyle(sp(13f), 500, LocalAccentColor.current),
+                modifier = Modifier.clickable(onClick = onFolder),
+            )
+        } else {
+            val credit = if (!username.isNullOrBlank()) "Public on Overclocked · credited to $username" else "Public on Overclocked · credited to you"
+            Text(credit, style = bodyStyle(sp(13f), 400, ReportMuted))
+        }
+        if (glass) Spacer(Modifier.width(px(0f)))
+    }
+}
+
+@Composable
+private fun Hint(key: String, label: String, px: (Float) -> androidx.compose.ui.unit.Dp, sp: (Float) -> androidx.compose.ui.unit.TextUnit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(px(8f))) {
+        Box(
+            Modifier.height(px(22f)).widthIn(min = px(22f)).border(px(1f), Color.White.copy(alpha = 0.28f), RoundedCornerShape(px(3f))).padding(horizontal = px(4f)),
+            contentAlignment = Alignment.Center,
+        ) { Text(key, style = monoStyle(sp(12f), ReportText)) }
+        Text(label, style = monoStyle(sp(12f), ReportMuted))
+    }
+}
+
+@Composable
+private fun ReportDetails(
+    prepared: CompatReports.Prepared,
+    px: (Float) -> androidx.compose.ui.unit.Dp,
+    sp: (Float) -> androidx.compose.ui.unit.TextUnit,
+    accent: Color,
+) {
+    val peak = prepared.fpsPeak ?: 0.0
+    Row(Modifier.fillMaxSize().padding(top = px(22f), bottom = px(14f))) {
+        Column(Modifier.weight(1f).padding(end = px(28f))) {
+            Text("Device", style = titleStyle(sp(23f), 500, ReportText, sp(30f)))
+            Spacer(Modifier.height(px(9f)))
+            Kv("Game", prepared.draft.game, px, sp)
+            Kv("Device", prepared.device, px, sp)
+            Kv("SoC", prepared.soc, px, sp)
+            Kv("RAM", prepared.ram, px, sp)
+            Kv("GPU", prepared.gpu, px, sp)
+            Kv("OS", prepared.os, px, sp)
+        }
+        Box(Modifier.width(px(1f)).fillMaxHeight().background(ReportLine))
+        Column(Modifier.weight(1f).padding(horizontal = px(28f))) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Performance", style = titleStyle(sp(23f), 500, ReportText, sp(30f)))
+                Text("FPS", style = monoStyle(sp(14f), ReportMuted))
+            }
+            Spacer(Modifier.height(px(9f)))
+            if (prepared.fpsAvg == null && prepared.fpsPeak == null && prepared.fpsLow == null) {
+                Text("Not recorded on this device", style = bodyStyle(sp(16f), 400, ReportMuted))
+            } else {
+                FpsRow("Average", prepared.fpsAvg, peak, accent, true, px, sp)
+                FpsRow("Peak", prepared.fpsPeak, peak, accent, false, px, sp)
+                FpsRow("Low", prepared.fpsLow, peak, accent, false, px, sp)
+                Text("Relative to peak FPS", style = bodyStyle(sp(13f), 400, ReportMuted), modifier = Modifier.padding(top = px(5f)))
+            }
+            Spacer(Modifier.height(px(12f)))
+            Box(Modifier.fillMaxWidth().height(px(1f)).background(ReportLine))
+            Kv("Session", "${prepared.draft.sessionMinutes} min", px, sp, 51f)
+            Kv("Emulator", prepared.siteEmulator, px, sp, 51f)
+            if (prepared.version.isNotBlank()) Kv("Version", prepared.version, px, sp, 51f)
+        }
+        Box(Modifier.width(px(1f)).fillMaxHeight().background(ReportLine))
+        Column(Modifier.weight(1.45f).padding(start = px(28f)).verticalScroll(rememberScrollState())) {
+            Text("Emulator settings", style = titleStyle(sp(23f), 500, ReportText, sp(30f)))
+            Spacer(Modifier.height(px(9f)))
+            prepared.settings.entries.filter { it.value.isNotBlank() }.forEach { (key, value) ->
+                Row(
+                    Modifier.fillMaxWidth().height(px(41f)).drawBehind {
+                        drawLine(ReportLine, Offset(0f, size.height), Offset(size.width, size.height), px(1f).toPx())
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(px(10f)), verticalAlignment = Alignment.Bottom) {
+                        Text(humanizeSetting(key), style = bodyStyle(sp(16f), 400, ReportText))
+                        Text(key, style = monoStyle(sp(12f), ReportMuted))
+                    }
+                    Text(value, style = bodyStyle(sp(16f), 500, ReportText))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportDrivers(
+    prepared: CompatReports.Prepared,
+    holder: CompatRunReportHolder,
+    accent: Color,
+    px: (Float) -> androidx.compose.ui.unit.Dp,
+    sp: (Float) -> androidx.compose.ui.unit.TextUnit,
+    onPickDriverFolder: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().padding(top = px(16f))) {
+        Text("Choose driver", style = titleStyle(sp(23f), 500, ReportText, sp(30f)))
+        prepared.driverChoices.forEachIndexed { index, choice ->
+            val current = choice == holder.driver
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(px(52f))
+                    .then(focusWash(holder.focus == "d$index", accent))
+                    .clickable {
+                        holder.focus = "d$index"
+                        when (choice) {
+                            "Link a driver folder" -> onPickDriverFolder()
+                            "Other" -> holder.expand = null
+                            else -> {
+                                if (choice != holder.driver) {
+                                    holder.driver = choice
+                                    holder.countdown.changeDriver(choice, SystemClock.elapsedRealtime())
+                                }
+                                holder.expand = null
+                                holder.focus = "driver"
+                            }
+                        }
+                    }
+                    .drawBehind { drawLine(ReportLine, Offset(0f, size.height), Offset(size.width, size.height), px(1f).toPx()) }
+                    .padding(horizontal = px(14f)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(choice, style = bodyStyle(sp(19f), 400, if (current) accent else ReportText))
+                if (current) Text("✓", style = bodyStyle(sp(18f), 500, accent))
+            }
+        }
+        Text(
+            "Link a driver folder",
+            style = bodyStyle(sp(19f), 400, accent),
+            modifier = Modifier.clickable(onClick = onPickDriverFolder).padding(vertical = px(12f)),
+        )
+    }
+}
+
+@Composable
+private fun Kv(label: String, value: String, px: (Float) -> androidx.compose.ui.unit.Dp, sp: (Float) -> androidx.compose.ui.unit.TextUnit, height: Float = 46f) {
+    if (value.isBlank()) return
+    Row(
+        Modifier.fillMaxWidth().height(px(height)).drawBehind {
+            drawLine(ReportLine, Offset(0f, size.height), Offset(size.width, size.height), px(1f).toPx())
+        },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, style = bodyStyle(sp(17f), 400, ReportMuted))
+        Text(value, style = bodyStyle(sp(17f), 500, ReportText), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun FpsRow(
+    label: String,
+    value: Double?,
+    peak: Double,
+    accent: Color,
+    lead: Boolean,
+    px: (Float) -> androidx.compose.ui.unit.Dp,
+    sp: (Float) -> androidx.compose.ui.unit.TextUnit,
+) {
+    val shown = value ?: 0.0
+    val frac = if (peak <= 0.0) 0f else (shown / peak).toFloat().coerceIn(0f, 1f)
+    Row(Modifier.fillMaxWidth().height(px(43f)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(px(12f))) {
+        Text(label, style = bodyStyle(sp(17f), 400, ReportMuted), modifier = Modifier.width(px(74f)))
+        Box(Modifier.weight(1f).height(px(5f)).background(ReportLine)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(frac).background(if (lead) accent else ReportText.copy(alpha = 0.55f)))
+        }
+        Text("%.1f".format(shown), style = bodyStyle(sp(17f), 500, ReportText), modifier = Modifier.width(px(64f)))
+    }
+}
+
+@Composable
+private fun ReportCover(cover: ImageBitmap?, title: String, size: androidx.compose.ui.unit.Dp, px: (Float) -> androidx.compose.ui.unit.Dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(px(7f))).background(Color(0xFF211B24))) {
+        if (cover != null) {
+            Image(cover, contentDescription = title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            Text(title.take(2).uppercase().ifBlank { "R" }, style = titleStyle(with(LocalDensity.current) { (size.toPx() * 0.28f).toSp() }, 600, ReportText), modifier = Modifier.align(Alignment.Center))
+        }
+    }
+}
+
+@Composable
+private fun ResultMark(sent: Boolean, warn: Boolean, accent: Color, reduced: Boolean, sizePx: androidx.compose.ui.unit.Dp) {
+    val circle = remember { Animatable(if (reduced) 1f else 0f) }
+    val check = remember { Animatable(if (reduced) 1f else 0f) }
+    val scale = remember { Animatable(if (reduced) 1f else 0.7f) }
+    LaunchedEffect(reduced) {
+        if (reduced) return@LaunchedEffect
+        circle.animateTo(1f, tween(380, easing = ReportEase))
+        delay(160)
+        check.animateTo(1f, tween(280, easing = ReportEase))
+    }
+    LaunchedEffect(reduced) {
+        if (reduced) return@LaunchedEffect
+        scale.animateTo(1.1f, tween(300, easing = ReportEase))
+        scale.animateTo(1f, tween(160, easing = ReportEase))
+    }
+    val stroke = if (warn) ReportWarn else accent
+    Canvas(Modifier.size(sizePx).graphicsLayer { scaleX = scale.value; scaleY = scale.value }) {
+        val r = size.minDimension / 2f - 3f
+        drawArc(stroke, -90f, 360f * circle.value, false, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+        val path = Path()
+        if (sent) {
+            path.moveTo(size.width * 0.30f, size.height * 0.52f)
+            path.lineTo(size.width * 0.44f, size.height * 0.66f)
+            path.lineTo(size.width * 0.72f, size.height * 0.34f)
+        } else {
+            path.moveTo(size.width * 0.50f, size.height * 0.30f)
+            path.lineTo(size.width * 0.50f, size.height * 0.55f)
+            path.moveTo(size.width * 0.50f, size.height * 0.68f)
+            path.lineTo(size.width * 0.50f, size.height * 0.70f)
+        }
+        val measure = PathMeasure()
+        measure.setPath(path, false)
+        val dest = Path()
+        measure.getSegment(0f, measure.length * check.value, dest, true)
+        drawPath(dest, stroke, style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun rememberReportCover(gameId: String): ImageBitmap? {
+    val inspect = LocalInspectionMode.current
+    if (inspect) return null
+    val context = LocalContext.current
+    val repo = remember { com.overclocked.launcher.data.LauncherRepository(context.applicationContext) }
+    val art by repo.gameArtwork.collectAsState(initial = emptyMap())
+    return rememberArtworkBitmap(context, art[gameId], maxDim = 256)
+}
+
+@Composable
+private fun rememberReportReducedMotion(): Boolean {
+    val context = LocalContext.current
+    val inspect = LocalInspectionMode.current
+    val reduce = LocalReduceEffects.current
+    return remember(inspect, reduce) {
+        if (inspect || reduce) true
+        else {
+            val animator = runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) }.getOrDefault(1f)
+            val transition = runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) }.getOrDefault(1f)
+            animator == 0f || transition == 0f
+        }
+    }
+}
+
+private fun handleAskKey(
+    key: Key,
+    holder: CompatRunReportHolder,
+    onSend: () -> Unit,
+    onBack: () -> Unit,
+    onNever: () -> Unit,
+    onDetails: () -> Unit,
+): Boolean {
+    holder.countdown.noteFocusMoved()
+    val rows = focusRows(holder)
+    val current = holder.focus
+    fun move(dx: Int, dy: Int) {
+        val ri = rows.indexOfFirst { current in it }.coerceAtLeast(0)
+        if (dx != 0) {
+            val row = rows[ri]
+            val ci = row.indexOf(current).coerceAtLeast(0)
+            holder.focus = row[(ci + dx).coerceIn(0, row.lastIndex)]
+        } else {
+            val ni = (ri + dy).coerceIn(0, rows.lastIndex)
+            if (ni != ri) {
+                val row = rows[ni]
+                holder.focus = when {
+                    row.firstOrNull() == "r0" -> "r${holder.lastRating}"
+                    row.firstOrNull() == "later" && holder.countdown.rating != null -> "send"
+                    row.firstOrNull()?.startsWith("d") == true -> row.first()
+                    else -> row.first()
+                }
+            }
+        }
+        if (holder.focus.startsWith("r")) holder.lastRating = holder.focus.drop(1).toIntOrNull() ?: holder.lastRating
+        if (current == "comment" && holder.focus != "comment") holder.countdown.blurComment(SystemClock.elapsedRealtime())
+        if (holder.focus == "comment") holder.countdown.focusComment(SystemClock.elapsedRealtime())
+    }
+    return when (key) {
+        Key.DirectionLeft -> { move(-1, 0); true }
+        Key.DirectionRight -> { move(1, 0); true }
+        Key.DirectionUp -> { move(0, -1); true }
+        Key.DirectionDown -> { move(0, 1); true }
+        Key.ButtonA, Key.Enter, Key.DirectionCenter -> { activateFocus(holder, onSend, onNever, onDetails); true }
+        Key.ButtonB, Key.Back, Key.Escape -> { onBack(); true }
+        Key.ButtonX -> { onSend(); true }
+        Key.ButtonY -> { onDetails(); true }
+        else -> true
+    }
+}
+
+private fun activateFocus(
+    holder: CompatRunReportHolder,
+    onSend: () -> Unit,
+    onNever: () -> Unit,
+    onDetails: () -> Unit,
+) {
+    val f = holder.focus
+    when {
+        f.startsWith("r") -> {
+            val i = f.drop(1).toIntOrNull() ?: return
+            holder.lastRating = i
+            holder.countdown.pickRating(CompatReportCountdown.RATINGS[i], SystemClock.elapsedRealtime())
+        }
+        f == "details" -> onDetails()
+        f == "driver" -> holder.expand = if (holder.expand == "driver") null else "driver"
+        f == "comment" -> {
+            holder.editing = true
+            holder.countdown.focusComment(SystemClock.elapsedRealtime())
+        }
+        f == "send" -> onSend()
+        f == "later" -> CompatReports.dismiss()
+        f == "never" -> onNever()
+        f.startsWith("d") -> holder.expand = null
+    }
+}
+
+private fun focusRows(holder: CompatRunReportHolder): List<List<String>> {
+    val rows = mutableListOf(listOf("driver", "details"), listOf("r0", "r1", "r2", "r3"))
+    if (holder.expand == "driver") rows += (0 until 8).map { "d$it" }
+    rows += listOf("comment")
+    rows += listOfNotNull("later", "never", "send".takeIf { holder.countdown.rating != null })
+    return rows
+}
+
+private fun commentLineCount(notes: String, editing: Boolean, preview: CompatRunReportPreview?): Int {
+    if (notes.isEmpty() && !editing) return 1
+    if (preview?.editing == true || preview?.paused == true) return 3
+    val estimated = ceil(notes.length / 54.0).toInt().coerceIn(1, 3)
+    return maxOf(if (editing) 2 else 1, estimated)
+}
+
+private fun humanizeSetting(key: String): String =
+    SettingLabels[key] ?: key.split('_').joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+
+private fun sendInk(accent: Color): Color {
+    val luminance = 0.2126f * accent.red + 0.7152f * accent.green + 0.0722f * accent.blue
+    return if (luminance > 0.55f) ReportSendInk else ReportSendInk
+}
+
+private fun titleStyle(size: androidx.compose.ui.unit.TextUnit, weight: Int, color: Color, line: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified) =
+    TextStyle(fontFamily = RiftTitleFont, fontSize = size, fontWeight = FontWeight(weight), color = color, lineHeight = line, letterSpacing = (size.value * -0.025f).sp)
+
+private fun bodyStyle(size: androidx.compose.ui.unit.TextUnit, weight: Int, color: Color, line: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified) =
+    TextStyle(fontFamily = RiftBodyFont, fontSize = size, fontWeight = FontWeight(weight), color = color, lineHeight = line)
+
+private fun monoStyle(size: androidx.compose.ui.unit.TextUnit, color: Color) =
+    TextStyle(fontFamily = RiftMonoFont, fontSize = size, fontWeight = FontWeight.Normal, color = color)
+
+private fun focusWash(focused: Boolean, accent: Color): Modifier =
+    if (!focused) Modifier else Modifier.drawBehind {
+        drawRect(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.14f), accent.copy(alpha = 0.02f))))
+        drawLine(accent, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 2.dp.toPx())
+    }
+
+@Suppress("unused")
+private fun unusedDensity(density: Density) = density

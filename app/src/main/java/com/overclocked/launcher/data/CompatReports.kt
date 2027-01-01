@@ -56,13 +56,30 @@ object CompatReports {
 
     sealed interface Prompt {
         data object Hidden : Prompt
-        data class Ask(val prepared: Prepared) : Prompt
+        data class Ask(
+            val prepared: Prepared,
+            val restoreRating: String? = null,
+            val restoreNotes: String = "",
+            val restoreDriver: String? = null,
+        ) : Prompt
         data class SignIn(val game: String) : Prompt
-        data class Status(val message: String) : Prompt
+        data class Status(
+            val message: String,
+            val kind: StatusKind = StatusKind.SENT,
+            val game: String = "",
+            val rating: String? = null,
+            val emulator: String = "",
+            val notes: String = "",
+            val prepared: Prepared? = null,
+            val driver: String = "",
+        ) : Prompt
     }
+
+    enum class StatusKind { SENT, QUEUED, INVALID }
 
     private val _prompt = MutableStateFlow<Prompt>(Prompt.Hidden)
     val prompt: StateFlow<Prompt> = _prompt
+    @Volatile private var promptEpoch = 0
 
     @Volatile private var lastSession: Draft? = null
     @Volatile private var active: Draft? = null
@@ -113,7 +130,25 @@ object CompatReports {
     }
 
     fun dismiss() {
+        promptEpoch++
         _prompt.value = Prompt.Hidden
+    }
+
+    fun submitAsync(
+        context: Context,
+        prepared: Prepared,
+        rating: String,
+        driver: String,
+        manualFps: Double?,
+        notes: String,
+    ) {
+        val epoch = promptEpoch
+        scope.launch { submit(context, prepared, rating, driver, manualFps, notes, epoch) }
+    }
+
+    fun backToReport(prepared: Prepared, rating: String?, notes: String, driver: String) {
+        promptEpoch++
+        _prompt.value = Prompt.Ask(prepared, rating, notes, driver)
     }
 
     fun dontAskAgain(context: Context) {
@@ -122,23 +157,39 @@ object CompatReports {
         dismiss()
     }
 
-    suspend fun submit(context: Context, prepared: Prepared, rating: String, driver: String, manualFps: Double?) {
-        val body = payload(prepared, rating, driver, manualFps)
+    suspend fun submit(
+        context: Context,
+        prepared: Prepared,
+        rating: String,
+        driver: String,
+        manualFps: Double?,
+        notes: String = "",
+        epoch: Int = promptEpoch,
+    ) {
+        val cleanNotes = CompatReportNotes.forPayload(notes)
+        val body = payload(prepared, rating, driver, manualFps, cleanNotes)
         CompatReportStore.setLastDriver(context, prepared.siteEmulator, driver)
         val result = post(context, body)
         when (result) {
             PostResult.OK -> {
                 CompatReportStore.markReported(context, prepared.draft.gameId, prepared.siteEmulator)
-                _prompt.value = Prompt.Status("Report sent")
+                publish(epoch, Prompt.Status("Report sent", StatusKind.SENT, prepared.draft.game, rating, prepared.siteEmulator, cleanNotes, prepared, driver))
             }
             PostResult.QUEUED -> {
                 CompatReportStore.enqueue(context, body)
                 CompatReportStore.markReported(context, prepared.draft.gameId, prepared.siteEmulator)
-                _prompt.value = Prompt.Status("Saved. Rift will send this when Nexus is reachable")
+                publish(epoch, Prompt.Status("Saved. Rift will send this when Nexus is reachable", StatusKind.QUEUED, prepared.draft.game, rating, prepared.siteEmulator, cleanNotes, prepared, driver))
             }
-            PostResult.AUTH -> _prompt.value = Prompt.SignIn(prepared.draft.game)
-            PostResult.INVALID -> _prompt.value = Prompt.Status("Could not send that report")
+            PostResult.AUTH -> publish(epoch, Prompt.SignIn(prepared.draft.game))
+            PostResult.INVALID -> publish(
+                epoch,
+                Prompt.Status("Could not send that report", StatusKind.INVALID, prepared.draft.game, rating, prepared.siteEmulator, cleanNotes, prepared, driver),
+            )
         }
+    }
+
+    private fun publish(epoch: Int, prompt: Prompt) {
+        if (epoch == promptEpoch) _prompt.value = prompt
     }
 
     suspend fun flush(context: Context) = withContext(Dispatchers.IO) {
@@ -197,7 +248,7 @@ object CompatReports {
 
     @Volatile var deviceAccessEnabled: Boolean = false
 
-    private fun payload(prepared: Prepared, rating: String, driver: String, manualFps: Double?): JSONObject {
+    private fun payload(prepared: Prepared, rating: String, driver: String, manualFps: Double?, notes: String): JSONObject {
         val settings = JSONObject()
         prepared.settings.entries.take(30).forEach { (k, v) ->
             if (k.matches(Regex("^[a-z_]{1,30}$"))) settings.put(k, v.take(200))
@@ -223,7 +274,7 @@ object CompatReports {
             .put("fps_peak", prepared.fpsPeak ?: JSONObject.NULL)
             .put("fps_low", prepared.fpsLow ?: JSONObject.NULL)
             .put("session_minutes", prepared.draft.sessionMinutes)
-            .put("notes", "")
+            .put("notes", notes)
             .put("settings", settings)
     }
 
