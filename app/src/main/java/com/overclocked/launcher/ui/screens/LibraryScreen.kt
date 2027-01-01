@@ -3525,6 +3525,13 @@ private fun CoverFlowGames(
                                         )
                                     )
                                 }
+                                // HQ compat (Cover Flow only): dot +
+                                // label ON the cover art, glass chip.
+                                com.overclocked.launcher.ui.components.HqCompatBadge(
+                                    game,
+                                    onArt = true,
+                                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                                )
                                 if (isFavorite(game)) {
                                     Box(
                                         Modifier.align(Alignment.BottomEnd).padding(8.dp)
@@ -3544,6 +3551,10 @@ private fun CoverFlowGames(
                             }
                         }
                         Spacer(modifier = Modifier.height(10.dp))
+                        // HQ compat Cover Flow: dot + label line
+                        // under the title (kept, per Chris) — the
+                        // on-art chip is inside the card above.
+                        com.overclocked.launcher.ui.components.HqCompatBadge(game)
                         Text(
                             game.title,
                             style = com.overclocked.launcher.controlcenter.sans(13f, 800, OverclockedColors.TextPrimary),
@@ -3758,6 +3769,7 @@ private fun ConsoleGameGridTile(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    com.overclocked.launcher.ui.components.HqCompatBadge(game)
                     if (metaText != null) {
                         Text(
                             metaText,
@@ -4107,6 +4119,11 @@ private fun OpenConsoleGameTile(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 8.dp)
+        )
+        // HQ compat (Jan 1, Variant B): dot + label under the
+        // title, only when Overclocked HQ has a report.
+        com.overclocked.launcher.ui.components.HqCompatBadge(
+            game, modifier = Modifier.padding(top = 3.dp)
         )
         com.overclocked.launcher.ui.components.Switch2Tag(game, modifier = Modifier.padding(top = 4.dp))
         if (metaText != null) {

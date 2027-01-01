@@ -353,6 +353,10 @@ fun GameDetailScreen(
                             style = sans(13f, 600, OverclockedColors.TextMuted)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
+                        // Overclocked HQ compat: rating section,
+                        // click/A expands recommended settings.
+                        HqCompatDetailSection(game)
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         // About — the whole overview paragraph,
                         // capped so the stats stay in view.
