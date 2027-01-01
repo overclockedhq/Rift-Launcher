@@ -41,18 +41,21 @@ object RiftStorage {
     const val ROOT_NAME = "Rift Launcher"
     private const val STAGING = ".staging"
 
-    enum class Folder(val dirName: String, val parent: Folder? = null) {
+    enum class Folder(val dirName: String, val parent: Folder? = null, val hideFromGallery: Boolean = false) {
         DRIVERS("Drivers"),
         EMULATORS("Emulators"),
-        LIVE_WALLPAPERS("Live Wallpapers"),
-        STEAMGRIDDB("SteamGridDB"),
-        SCREENSCRAPER("ScreenScraperDB"),
+        // Image caches: a .nomedia marker keeps MediaStore from indexing
+        // cached art (achievement badges, box art, avatars) into the
+        // device gallery. Files stay visible in a file manager.
+        LIVE_WALLPAPERS("Live Wallpapers", hideFromGallery = true),
+        STEAMGRIDDB("SteamGridDB", hideFromGallery = true),
+        SCREENSCRAPER("ScreenScraperDB", hideFromGallery = true),
         /** B76: box spines (ScreenScraper box-2D-side), a subfolder of ScreenScraperDB. */
-        SCREENSCRAPER_SPINES("Spines", SCREENSCRAPER),
+        SCREENSCRAPER_SPINES("Spines", SCREENSCRAPER, hideFromGallery = true),
         /** Other metadata sources (Wikipedia, HowLongToBeat, TheGamesDB, MobyGames, IGDB, EmuMovies). */
-        METADATA("Metadata"),
-        RETROACHIEVEMENTS("RetroAchievements"),
-        STEAM("Steam"),
+        METADATA("Metadata", hideFromGallery = true),
+        RETROACHIEVEMENTS("RetroAchievements", hideFromGallery = true),
+        STEAM("Steam", hideFromGallery = true),
         UPDATES("Updates"),
         /** Rift Radio tracks (downloaded on first use; visible so users can delete them). */
         RADIO("Radio"),
@@ -103,9 +106,30 @@ object RiftStorage {
      * shared folder is reachable.
      */
     fun ensureAll(context: Context): Boolean {
-        Folder.entries.forEach { privateDir(context, it) }
+        Folder.entries.forEach { folder ->
+            val dir = privateDir(context, folder)
+            if (folder.hideFromGallery) runCatching { File(dir, NOMEDIA).takeIf { !it.exists() }?.createNewFile() }
+        }
         if (treeUri == null) return false
-        return Folder.entries.all { sharedDir(context, it) != null }
+        return Folder.entries.all { folder ->
+            sharedDir(context, folder) != null && (!folder.hideFromGallery || ensureNomediaShared(context, folder))
+        }
+    }
+
+    private const val NOMEDIA = ".nomedia"
+
+    /** Drop a .nomedia marker in a shared image-cache folder (once). */
+    private fun ensureNomediaShared(context: Context, folder: Folder): Boolean {
+        val list = listing(context, folder) ?: return false
+        if (list.containsKey(NOMEDIA)) return true
+        val dir = sharedDir(context, folder) ?: return false
+        val created = runCatching {
+            DocumentsContract.createDocument(
+                context.contentResolver, dir, "application/octet-stream", NOMEDIA
+            )
+        }.getOrNull() ?: return false
+        list[NOMEDIA] = created
+        return true
     }
 
     // ---- SAF side ----
@@ -192,6 +216,7 @@ object RiftStorage {
         val fileName = safeName(name)
         try {
             if (treeUri != null) {
+                if (folder.hideFromGallery) runCatching { ensureNomediaShared(context, folder) }
                 val shared = runCatching { commitShared(context, folder, fileName, staged) }
                     .onFailure { Log.w(TAG, "Shared write failed, using private storage: ${it.message}") }
                     .getOrNull()
@@ -264,7 +289,7 @@ object RiftStorage {
         val names = mutableSetOf<String>()
         if (treeUri != null) listing(context, folder)?.keys?.let { names += it }
         privateDir(context, folder).list()?.let { names += it }
-        return names.filterNot { it.endsWith(".part") }
+        return names.filterNot { it.endsWith(".part") || it == NOMEDIA }
     }
 
     /** Size in bytes of a stored location, or -1. */
