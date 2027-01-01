@@ -635,6 +635,7 @@ private fun GamesLibraryBody(
                                 .graphicsLayer { alpha = morphText }
                                 .then(if (focused && !reduce) Modifier.basicMarquee() else Modifier),
                         )
+                        HqCompatBadge(game)
                         Text(
                             game.system.label.uppercase(),
                             style = mono(canvasSp(12f), 500, if (focused) accent else WidgetMuted, 0.10f),

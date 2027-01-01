@@ -194,6 +194,8 @@ fun GameRowCard(
                     )
                 }
             }
+            // HQ compat (Variant B): dot + label at the row end.
+            HqCompatBadge(game, modifier = Modifier.padding(end = 10.dp))
             Text(
                 emulatorLabel,
                 style = OverclockedTypography.labelSmall,
