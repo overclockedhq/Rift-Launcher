@@ -498,8 +498,8 @@ internal fun BoxArtCarousel(
     // dp/sec rate reads the same at any library size or cell
     // size.
     val pxPerSec = with(density) { 26.dp.toPx() }
-    LaunchedEffect(n, paused, focused, reduceEffects) {
-        if (still || paused || focused || reduceEffects) return@LaunchedEffect
+    LaunchedEffect(n, paused, reduceEffects) {
+        if (still || paused || reduceEffects) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var last = androidx.compose.runtime.withFrameNanos { it }
             while (true) {
@@ -597,8 +597,8 @@ internal fun BoxArtWall(
             val state = rememberLazyListState(initialFirstVisibleItemIndex = start)
             val pxPerSec = basePxPerSec * speedFactors[column % speedFactors.size]
             val phase = phases[column % phases.size]
-            LaunchedEffect(n, paused, focused, reduceEffects, column) {
-                if (still || paused || focused || reduceEffects) return@LaunchedEffect
+            LaunchedEffect(n, paused, reduceEffects, column) {
+                if (still || paused || reduceEffects) return@LaunchedEffect
                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     var last = androidx.compose.runtime.withFrameNanos { it }
                     var seeded = false

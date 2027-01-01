@@ -1638,7 +1638,7 @@ fun HomeWidgetsSection(
                                 ) {
                                     val favCount = favGames.size + favApps.size
                                     val favSmall = size.heightDp < 150f
-                                    val favMoving = !chipsFocused && !editing && !favReduceEffects && favCount > 3
+                                    val favMoving = !editing && !favReduceEffects && favCount > 3
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Box(Modifier.weight(1f)) { WidgetTitle("★ Favorites") }
                                         if (favCount > 0) Text(if (favSmall) "$favCount pinned · ${if (favMoving) "Auto-scrolling" else "Paused"}" else "$favCount pinned", style = sans(11f, 700, OverclockedColors.TextMuted), maxLines = 1)
@@ -1681,7 +1681,7 @@ fun HomeWidgetsSection(
                                         // off a boundary — the
                                         // loop reset re-aligns.
                                         AutoScrollRow(
-                                            autoScroll = !chipsFocused && !editing && !favReduceEffects,
+                                            autoScroll = !editing && !favReduceEffects,
                                             stepDp = 100.dp,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier.weight(1f).fillMaxWidth()
@@ -3378,7 +3378,7 @@ private fun JumpBackInHeroCard(
     var cardFocused by remember { mutableStateOf(false) }
     var railOffset by remember(alsoRecent.map { it.id }) { mutableIntStateOf(0) }
     LaunchedEffect(alsoRecent.size, cardFocused, editing, reduceEffects) {
-        if (alsoRecent.size <= 4 || cardFocused || editing || reduceEffects) return@LaunchedEffect
+        if (alsoRecent.size <= 4 || editing || reduceEffects) return@LaunchedEffect
         while (true) {
             delay(4000)
             railOffset = (railOffset + 4) % alsoRecent.size
@@ -3420,19 +3420,6 @@ private fun JumpBackInHeroCard(
         onLongClick = onPickUp,
         onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id)) },
         onFocusState = { resumeFocused = it },
-        preClickable = if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier,
-        overlay = {
-            if (resumeIndicator && resumeUi != null) {
-                RunningIndicator(
-                    modifier = Modifier.fillMaxSize(),
-                    sealStartMs = resumeUi.sealStartFor(resumeKey, null),
-                    variant = IndicatorVariant.BANNER,
-                    focused = resumeFocused,
-                    seed = resumeKey ?: "jump",
-                    targetKey = resumeKey,
-                )
-            }
-        },
     ) {
         if (isGlassTheme() && game != null) {
             val cols = size.spanCols()
@@ -3485,6 +3472,19 @@ private fun JumpBackInHeroCard(
                             onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = recentGame.id))
                         }
                     },
+                    heroModifier = if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier,
+                    heroOverlay = {
+                        if (resumeIndicator && resumeUi != null) {
+                            RunningIndicator(
+                                modifier = Modifier.fillMaxSize(),
+                                sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                                variant = IndicatorVariant.BANNER,
+                                focused = resumeFocused,
+                                seed = resumeKey ?: "jump",
+                                targetKey = resumeKey,
+                            )
+                        }
+                    },
                 )
             }
             return@HomeWidgetCard
@@ -3524,6 +3524,16 @@ private fun JumpBackInHeroCard(
                 @Composable
                 fun HeroArea(modifier: Modifier, compactHero: Boolean) {
                     Box(modifier.then(if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier)) {
+                        if (resumeIndicator && resumeUi != null) {
+                            RunningIndicator(
+                                modifier = Modifier.fillMaxSize(),
+                                sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                                variant = IndicatorVariant.BANNER,
+                                focused = resumeFocused,
+                                seed = resumeKey ?: "jump",
+                                targetKey = resumeKey,
+                            )
+                        }
                         val heroArt = lookArt?.art
                         if (heroArt != null) {
                             ArtworkImage(bitmap = heroArt, fit = ArtworkFit.DEFAULT, modifier = Modifier.fillMaxSize())
@@ -8563,6 +8573,19 @@ internal fun pickFace(target: String): String? =
     target.split("|").firstOrNull { it.startsWith("face:") }
         ?.removePrefix("face:")?.takeIf { it == "icon" || it == "box" || it == "hero" }
 
+internal enum class PickArtFace { ICON, BOX, HERO }
+
+/** Art follows tile shape. No user face setting. */
+internal fun pickArtFace(widthDp: Float, heightDp: Float): PickArtFace {
+    val aspect = if (heightDp > 1f) widthDp / heightDp else 1f
+    val tinySquare = heightDp < 150f || (aspect in 0.82f..1.22f && heightDp < 190f && widthDp < 220f)
+    return when {
+        tinySquare -> PickArtFace.ICON
+        aspect >= 1.35f -> PickArtFace.HERO
+        else -> PickArtFace.BOX
+    }
+}
+
 /** The target string for a pick (see [parsePickTarget]). */
 internal fun pickTarget(gameId: String?, unplayedOnly: Boolean, face: String? = null): String =
     (gameId ?: "") + (if (unplayedOnly) "|unplayed" else "") +
@@ -9503,9 +9526,10 @@ private fun PickForMeWidgetCard(
     val pickReduceEffects = LocalReduceEffects.current
     val diceScale by animateFloatAsState(targetValue = if (pickReduceEffects) 1f else if (rollTick % 2 == 0) 1f else 1.18f, animationSpec = tween(durationMillis = 300), label = "pickDice")
     val cellRows = size.cellRows(LocalHomeCellDp.current)
-    val facePick = pickFace(widget.target)
-    val small = facePick == "icon" || (facePick == null && (size.heightDp < 150f || (cellRows <= 1)))
-    val medium = facePick == "box" || (facePick == null && !small && !(size.heightDp >= 260f && size.spanCols() >= 6))
+    val tileW = size.spanCols() * LocalHomeCellDp.current
+    val artFace = pickArtFace(tileW, size.heightDp)
+    val small = artFace == PickArtFace.ICON
+    val medium = artFace == PickArtFace.BOX
     val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
     val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     val innerControlsReporter = LocalTileInnerControlsReporter.current
@@ -9524,15 +9548,24 @@ private fun PickForMeWidgetCard(
         onFocused = onFocused,
     ) {
         if (isGlassTheme() && pick != null) {
+            val artPath = when (artFace) {
+                PickArtFace.ICON -> gameIconArtwork[pick.id] ?: lookCfg.logo[pick.id] ?: gameArtwork[pick.id] ?: gameHeroArtwork[pick.id]
+                PickArtFace.BOX -> gameArtwork[pick.id] ?: gameHeroArtwork[pick.id] ?: gameIconArtwork[pick.id]
+                PickArtFace.HERO -> gameHeroArtwork[pick.id] ?: lookCfg.hero[pick.id] ?: gameArtwork[pick.id] ?: gameIconArtwork[pick.id]
+            }
             val art = rememberArtworkBitmap(
                 androidx.compose.ui.platform.LocalContext.current,
-                gameHeroArtwork[pick.id] ?: gameArtwork[pick.id],
-                maxDim = 480,
+                artPath,
+                maxDim = 640,
             )
+            val logo = if (artFace == PickArtFace.HERO) {
+                rememberArtworkBitmap(androidx.compose.ui.platform.LocalContext.current, lookCfg.logo[pick.id], 480)
+            } else null
             KitPickFace(
                 size.spanCols(), size.gridRows(), pick.title,
                 if (pick.id.startsWith("app:")) "Android game" else pick.system.label,
                 art,
+                logo = logo,
             )
             return@HomeWidgetCard
         }

@@ -55,6 +55,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -185,6 +186,12 @@ class ResumeUiState {
 
     /** Camera layer origin in root px (for dive-local math). */
     var rootOffset by mutableStateOf(Offset.Zero)
+
+    /** Dive overlay origin in root px. Bounds are converted with this, not the camera layer. */
+    var overlayOffset by mutableStateOf(Offset.Zero)
+
+    /** Hero bounds in root px, kept so the dive crop can use window pixels. */
+    var diveRootBounds by mutableStateOf<Rect?>(null)
 
     // Dive (resume): Through the Tear, t 0 -> 1.
     var diveActive by mutableStateOf(false)
@@ -327,6 +334,10 @@ class ResumeUiState {
     /** Convert root-px tile bounds to camera-layer-local px. */
     fun localBounds(rootBounds: Rect?): Rect? =
         rootBounds?.translate(-rootOffset.x, -rootOffset.y)
+
+    /** Convert root-px hero bounds into the dive overlay's own origin. */
+    fun overlayBounds(rootBounds: Rect?): Rect? =
+        rootBounds?.translate(-overlayOffset.x, -overlayOffset.y)
 }
 
 val LocalResumeUi = staticCompositionLocalOf<ResumeUiState?> { null }
@@ -718,6 +729,7 @@ fun ResumeDiveOverlay(state: ResumeUiState) {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { state.overlayOffset = it.positionInRoot() }
             .alpha(state.diveFade.value)
             .pointerInput(Unit) {
                 awaitPointerEventScope {

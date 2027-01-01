@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,6 +21,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +48,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -94,6 +100,7 @@ private data class PickerKitEntry(
  * corner resize, wallpaper strip, and the add-widget drop.
  */
 @Composable
+@OptIn(ExperimentalComposeUiApi::class)
 fun WidgetPickerRedesign(
     games: List<GameEntry>,
     apps: List<InstalledApp>,
@@ -189,7 +196,8 @@ fun WidgetPickerRedesign(
         else wallRise.animateTo(0f, tween(if (reduce) 1 else 450, easing = PickerEase))
     }
     val filtered = catalog.filter { cat == 0 || it.cat == cats[cat] }
-    val entry = catalog.first { it.id == sel }
+    val entry = catalog.firstOrNull { it.id == sel } ?: filtered.firstOrNull() ?: catalog.first()
+    val listState = rememberLazyListState()
     fun select(id: String) {
         val e = catalog.first { it.id == id }
         sel = id
@@ -198,6 +206,13 @@ fun WidgetPickerRedesign(
         ghostCol = 0
         ghostRow = 4
         mode = "list"
+    }
+    LaunchedEffect(cat, filtered.map { it.id }) {
+        if (filtered.none { it.id == sel }) filtered.firstOrNull()?.let { select(it.id) }
+    }
+    LaunchedEffect(sel, cat) {
+        val index = filtered.indexOfFirst { it.id == sel }
+        if (index >= 0) listState.animateScrollToItem(index)
     }
     fun placement() = HomePlacement(col = ghostCol, row = ghostRow, page = 0)
     fun size() = tileSizeForCells(cols, rows)
@@ -360,38 +375,58 @@ fun WidgetPickerRedesign(
                                 Text(if (cat == 0) "ALL WIDGETS" else cats[cat].uppercase(), style = kitMono(16f))
                                 Text("%02d / %02d".format(filtered.indexOfFirst { it.id == sel } + 1, filtered.size), style = kitMono(16f))
                             }
-                            filtered.take(9).forEachIndexed { i, e ->
-                                val selected = e.id == sel
-                                val delayMs = i * 38
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .height(canvasPx(82f))
-                                        .graphicsLayer {
-                                            alpha = enter.value
-                                            translationY = (1f - enter.value) * 18f
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .pointerInteropFilter { event ->
+                                        if (event.action == android.view.MotionEvent.ACTION_MOVE ||
+                                            event.action == android.view.MotionEvent.ACTION_SCROLL ||
+                                            event.source and android.view.InputDevice.SOURCE_JOYSTICK != 0
+                                        ) {
+                                            val dy = event.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL)
+                                                .takeIf { it != 0f }
+                                                ?: event.getAxisValue(android.view.MotionEvent.AXIS_Y)
+                                            if (kotlin.math.abs(dy) > 0.35f) {
+                                                scope.launch { listState.scrollBy(dy * 48f) }
+                                            }
                                         }
-                                        .background(
-                                            if (selected) Brush.horizontalGradient(listOf(accent.copy(alpha = 0.17f), accent.copy(alpha = 0.025f)))
-                                            else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-                                        )
-                                        .drawBehind {
-                                            if (selected) drawRect(accent, topLeft = Offset(0f, size.height * 0.17f), size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height * 0.66f))
-                                            drawRect(HomeKit.Line, topLeft = Offset(0f, size.height - 1f), size = androidx.compose.ui.geometry.Size(size.width, 1f))
+                                        false
+                                    },
+                            ) {
+                                itemsIndexed(filtered, key = { _, e -> e.id }) { _, e ->
+                                    val selected = e.id == sel
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(canvasPx(82f))
+                                            .graphicsLayer {
+                                                alpha = enter.value
+                                                translationY = (1f - enter.value) * 18f
+                                            }
+                                            .background(
+                                                if (selected) Brush.horizontalGradient(listOf(accent.copy(alpha = 0.17f), accent.copy(alpha = 0.025f)))
+                                                else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                                            )
+                                            .drawBehind {
+                                                if (selected) drawRect(accent, topLeft = Offset(0f, size.height * 0.17f), size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height * 0.66f))
+                                                drawRect(HomeKit.Line, topLeft = Offset(0f, size.height - 1f), size = androidx.compose.ui.geometry.Size(size.width, 1f))
+                                            }
+                                            .clickable { select(e.id) }
+                                            .padding(horizontal = canvasPx(20f)),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(Modifier.size(canvasPx(34f)), contentAlignment = Alignment.Center) {
+                                            Text(e.name.take(1), style = kitTitle(18f, 500, if (selected) accent else HomeKit.Muted))
                                         }
-                                        .clickable { select(e.id) }
-                                        .padding(horizontal = canvasPx(20f)),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(Modifier.size(canvasPx(34f)), contentAlignment = Alignment.Center) {
-                                        Text(e.name.take(1), style = kitTitle(18f, 500, if (selected) accent else HomeKit.Muted))
+                                        Spacer(Modifier.width(canvasPx(18f)))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(e.name, style = kitTitle(27f, 500, if (e.onHome) Color(0xFFAAA8B3) else HomeKit.Text), maxLines = 1)
+                                            Text(e.mini, style = kitSans(16f, 400, HomeKit.Muted), maxLines = 1)
+                                        }
+                                        Text(if (e.onHome) "On home" else "${e.cols} × ${e.rows}", style = kitMono(16f, 400, HomeKit.Muted, 0f))
                                     }
-                                    Spacer(Modifier.width(canvasPx(18f)))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(e.name, style = kitTitle(27f, 500, if (e.onHome) Color(0xFFAAA8B3) else HomeKit.Text), maxLines = 1)
-                                        Text(e.mini, style = kitSans(16f, 400, HomeKit.Muted), maxLines = 1)
-                                    }
-                                    Text(if (e.onHome) "On home" else "${e.cols} × ${e.rows}", style = kitMono(16f, 400, HomeKit.Muted, 0f))
                                 }
                             }
                         }

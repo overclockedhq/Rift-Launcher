@@ -736,6 +736,33 @@ class RiftResumeTest {
         )
     }
 
+    @Test fun tapResumesWhenCracksPaintedAndDeathUnconfirmed() {
+        assertTrue(
+            ResumeLogic.shouldAttemptResume(
+                session(), "game:zelda",
+                tier1TaskPresent = false,
+                lastKnown = RunningState.UNKNOWN,
+                tier2 = RunningState.UNKNOWN,
+                hasLeaveEvidence = false,
+                cracksPainted = true,
+            ),
+        )
+        assertFalse(
+            ResumeLogic.shouldAttemptResume(
+                session(), "game:zelda",
+                tier1TaskPresent = false,
+                lastKnown = RunningState.DEAD,
+                tier2 = RunningState.UNKNOWN,
+                hasLeaveEvidence = false,
+                cracksPainted = true,
+            ),
+        )
+        assertEquals(
+            "game:zelda",
+            ResumeLogic.resumeTapKey(session(), "app:com.retroarch", "com.retroarch"),
+        )
+    }
+
     @Test fun tapColdLaunchesWithoutAnyEvidence() {
         assertFalse(
             ResumeLogic.shouldAttemptResume(
