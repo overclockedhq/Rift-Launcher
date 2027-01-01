@@ -112,7 +112,13 @@ fun HomePagesHost(
     val pageCount = pages.size.coerceAtLeast(1)
     when (mode) {
         HomeLayoutMode.SCROLL_DOWN -> {
-            Box(modifier = modifier) { pageContent(0) }
+            // The page fills the host. UnifiedHomeScreen owns the
+            // vertical scroll; an unbounded child made that column
+            // as tall as its content, so max scroll stayed 0 and
+            // edit-mode follow never moved the viewport.
+            Box(modifier = modifier.fillMaxSize()) {
+                Box(modifier = Modifier.fillMaxSize()) { pageContent(0) }
+            }
         }
         HomeLayoutMode.PAGES -> {
             // currentPage may equal pageCount: the add-a-page ghost,
