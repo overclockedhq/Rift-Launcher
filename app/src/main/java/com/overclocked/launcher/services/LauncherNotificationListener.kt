@@ -25,7 +25,11 @@ data class PostedNotification(
      * null (or sending it fails) the panel falls back to launching the
      * posting app's launcher activity instead.
      */
-    val contentIntent: PendingIntent? = null
+    val contentIntent: PendingIntent? = null,
+    /** [android.app.Notification.visibility]: public, private, or secret. */
+    val visibility: Int = android.app.Notification.VISIBILITY_PRIVATE,
+    /** Ranking importance, when the listener has ranking data. */
+    val rankingImportance: Int = 0,
 )
 
 /**
@@ -126,13 +130,19 @@ class LauncherNotificationListener : NotificationListenerService() {
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() ?: ""
         val text = extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() ?: ""
+        val ranking = android.service.notification.NotificationListenerService.Ranking()
+        val importance = runCatching {
+            if (currentRanking.getRanking(sbn.key, ranking)) ranking.importance else 0
+        }.getOrDefault(0)
         val item = PostedNotification(
             packageName = sbn.packageName,
             title = title,
             text = text,
             postedMs = sbn.postTime,
             key = sbn.key,
-            contentIntent = sbn.notification.contentIntent
+            contentIntent = sbn.notification.contentIntent,
+            visibility = sbn.notification.visibility,
+            rankingImportance = importance,
         )
         _notifications.value = (listOf(item) + _notifications.value)
             .distinctBy { it.key.ifBlank { it.packageName + it.title + it.text } }

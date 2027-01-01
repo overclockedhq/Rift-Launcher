@@ -438,7 +438,8 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("panel_width", SettingsPage.OVERLAYS, "Control center", "panel_appearance", "Panel width", "", "slim standard wide narrow medium panel"),
     SettingEntry("ayn_side_bar", SettingsPage.OVERLAYS, "Control center", "panel_appearance", "AYN side bar", "AYN's stock Floating Icon strip, off so it doesn't overlap Rift's handle", "floating icon panel"),
     SettingEntry("lock_screen", SettingsPage.OVERLAYS, "Lock screen", name = "Lock screen", description = "Wake screen over the system lock"),
-    SettingEntry("lock_screen_widgets", SettingsPage.OVERLAYS, "Lock screen", name = "Lock screen widgets", description = "Widgets shown under the lock clock", keywords = "choose widgets"),
+    SettingEntry("lock_screen_widgets", SettingsPage.OVERLAYS, "Lock screen", name = "Lock screen widgets", description = "Widgets shown on the lock screen", keywords = "choose widgets"),
+    SettingEntry("lock_screen_privacy", SettingsPage.OVERLAYS, "Lock screen", name = "Hide content while locked", description = "Shows app names only, and hides Nexus details, last game, and now playing", keywords = "privacy private notifications"),
     SettingEntry("fingerprint_unlock", SettingsPage.OVERLAYS, "Lock screen", name = "Fingerprint unlock", description = "Keeps fingerprint working while the Rift lock screen is showing", keywords = "accessibility allowed"),
     SettingEntry("display_over_apps", SettingsPage.OVERLAYS, "Permissions", name = "Display over other apps", description = "Lets toasts, the control center, and the lock screen appear over games", keywords = "permission allowed overlay toast"),
     SettingEntry("notification_access", SettingsPage.OVERLAYS, "Permissions", name = "Notification access", description = "Lets the lock screen show notifications", keywords = "permission allowed lock"),
@@ -3768,7 +3769,7 @@ private fun SettingsPreviewStage(
             "lock" -> {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(lockTime, style = com.overclocked.launcher.controlcenter.sans(30f, 800, Color.White))
-                    Text("$lockDay · widgets under the clock", style = com.overclocked.launcher.controlcenter.sans(11f, 600, OverclockedColors.TextMuted))
+                    Text("$lockDay · lock screen widgets", style = com.overclocked.launcher.controlcenter.sans(11f, 600, OverclockedColors.TextMuted))
                 }
             }
             else -> {
@@ -4515,6 +4516,16 @@ private fun SettingsEntryContent(
         "panel_width" -> row { SettingsSegmented(listOf("Slim", "Standard", "Wide"), when (ccCfg.panelWidth) { com.overclocked.launcher.controlcenter.PanelWidth.NARROW -> "Slim"; com.overclocked.launcher.controlcenter.PanelWidth.MEDIUM -> "Standard"; com.overclocked.launcher.controlcenter.PanelWidth.WIDE -> "Wide" }) { label -> ccActions.update { it.copy(width = when (label) { "Slim" -> com.overclocked.launcher.controlcenter.PanelWidth.NARROW.name; "Wide" -> com.overclocked.launcher.controlcenter.PanelWidth.WIDE.name; else -> com.overclocked.launcher.controlcenter.PanelWidth.MEDIUM.name }) } } }
         "ayn_side_bar" -> row { SettingsToggle(ccPerms.aynFloatingIcon != false) { ccActions.aynFloatingIcon(it) } }
         "lock_screen" -> row { SettingsToggle(lockScreenEnabled, onLockScreenChanged) }
+        "lock_screen_privacy" -> {
+            val privacyFlow = repository?.lockScreenPrivacy
+            val privacyOn by (privacyFlow ?: kotlinx.coroutines.flow.flowOf(false)).collectAsState(initial = false)
+            val privacyScope = rememberCoroutineScope()
+            row({
+                privacyScope.launch { repository?.setLockScreenPrivacy(!privacyOn) }
+            }) { SettingsToggle(privacyOn) { enabled ->
+                privacyScope.launch { repository?.setLockScreenPrivacy(enabled) }
+            } }
+        }
         "lock_screen_widgets" -> {
             row({ if (inSearch) onJump(entry) else onLockWidgetsExpandedChange(!lockWidgetsExpanded) }) { SettingsFoldTrailing(lockWidgetsExpanded, "${lockScreenWidgets.size + 1} shown") }
             if (!inSearch && lockWidgetsExpanded) {

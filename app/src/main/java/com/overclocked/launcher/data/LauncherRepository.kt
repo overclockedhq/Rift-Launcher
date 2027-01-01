@@ -332,6 +332,7 @@ class LauncherRepository(private val context: Context) {
     // the lock screen and Control Center overlay already use.
     private val toastOverlayEnabledKey = booleanPreferencesKey("toast_overlay_enabled")
     private val lockScreenWidgetsKey = stringPreferencesKey("lock_screen_widgets_json")
+    private val lockScreenPrivacyKey = booleanPreferencesKey("lock_screen_privacy")
     // v0.2.0, item 8: how the battery shows in the status bar.
     private val batteryDisplayKey = stringPreferencesKey("battery_display")
     // v0.2.0, item 9: whether the dock shows labels under its icons,
@@ -1114,6 +1115,15 @@ class LauncherRepository(private val context: Context) {
     suspend fun setLockScreenWidgets(items: List<HomeWidget>) {
         val ordered = items.mapIndexed { index, widget -> widget.copy(position = index) }
         context.launcherDataStore.edit { it[lockScreenWidgetsKey] = json.encodeToString(ordered) }
+    }
+
+    /** Hide notification titles, Nexus details, and personal widgets while locked. */
+    val lockScreenPrivacy: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[lockScreenPrivacyKey] ?: false
+    }
+
+    suspend fun setLockScreenPrivacy(enabled: Boolean) {
+        context.launcherDataStore.edit { it[lockScreenPrivacyKey] = enabled }
     }
 
     /**

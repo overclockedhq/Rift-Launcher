@@ -27,6 +27,20 @@ object LockScreenCoordinator {
     @Volatile
     var dismissRequest: (() -> Unit)? = null
 
+    /**
+     * Back / B / Escape from the overlay host. Returns to Unlock when
+     * another item is focused; from Unlock it requests unlock.
+     */
+    @Volatile
+    var backRequest: (() -> Unit)? = null
+
+    /** True while the lock-screen widget picker is open. */
+    @Volatile
+    var pickerOpen: Boolean = false
+
+    @Volatile
+    var closePicker: (() -> Unit)? = null
+
     // A game/notification tapped on the overlay lock screen: the overlay
     // slides away to reveal the system keyguard, and this runs once the
     // user actually unlocks. Cleared on screen off so a stale tap can
