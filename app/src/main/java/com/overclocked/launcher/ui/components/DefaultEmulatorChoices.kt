@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -127,7 +128,13 @@ fun DefaultEmulatorChoiceList(
             return@Column
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            choices.forEach { choice ->
+            // Jan 1 crash hunt: catalog flow can re-emit while
+            // this list is touch-scrolled / stick-navigated.
+            // De-dupe and key rows by identity so a re-emit
+            // cannot reshuffle focus state onto another row
+            // or compose duplicate rows.
+            choices.distinctBy { it.id to it.name }.forEach { choice ->
+              key(choice.id, choice.name) {
                 var focused by remember(choice.id) { mutableStateOf(false) }
                 val on = choice.name.equals(selected, ignoreCase = true)
                 androidx.compose.runtime.CompositionLocalProvider(
@@ -176,6 +183,7 @@ fun DefaultEmulatorChoiceList(
                         }
                     }
                 }
+              }
             }
         }
     }
