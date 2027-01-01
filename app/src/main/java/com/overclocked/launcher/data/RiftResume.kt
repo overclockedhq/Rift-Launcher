@@ -36,9 +36,13 @@ object ResumeMath {
     // ---- Through the Tear (mockup renderDive, t: 0 home -> 1 game) ----
 
     const val DIVE_MS = 880
-    /** Fire at the start of the flare so the app loads under the animation. */
-    const val DIVE_FIRE_MS = 0
-    const val DIVE_FIRE_FALLBACK_MS = 0
+    /**
+     * Pre-#247 handoff: let the dive play before the game is
+     * brought forward. Overlay permission uses 320 ms; without
+     * it the surface covers the screen first (580 ms).
+     */
+    const val DIVE_FIRE_MS = 320
+    const val DIVE_FIRE_FALLBACK_MS = 580
     const val DIVE_ATTACH_MS = 260
     const val DIVE_REVEAL_MS = 650
     /** Hold the flood frame until the game is foreground, then hand off. */
@@ -709,6 +713,13 @@ object ResumeLogic {
         }
         if (lastKnown == RunningState.ALIVE || tier2 == RunningState.ALIVE) return true
         return hasLeaveEvidence && !deathConfirmed
+    }
+
+    /** Delay before the resume intent, matching the pre-#247 handoff. */
+    fun diveFireDelayMs(reduced: Boolean, canOverlay: Boolean): Long = when {
+        reduced -> 0L
+        canOverlay -> ResumeMath.DIVE_FIRE_MS.toLong()
+        else -> ResumeMath.DIVE_FIRE_FALLBACK_MS.toLong()
     }
 
     /**

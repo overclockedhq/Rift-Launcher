@@ -438,6 +438,193 @@ class HomeEditModeTest {
     }
 
     @Test
+    fun scrollDown_homePagesHostDpadMovesFollowThePageScrollState() {
+        var pickedUpId by mutableStateOf<String?>(null)
+        var focusedWidgetId: String? = null
+        val widgetsState = mutableStateOf(
+            listOf(
+                HomeWidget(
+                    id = "clock",
+                    type = HomeWidgetType.CLOCK,
+                    label = "Clock",
+                    target = "",
+                    position = 0,
+                    size = tileSizeForCells(4, 2),
+                    gridCol = 0,
+                    gridRow = 3
+                )
+            )
+        )
+        lateinit var verticalScroll: androidx.compose.foundation.ScrollState
+
+        compose.setContent {
+            verticalScroll = rememberScrollState()
+            Box(modifier = Modifier.size(960.dp, 540.dp)) {
+                HomePagesHost(
+                    mode = HomeLayoutMode.SCROLL_DOWN,
+                    pages = listOf(HomePage("p0", "Main")),
+                    currentPage = 0,
+                    onPageChange = {},
+                    editing = true,
+                    onAddPage = {},
+                    onDeletePage = {},
+                    isPickupActive = pickedUpId != null,
+                    modifier = Modifier.size(960.dp, 540.dp),
+                    pageContent = {
+                        UnifiedHomeScreen(
+                            games = sampleGames(),
+                            pinnedItems = emptyList(),
+                            widgets = widgetsState.value,
+                            apps = emptyList(),
+                            playtime = emptyMap(),
+                            jumpBackInGame = sampleGames().first(),
+                            jumpBackInRanked = sampleGames(),
+                            driveModeUi = sampleDriveModeUi(),
+                            statsStripVisible = true,
+                            driveModeVisible = true,
+                            verticalScrollEnabled = true,
+                            externalVerticalScrollState = verticalScroll,
+                            editing = true,
+                            pickedUpWidgetId = pickedUpId,
+                            onPickUpWidget = { pickedUpId = it.id },
+                            onDrop = { pickedUpId = null },
+                            onMoveWidget = { widget, col, row ->
+                                widgetsState.value = widgetsState.value.map {
+                                    if (it.id == widget.id) it.copy(gridCol = col, gridRow = row) else it
+                                }
+                            },
+                            onFocusedItem = { item ->
+                                val lost = item?.widgetId?.takeIf { it.startsWith(FOCUS_LOST_PREFIX) }
+                                    ?.removePrefix(FOCUS_LOST_PREFIX)
+                                if (lost != null) {
+                                    if (focusedWidgetId == lost) focusedWidgetId = null
+                                } else {
+                                    focusedWidgetId = item?.widgetId
+                                }
+                            },
+                            onLaunchApp = {},
+                            onOpenLibrary = {},
+                            onLaunchGame = {},
+                            modifier = Modifier.size(960.dp, 540.dp)
+                        )
+                    }
+                )
+            }
+        }
+
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        assertEquals("clock", focusedWidgetId)
+        val startScroll = verticalScroll.value
+
+        pressKey(AndroidKeyEvent.KEYCODE_BUTTON_A)
+        assertEquals("clock", pickedUpId)
+        repeat(5) { pressKey(AndroidKeyEvent.KEYCODE_DPAD_DOWN) }
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+
+        val scrolledDown = verticalScroll.value
+        assertTrue(
+            "HomePagesHost scroll-down must follow a D-pad picked-up widget (start=$startScroll, was $scrolledDown, max=${verticalScroll.maxValue})",
+            scrolledDown >= 250
+        )
+
+        repeat(6) { pressKey(AndroidKeyEvent.KEYCODE_DPAD_UP) }
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertTrue(
+            "HomePagesHost scroll-down must follow the widget back up (down=$scrolledDown, now=${verticalScroll.value})",
+            verticalScroll.value < scrolledDown
+        )
+    }
+
+    @Test
+    fun pagesMode_homePagesHostDpadMoveDoesNotUseADifferentHiddenScrollState() {
+        var pickedUpId by mutableStateOf<String?>(null)
+        var focusedWidgetId: String? = null
+        val widgetsState = mutableStateOf(
+            listOf(
+                HomeWidget(
+                    id = "clock",
+                    type = HomeWidgetType.CLOCK,
+                    label = "Clock",
+                    target = "",
+                    position = 0,
+                    size = tileSizeForCells(4, 2),
+                    gridCol = 0,
+                    gridRow = 1
+                )
+            )
+        )
+        lateinit var verticalScroll: androidx.compose.foundation.ScrollState
+
+        compose.setContent {
+            verticalScroll = rememberScrollState()
+            Box(modifier = Modifier.size(960.dp, 540.dp)) {
+                HomePagesHost(
+                    mode = HomeLayoutMode.PAGES,
+                    pages = listOf(HomePage("p0", "Main")),
+                    currentPage = 0,
+                    onPageChange = {},
+                    editing = true,
+                    onAddPage = {},
+                    onDeletePage = {},
+                    isPickupActive = pickedUpId != null,
+                    modifier = Modifier.size(960.dp, 540.dp),
+                    pageContent = {
+                        UnifiedHomeScreen(
+                            games = sampleGames(),
+                            pinnedItems = emptyList(),
+                            widgets = widgetsState.value,
+                            apps = emptyList(),
+                            playtime = emptyMap(),
+                            jumpBackInGame = sampleGames().first(),
+                            jumpBackInRanked = sampleGames(),
+                            driveModeUi = sampleDriveModeUi(),
+                            statsStripVisible = false,
+                            driveModeVisible = false,
+                            verticalScrollEnabled = false,
+                            externalVerticalScrollState = verticalScroll,
+                            editing = true,
+                            pickedUpWidgetId = pickedUpId,
+                            onPickUpWidget = { pickedUpId = it.id },
+                            onDrop = { pickedUpId = null },
+                            onMoveWidget = { widget, col, row ->
+                                widgetsState.value = widgetsState.value.map {
+                                    if (it.id == widget.id) it.copy(gridCol = col, gridRow = row) else it
+                                }
+                            },
+                            onFocusedItem = { item ->
+                                val lost = item?.widgetId?.takeIf { it.startsWith(FOCUS_LOST_PREFIX) }
+                                    ?.removePrefix(FOCUS_LOST_PREFIX)
+                                if (lost != null) {
+                                    if (focusedWidgetId == lost) focusedWidgetId = null
+                                } else {
+                                    focusedWidgetId = item?.widgetId
+                                }
+                            },
+                            onLaunchApp = {},
+                            onOpenLibrary = {},
+                            onLaunchGame = {},
+                            modifier = Modifier.size(960.dp, 540.dp)
+                        )
+                    }
+                )
+            }
+        }
+
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        pressKey(AndroidKeyEvent.KEYCODE_BUTTON_A)
+        assertEquals("clock", pickedUpId)
+        pressKey(AndroidKeyEvent.KEYCODE_DPAD_DOWN)
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertEquals("clock", pickedUpId)
+        assertEquals(0, verticalScroll.value)
+    }
+
+    @Test
     fun scrollRight_movingPickedUpWidgetRightAcrossSeamScrollsCanvasAndBackLeft() {
         var movedWidget: Triple<String, Int, Int>? = null
         var pickedUpId by mutableStateOf<String?>(null)

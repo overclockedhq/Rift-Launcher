@@ -339,6 +339,42 @@ class ResumeUiState {
     /** Convert root-px hero bounds into the dive overlay's own origin. */
     fun overlayBounds(rootBounds: Rect?): Rect? =
         rootBounds?.translate(-overlayOffset.x, -overlayOffset.y)
+
+    fun diveInProgress(): Boolean = diveActive || diveCapturing
+
+    /**
+     * Arm the launch overlay immediately. Pre-#247 set
+     * [diveActive] on the tap itself, so the first frame
+     * already showed the dive. Capture may still run, but
+     * it must not keep the overlay hidden.
+     */
+    fun beginResumeDive(targetKey: String, rootBounds: Rect?) {
+        diveTargetKey = targetKey
+        diveRootBounds = rootBounds
+        diveBounds = overlayBounds(rootBounds)
+        diveFired = false
+        diveSeed = targetKey
+        diveCapturing = true
+        diveActive = true
+        diveElapsedMs = 0f
+        diveHolding = false
+        diveOverlayLive = false
+    }
+
+    /** Clear every dive field when Rift returns, including a capture that never finished. */
+    fun clearDiveState() {
+        diveActive = false
+        diveCapturing = false
+        diveFired = false
+        diveHolding = false
+        diveOverlayLive = false
+        diveTargetKey = null
+        diveBounds = null
+        diveRootBounds = null
+        diveHome = null
+        diveArt = null
+        diveElapsedMs = 0f
+    }
 }
 
 val LocalResumeUi = staticCompositionLocalOf<ResumeUiState?> { null }
@@ -727,7 +763,9 @@ fun ResumeChip(modifier: Modifier = Modifier, compact: Boolean = false) {
 @Composable
 fun ResumeDiveOverlay(state: ResumeUiState) {
     if (!state.diveActive) return
-    if (state.diveOverlayLive) return
+    // Keep the in-window scene up even after the system veil
+    // attaches. Hiding it here made the launch animation vanish
+    // whenever the overlay failed to draw on device.
     val colors = rememberRiftResumeColors()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val unit = if (state.diveUnit > 0.01f) state.diveUnit else canvasScale() * density.density
