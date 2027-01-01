@@ -185,7 +185,7 @@ class SallyPolishRenderTest {
                 games = games, playtime = playtime, emulatorLabelFor = { it.system.defaultEmulator },
                 gameArtwork = gameArt, gameHeroArtwork = emptyMap(),
                 initialView = LibraryViewMode.GRID,
-                onClose = {}, onLaunchGame = {}, onOpenOptions = {}, previewSettled = false,
+                onClose = {}, onLaunchGame = {}, onOpenOptions = {}, previewSettled = true,
                 previewMorph = 0.5f, previewMorphFromList = true,
             )
         }
@@ -197,7 +197,7 @@ class SallyPolishRenderTest {
             GamesLibraryScreen(
                 games = games, playtime = playtime, emulatorLabelFor = { it.system.defaultEmulator },
                 gameArtwork = gameArt, gameHeroArtwork = emptyMap(),
-                onClose = {}, onLaunchGame = {}, onOpenOptions = {}, previewSettled = false,
+                onClose = {}, onLaunchGame = {}, onOpenOptions = {}, previewSettled = true,
                 previewExit = 0.5f,
             )
         }
@@ -209,7 +209,7 @@ class SallyPolishRenderTest {
             GamesLibraryScreen(
                 games = games, playtime = playtime, emulatorLabelFor = { it.system.defaultEmulator },
                 gameArtwork = gameArt, gameHeroArtwork = emptyMap(),
-                onClose = {}, onLaunchGame = {}, onOpenOptions = {}, previewSettled = false,
+                onClose = {}, onLaunchGame = {}, onOpenOptions = {}, previewSettled = true,
                 previewSortOpen = true, previewSortT = 0.5f,
             )
         }
@@ -257,6 +257,7 @@ class SallyPolishRenderTest {
                 samples = emptyList(), sessions = emptyList(),
                 onClose = {}, onOpenBatterySettings = {}, onOpenBatterySaverSettings = {},
                 previewSettled = true, previewModel = batteryModel(), previewExit = 0.5f,
+                previewElapsedMs = 1800L,
             )
         }
     }

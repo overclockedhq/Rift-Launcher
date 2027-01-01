@@ -229,6 +229,7 @@ internal fun BoxScope.LockScreenRedesign(
         if (keys.isEmpty() || dismissingKeys.isNotEmpty()) return
         heldNotes = notifications
         dismissingKeys = keys
+        after()
         scope.launch {
             dismissElapsed = 0f
             val start = android.os.SystemClock.uptimeMillis()
@@ -249,7 +250,6 @@ internal fun BoxScope.LockScreenRedesign(
                 remainFade = LockEase.transform(((android.os.SystemClock.uptimeMillis() - fadeStart) / fadeLimit).coerceIn(0f, 1f))
             }
             remainFade = 1f
-            after()
         }
     }
     LaunchedEffect(hideRequest, clearRequest) {
