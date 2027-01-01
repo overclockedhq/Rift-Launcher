@@ -340,6 +340,31 @@ class SallyPolishRenderTest {
         }
     }
 
+    @Test
+    fun playlistExisting() = paparazzi.snapshot("polish-playlist-existing") {
+        val cover = BitmapFactory.decodeFile(File("src/test/resources/preview/add-playlist/cover.jpg").absolutePath)?.asImageBitmap()
+        val home = BitmapFactory.decodeFile(File("src/test/resources/preview/add-playlist/home.jpg").absolutePath)?.asImageBitmap()
+        Frame {
+            com.overclocked.launcher.ui.components.AddToPlaylistPanel(
+                game = GameEntry("mcla", "Midnight Club Los Angeles Complete Edition", GameSystem.XBOX360, listOf("Xendroid+")),
+                emulatorLabel = "Xendroid+",
+                boxArt = cover,
+                playlists = listOf(
+                    com.overclocked.launcher.data.Playlist("pl-racing", "Racing", List(11) { "g$it" } + "mcla", 1L),
+                    com.overclocked.launcher.data.Playlist("pl-couch", "Couch co-op", List(8) { "c$it" }, 2L),
+                    com.overclocked.launcher.data.Playlist("pl-backlog", "Backlog", List(24) { "b$it" }, 3L),
+                ),
+                onToggle = { _, _ -> true },
+                onCreate = { com.overclocked.launcher.ui.components.AddToPlaylistCreateResult.Failed },
+                onDismiss = {},
+                previewSettled = true,
+                previewFocus = "create",
+                previewDraft = "Night drives",
+                previewHome = home,
+            )
+        }
+    }
+
     @Test fun lockDefault() = shootLock("polish-lock-default")
     @Test fun lockExpanded() = shootLock(
         "polish-lock-expanded",
