@@ -222,8 +222,9 @@ class LauncherOverlayHost(context: Context) : OverlayHost {
         val batteryDisplay by repo.batteryDisplay.collectAsState(
             initial = BatteryDisplayMode.ICON_AND_PERCENT
         )
+        val clock24Hour by repo.clock24Hour.collectAsState(initial = false)
         StatusBarContent(
-            use24Hour = false,
+            use24Hour = clock24Hour,
             batteryDisplay = batteryDisplay,
             modifier = modifier,
             batteryAccent = accent,

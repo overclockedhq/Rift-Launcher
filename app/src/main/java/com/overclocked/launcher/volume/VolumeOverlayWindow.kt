@@ -38,9 +38,9 @@ import kotlinx.coroutines.launch
 internal class VolumeOverlayWindow(private val service: VolumeAccessibilityService) :
     LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
 
-    private val registry = LifecycleRegistry(this)
-    private val saved = SavedStateRegistryController.create(this)
-    private val vms = ViewModelStore()
+    private var registry = LifecycleRegistry(this)
+    private var saved = SavedStateRegistryController.create(this)
+    private var vms = ViewModelStore()
     override val lifecycle: Lifecycle get() = registry
     override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
     override val viewModelStore: ViewModelStore get() = vms
@@ -94,6 +94,7 @@ internal class VolumeOverlayWindow(private val service: VolumeAccessibilityServi
             compose = null
         }
         attached = false
+        VolumeSession.setWindowAttached(false)
         runCatching {
             if (registry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
@@ -115,6 +116,14 @@ internal class VolumeOverlayWindow(private val service: VolumeAccessibilityServi
     }
 
     private fun attachInner() {
+        if (registry.currentState == Lifecycle.State.DESTROYED) {
+            // A failed attach used to destroy the registry for good, so every
+            // later show() threw and the panel never appeared again.
+            registry = LifecycleRegistry(this)
+            saved = SavedStateRegistryController.create(this)
+            vms = ViewModelStore()
+            lifecycleStarted = false
+        }
         if (!lifecycleStarted) {
             saved.performAttach()
             saved.performRestore(null)
@@ -155,13 +164,16 @@ internal class VolumeOverlayWindow(private val service: VolumeAccessibilityServi
         val lp = layoutParams(VolumeSession.state.value.expanded, blur)
         val ok = runCatching { wm.addView(holder, lp) }.isSuccess
         if (!ok) {
-            registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+            Log.w(VolumeAudio.TAG, "overlay window addView failed; in-app fallback will show")
+            compose = null
+            VolumeSession.setWindowAttached(false)
             return
         }
         applyWindowBlur(holder, blur, lp)
         root = holder
         params = lp
         attached = true
+        VolumeSession.setWindowAttached(true)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
     }
