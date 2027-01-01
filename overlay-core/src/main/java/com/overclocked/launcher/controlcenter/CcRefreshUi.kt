@@ -113,7 +113,7 @@ internal fun RefreshHeader(
         )
         Spacer(Modifier.weight(1f))
         if (LocalCcShowStatusPill.current) {
-            RefreshStatusRow()
+            OverlayRuntime.host().StatusBar(accent, Modifier)
         }
         if (!ui.config.hidden(CcSection.OVERLAY_TOGGLE)) {
             RefreshOvl(ui.config.overlayOn, accent, edit, onOverlayToggle)
@@ -149,34 +149,6 @@ internal fun RefreshSettingsButton(accent: Color) {
         contentAlignment = Alignment.Center,
     ) {
         CcIcon(CcIcons.Sliders, if (open) accent else Color(0xFFD9D7DF), 26.dp)
-    }
-}
-
-@Composable
-private fun RefreshStatusRow() {
-    val context = LocalContext.current
-    var clock by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        while (true) {
-            clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
-            delay(15_000)
-        }
-    }
-    val wifi = remember {
-        runCatching {
-            val wm = context.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-            wm?.isWifiEnabled == true
-        }.getOrDefault(false)
-    }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
-            listOf(6, 9, 12, 15).forEachIndexed { i, h ->
-                Box(Modifier.width(3.dp).height(h.dp).background(if (wifi || i < 3) CcInkRefresh else CcMutedRefresh, RoundedCornerShape(1.dp)))
-            }
-        }
-        Text(clock, style = riftTitle(18f, 500, CcInkRefresh))
-        CcIcon(CcIcons.Wifi, if (wifi) CcInkRefresh else CcMutedRefresh, 18.dp)
-        CcIcon(CcIcons.Bluetooth, CcMutedRefresh, 18.dp)
     }
 }
 

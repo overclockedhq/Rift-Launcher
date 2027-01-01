@@ -32,6 +32,7 @@ fun VolumeOverlayHost() {
     val enabled by VolumePrefs.enabledFlow(context).collectAsState()
     val promptTick by VolumePrefs.promptRequestFlow(context).collectAsState()
     val state by VolumeSession.state.collectAsState()
+    val windowAttached by VolumeSession.windowAttached.collectAsState()
     var showPrompt by remember { mutableStateOf(VolumePrefs.shouldShowFirstRunPrompt(context)) }
     var seenPromptTick by remember { mutableIntStateOf(promptTick) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -68,8 +69,11 @@ fun VolumeOverlayHost() {
     }
 
     Box(Modifier.fillMaxSize()) {
-        val serviceOn = VolumeAccessibilityService.isEnabled(context)
-        if (enabled && !serviceOn && (state.visible || state.hiding)) {
+        // Fallback whenever the accessibility window is not actually attached
+        // (service off, not yet bound, or attach failed) — previously a
+        // service that was enabled in Settings but dead suppressed this too,
+        // so the panel rendered nowhere.
+        if (enabled && !windowAttached && (state.visible || state.hiding)) {
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                 val density = androidx.compose.ui.platform.LocalDensity.current
                 val panelScale = overlayPanelScale(constraints.maxWidth, constraints.maxHeight, uiScale)

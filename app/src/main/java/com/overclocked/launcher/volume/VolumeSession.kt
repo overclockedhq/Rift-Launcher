@@ -60,6 +60,14 @@ internal object VolumeSession {
     private val _state = MutableStateFlow(VolumeUiState())
     val state: StateFlow<VolumeUiState> = _state.asStateFlow()
 
+    /** True only while the accessibility overlay window is actually attached. */
+    private val _windowAttached = MutableStateFlow(false)
+    val windowAttached: StateFlow<Boolean> = _windowAttached.asStateFlow()
+
+    fun setWindowAttached(attached: Boolean) {
+        _windowAttached.value = attached
+    }
+
     @Volatile private var audio: VolumeAudio? = null
     @Volatile private var app: Context? = null
     @Volatile var host: Host = Host.NONE
