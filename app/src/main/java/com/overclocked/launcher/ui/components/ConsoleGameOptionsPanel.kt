@@ -1,6 +1,5 @@
 package com.overclocked.launcher.ui.components
 
-import android.graphics.Bitmap
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
@@ -57,8 +56,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
@@ -408,7 +405,6 @@ private fun ConsoleGameOptionsBody(
     val coverPose = if (closing) coverClose(closeT, reduce) else coverEnter(openT, reduce, settled)
     val glowA = if (reduce || settled) 1f else timed(openT, 160f, 700f, CssEase)
     val sheenT = if (reduce || settled) 1f else timed(openT, 380f, 900f, SheenEase)
-    val blurred = remember(art) { art?.let { softBlur(it) } }
 
     BoxWithConstraints(
         Modifier
@@ -470,25 +466,6 @@ private fun ConsoleGameOptionsBody(
                     .background(PanelBg)
                     .graphicsLayer { alpha = artA },
             ) {
-                if (blurred != null) {
-                    Image(
-                        blurred,
-                        null,
-                        Modifier.fillMaxSize().graphicsLayer { alpha = if (art == null) 0.15f else 0.72f },
-                        contentScale = ContentScale.Crop,
-                    )
-                }
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            0f to Color(0x8C121116),
-                            0.38f to Color(0x1F121116),
-                            0.68f to Color(0x59121116),
-                            0.94f to Color(0xF5121116),
-                            1f to PanelBg,
-                        ),
-                    ),
-                )
                 Row(
                     Modifier.fillMaxWidth().padding(start = dp(48f), end = dp(48f), top = dp(44f)),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1206,13 +1183,6 @@ private fun agoLabel(epochMs: Long): String {
 }
 
 private fun Float.spUnit() = androidx.compose.ui.unit.TextUnit(this, androidx.compose.ui.unit.TextUnitType.Sp)
-
-private fun softBlur(src: ImageBitmap): ImageBitmap {
-    val bmp = src.asAndroidBitmap()
-    val small = Bitmap.createScaledBitmap(bmp, 42, 64, true)
-    val out = Bitmap.createScaledBitmap(small, 210, 320, true)
-    return out.asImageBitmap()
-}
 
 private object SallyIcons {
     private fun stroke(name: String, vararg paths: String, fill: String? = null): ImageVector {

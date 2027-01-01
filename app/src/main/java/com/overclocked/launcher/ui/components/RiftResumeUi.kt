@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -603,7 +604,11 @@ fun RunningIndicator(
         Canvas(
             Modifier
                 .align(Alignment.Center)
-                .size(
+                // requiredSize ignores the parent's max constraints so the
+                // padded canvas can overflow. A plain size() was coerced
+                // back to the tile, then origin pad shifted the cracks
+                // down and to the right of the art.
+                .requiredSize(
                     with(density) { (w + pad * 2f).toDp() },
                     with(density) { (h + pad * 2f).toDp() },
                 ),

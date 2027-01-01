@@ -307,6 +307,7 @@ internal fun LauncherUi.HomeOverlays() {
                         homeSheetAddWidget = homeSheetAddWidget,
                         onLaunchGame = { launchGame(it) },
                         onOpenGameDetails = { game ->
+                            overlayUi.xMenuTarget = null
                             homeDetailRequest = game
                             screen = Screen.LIBRARY
                         },
@@ -430,6 +431,7 @@ internal fun LauncherUi.HomeOverlays() {
                 onCheckUpdates = { checkUpdatesFromWidget() },
                 onLaunchGame = { launchGame(it) },
                 onOpenGameDetails = { game ->
+                    overlayUi.xMenuTarget = null
                     homeDetailRequest = game
                     screen = Screen.LIBRARY
                 },

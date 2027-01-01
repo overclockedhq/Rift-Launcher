@@ -140,6 +140,7 @@ fun WidgetPickerRedesign(
     previewScreen: String = "picker",
     previewAnimate: Boolean = true,
     embedded: Boolean = false,
+    previewSelectedId: String? = null,
 ) {
     val reduce = LocalReduceEffects.current || !previewAnimate
     val accent = LocalAccentColor.current
@@ -172,7 +173,7 @@ fun WidgetPickerRedesign(
         PickerKitEntry("free-week", "Free this week", "Free-to-keep PC games from Overclocked Weekly x FreeGG.", "Free PC games", "Games", 6, 2, widgets.any { it.type.name == "FREE_THIS_WEEK" }),
     )
     var cat by remember { mutableIntStateOf(0) }
-    var sel by remember { mutableStateOf(catalog.first().id) }
+    var sel by remember { mutableStateOf(previewSelectedId ?: catalog.first().id) }
     var cols by remember { mutableIntStateOf(4) }
     var rows by remember { mutableIntStateOf(2) }
     var ghostCol by remember { mutableIntStateOf(0) }
@@ -330,7 +331,7 @@ fun WidgetPickerRedesign(
             if (screen == "home" || screen == "adding" || previewScreen == "dropped") {
                 HomeDropPreview(
                     games, jumpBackInGame, gameArtwork, gameHeroArtwork, widgets,
-                    drop.value, entry.name, cols, rows, ghostCol, ghostRow,
+                    drop.value, entry, cols, rows, ghostCol, ghostRow,
                 )
             }
             if (screen != "home" && previewScreen != "dropped") {
@@ -603,11 +604,7 @@ private fun PickerHomePreview(
                 tileMod(ghostCol, ghostRow, cols, rows)
                     .border(canvasPx(3f), LocalAccentColor.current, RoundedCornerShape(canvasPx(14f))),
             ) {
-                when (entry.id) {
-                    "clock" -> KitClockFace(cols, rows, "23:35", null, "Wednesday", "December 30, 2026")
-                    "thermals" -> KitTempsFace(cols, rows, "51", "48", "28", "52", "Normal", 0.5f, 0.4f, 0.3f, 0.5f)
-                    else -> KitClockFace(cols, rows, "23:35", null, "Wednesday", "December 30, 2026")
-                }
+                PickerGhostFace(entry.id, cols, rows, games, jump, art, hero)
                 if (resizing) {
                     Box(
                         Modifier.align(Alignment.BottomEnd).padding(canvasPx(7f)).size(canvasPx(41f))
@@ -633,7 +630,7 @@ private fun HomeDropPreview(
     hero: Map<String, String>,
     widgets: List<HomeWidget>,
     t: Float,
-    name: String,
+    entry: PickerKitEntry,
     cols: Int,
     rows: Int,
     ghostCol: Int,
@@ -650,7 +647,7 @@ private fun HomeDropPreview(
             Box(Modifier.fillMaxSize()) {
                 PickerHomePreview(
                     games, jump, art, hero, widgets,
-                    PickerKitEntry("clock", name, "", "", "Device", cols, rows, false),
+                    entry,
                     cols, rows, ghostCol, ghostRow, false,
                 )
             }
@@ -668,7 +665,7 @@ private fun HomeDropPreview(
                     .border(canvasPx(3f), HomeKit.Accent, RoundedCornerShape(canvasPx(14f)))
                     .homeKitSurface(),
             ) {
-                KitClockFace(cols, rows, "23:35", null, "Wednesday", "December 30, 2026")
+                PickerGhostFace(entry.id, cols, rows, games, jump, art, hero)
             }
         }
     }
@@ -754,5 +751,57 @@ private fun WallpaperStrip(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PickerGhostFace(
+    id: String,
+    cols: Int,
+    rows: Int,
+    games: List<GameEntry>,
+    jump: GameEntry?,
+    art: Map<String, String>,
+    hero: Map<String, String>,
+) {
+    val context = LocalContext.current
+    val game = jump ?: games.firstOrNull()
+    val gameArt = game?.let { rememberArtworkBitmap(context, hero[it.id] ?: art[it.id], 320) }
+    val cover0 = games.getOrNull(0)?.let { rememberArtworkBitmap(context, art[it.id], 160) }
+    val cover1 = games.getOrNull(1)?.let { rememberArtworkBitmap(context, art[it.id], 160) }
+    val cover2 = games.getOrNull(2)?.let { rememberArtworkBitmap(context, art[it.id], 160) }
+    val cover3 = games.getOrNull(3)?.let { rememberArtworkBitmap(context, art[it.id], 160) }
+    val covers = listOf(cover0, cover1, cover2, cover3)
+    val shelf = games.take(4).mapIndexed { i, g -> g.title to covers[i] }
+    when (id) {
+        "clock" -> KitClockFace(cols, rows, "23:35", null, "Wednesday", "December 30, 2026")
+        "jump" -> KitJumpFace(
+            cols, rows, jump?.title ?: "Moonlight", "Android game", false, gameArt,
+            games.take(4).mapIndexed { i, g -> Triple(g.title, g.system.label, covers[i]) },
+            "Resume",
+        )
+        "favorites" -> KitShelfFace("Favorites", null, shelf, cols, rows, 4)
+        "playtime" -> KitListFace("Most played", null, games.take(3).map { Triple(it.title, it.system.label, "") }, cols, rows)
+        "cluster-tune" -> KitDriveFace(cols, rows, "Balanced")
+        "hero" -> KitHeroFace(cols, rows, game?.title ?: "Hero", game?.system?.label ?: "Steam / PC", "", gameArt)
+        "game" -> KitGameFace(cols, rows, game?.title ?: "Game", game?.system?.label ?: "", "", gameArt)
+        "app" -> KitAppFace(cols, rows, "App", "Android", null)
+        "photo" -> KitPhotoFace(null, "Photo", rows >= 2)
+        "games" -> KitGamesFace(cols, rows, games.size.coerceAtLeast(1), covers)
+        "storage-stat" -> KitStorageStatFace(cols, rows, "64", "128", 0.5f)
+        "storage" -> KitListFace("Storage", null, listOf(Triple("Internal", "64 GB free", ""), Triple("SD card", "Not inserted", "")), cols, rows)
+        "battery-forecast" -> KitBatteryFace(cols, rows, 75, "~8h left", false)
+        "today" -> KitTodayFace(cols, rows, "1h 12m", "2h", 0.6f)
+        "updates" -> KitUpdatesFace(cols, rows, 2, listOf(KitUpdateItem("Rift", "Update ready"), KitUpdateItem("Eden", "Up to date")))
+        "thermals" -> KitTempsFace(cols, rows, "51", "48", "28", "52", "Normal", 0.5f, 0.4f, 0.3f, 0.5f)
+        "quick-toggles" -> KitTogglesFace(cols, rows, listOf("Wi-Fi" to true, "Bluetooth" to false, "Fan" to true, "Performance" to true))
+        "captures" -> KitPhotoFace(null, "Recent captures", true)
+        "ach-points" -> KitPointsFace(cols, rows, "1,240", "860")
+        "ach-game" -> KitAchievementsFace(cols, rows, game?.title ?: "Achievements", "12 / 40", 0.3f, gameArt)
+        "ra-next" -> KitListFace("Next unlock", null, listOf(Triple("First boss", "Hades", "80%"), Triple("Collector", "Celeste", "60%")), cols, rows)
+        "up-next" -> KitShelfFace("Up next", null, shelf, cols, rows, 4)
+        "pick-for-me" -> KitPickFace(cols, rows, game?.title ?: "Pick for me", game?.system?.label ?: "", gameArt)
+        "free-week" -> KitShelfFace("Free this week", null, listOf("Free game" to null, "Weekly pick" to null), cols, rows, 2)
+        else -> KitListFace(id, null, emptyList(), cols, rows)
     }
 }

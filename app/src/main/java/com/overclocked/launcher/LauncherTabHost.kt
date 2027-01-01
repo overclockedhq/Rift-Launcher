@@ -388,6 +388,7 @@ internal fun LauncherUi.LauncherTabHost(targetScreen: Screen, screenStateHolder:
                                 jumpBackInGame = jumpBackInGame,
                                 jumpBackInRanked = jumpBackInRanked,
                                 onOpenGameDetails = { game ->
+                                    overlayUi.xMenuTarget = null
                                     homeDetailRequest = game
                                     screen = Screen.LIBRARY
                                 },

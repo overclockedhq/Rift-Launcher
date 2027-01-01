@@ -324,11 +324,10 @@ fun DriveModeCardBody(
     val tiny = effectiveSize.heightDp <= 90f
     val ready = ui.status is ClusterTune.Status.Ready
     val hasInnerButtons = ready || ui.showInstallAction || ui.showOpenAction
-    val glassKit = com.overclocked.launcher.ui.theme.isGlassTheme()
-    val cardIsPrimary = glassKit || !hasInnerButtons
+    val cardIsPrimary = !hasInnerButtons
     androidx.compose.runtime.SideEffect {
         if (focusRequester == null) {
-            innerControlsReporter(!glassKit && hasInnerButtons && (ready || (ui.showInstallAction && ui.showOpenAction)))
+            innerControlsReporter(hasInnerButtons && (ready || (ui.showInstallAction && ui.showOpenAction)))
         }
     }
     val cardRequester = focusRequester ?: if (cardIsPrimary) primaryFocusRequester else null
@@ -397,10 +396,15 @@ fun DriveModeCardBody(
                     .then(Modifier.foundationCombinedClickable(onClick = {}, onLongClick = onLongPress)),
             ) {
                 Box(Modifier.fillMaxSize().homeKitSurface()) {
-                    KitDriveFace(
-                        (effectiveSize.widthFraction * 12f).toInt().coerceAtLeast(1),
-                        (effectiveSize.heightDp / 96f).toInt().coerceAtLeast(1),
-                        ui.currentMode?.label ?: "Balanced",
+                    GlassDriveModeControls(
+                        ui = ui,
+                        compact = compact || small,
+                        ready = ready,
+                        homeEditing = homeEditing,
+                        focusRequester = focusRequester,
+                        primaryFocusRequester = primaryFocusRequester,
+                        primaryFocusReporter = primaryFocusReporter,
+                        onFocused = onFocused,
                     )
                 }
             }
@@ -588,6 +592,116 @@ fun DriveModeCardBody(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassDriveModeControls(
+    ui: DriveModeUi,
+    compact: Boolean,
+    ready: Boolean,
+    homeEditing: Boolean,
+    focusRequester: androidx.compose.ui.focus.FocusRequester?,
+    primaryFocusRequester: androidx.compose.ui.focus.FocusRequester?,
+    primaryFocusReporter: (Boolean) -> Unit,
+    onFocused: () -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = if (compact) 8.dp else 12.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        if (!compact) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("CLUSTER TUNE", style = kitSans(13f, 600, HomeKit.MutedLabel), modifier = Modifier.weight(1f), maxLines = 1)
+                Text(
+                    ui.currentMode?.let { "${it.label} active" } ?: if (ready) "Custom tuning" else "Unavailable",
+                    style = kitSans(14f, 600, if (ready) accent else HomeKit.Muted),
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ClusterTune.DriveMode.entries.forEachIndexed { index, mode ->
+                val selected = mode == ui.currentMode
+                val isPrimaryStop = ready && index == 0 && focusRequester == null
+                var focused by remember { mutableStateOf(false) }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(if (compact) 36.dp else 44.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (selected) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
+                        .border(
+                            1.5.dp,
+                            if (selected) accent else Color.White.copy(alpha = 0.14f),
+                            RoundedCornerShape(999.dp),
+                        )
+                        .focusProperties { canFocus = ready && !homeEditing }
+                        .then(
+                            if (isPrimaryStop && primaryFocusRequester != null) {
+                                Modifier.focusRequester(primaryFocusRequester)
+                            } else Modifier
+                        )
+                        .onFocusChanged {
+                            focused = it.isFocused
+                            if (isPrimaryStop) primaryFocusReporter(it.isFocused)
+                            if (it.isFocused) onFocused()
+                        }
+                        .focusOutline(999.dp, focused = focused)
+                        .clickable(enabled = ready && !homeEditing) {
+                            if (!ui.applying) ui.onApply(mode)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        mode.label,
+                        style = sans(if (compact) 15f else 18f, 700, if (selected) Color.White else Color(0xFFD1CFD7)),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        if (!ready && (ui.showInstallAction || ui.showOpenAction)) {
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (ui.showInstallAction) {
+                    val isPrimaryAction = focusRequester == null
+                    Text(
+                        "Install ClusterTune",
+                        style = sans(14f, 700, accent),
+                        modifier = Modifier
+                            .focusProperties { canFocus = !homeEditing }
+                            .then(if (isPrimaryAction && primaryFocusRequester != null) Modifier.focusRequester(primaryFocusRequester) else Modifier)
+                            .onFocusChanged {
+                                if (isPrimaryAction) primaryFocusReporter(it.isFocused)
+                                if (it.isFocused) onFocused()
+                            }
+                            .focusOutline()
+                            .clickable(enabled = !homeEditing) { ui.onInstallClusterTune() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
+                if (ui.showOpenAction) {
+                    val isPrimaryAction = !ui.showInstallAction && focusRequester == null
+                    Text(
+                        "Open ClusterTune",
+                        style = sans(14f, 700, accent),
+                        modifier = Modifier
+                            .focusProperties { canFocus = !homeEditing }
+                            .then(if (isPrimaryAction && primaryFocusRequester != null) Modifier.focusRequester(primaryFocusRequester) else Modifier)
+                            .onFocusChanged {
+                                if (isPrimaryAction) primaryFocusReporter(it.isFocused)
+                                if (it.isFocused) onFocused()
+                            }
+                            .focusOutline()
+                            .clickable(enabled = !homeEditing) { ui.onOpenClusterTune() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
                 }
             }
         }

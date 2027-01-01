@@ -1176,6 +1176,7 @@ private fun GridAppTile(
                     focused = focused,
                     seed = app.packageName,
                     packageName = app.packageName,
+                    cornerRadiusPx = with(androidx.compose.ui.platform.LocalDensity.current) { iconRadius.toPx() },
                 )
                 if (focused) {
                     ResumeChip(Modifier.size(iconSize), compact = true)

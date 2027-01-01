@@ -2,6 +2,7 @@ package com.overclocked.launcher.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -178,6 +179,7 @@ fun KitJumpFace(
                                                 .width(canvasPx(if (cols == 8) 36f else 64f))
                                                 .height(canvasPx(if (cols == 8) 52f else 88f))
                                                 .clip(RoundedCornerShape(canvasPx(4f))),
+                                            crop = false,
                                         )
                                         Column {
                                             Text(name, style = kitSans(if (cols == 8) 17f else 20f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -486,66 +488,24 @@ fun KitDriveFace(cols: Int, rows: Int, mode: String, onPick: (String) -> Unit = 
     val modes = listOf("Chill", "Balanced", "Sport", "Beast")
     val accent = LocalAccentColor.current
     Column(Modifier.fillMaxSize().then(kitPad(cols, rows)), verticalArrangement = Arrangement.Center) {
-        when (step) {
-            0 -> if (cols == 1) {
-                KitLabel("Mode")
-                Text(mode, style = kitTitle(20f, 500, accent))
-            } else {
-                KitHead("Cluster Tune")
-                Spacer(Modifier.height(canvasPx(8f)))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(canvasPx(8f))) {
-                    modes.chunked(2).forEach { pair ->
-                        Row(Modifier.weight(1f).fillMaxWidth()) {
-                            pair.forEach { m ->
-                                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(m, style = kitSans(18f, 500, if (m == mode) accent else HomeKit.MutedLabel))
-                                        Box(Modifier.width(canvasPx(48f)).height(canvasPx(2f)).background(if (m == mode) accent else Color.Transparent))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            1 -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(8f))) {
-                modes.forEach { m ->
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(m, style = kitSans(19f, 500, if (m == mode) accent else HomeKit.MutedLabel), maxLines = 1)
-                        Spacer(Modifier.height(canvasPx(8f)))
-                        Box(Modifier.fillMaxWidth(0.6f).height(canvasPx(3f)).background(if (m == mode) accent else Color.Transparent))
-                    }
-                }
-            }
-            2 -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                KitLabel("Cluster Tune")
-                Spacer(Modifier.width(canvasPx(16f)))
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(canvasPx(8f))) {
-                    modes.forEach { m ->
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(m, style = kitSans(19f, 500, if (m == mode) accent else HomeKit.MutedLabel), maxLines = 1)
-                            Spacer(Modifier.height(canvasPx(8f)))
-                            Box(Modifier.fillMaxWidth(0.6f).height(canvasPx(3f)).background(if (m == mode) accent else Color.Transparent))
-                        }
-                    }
-                }
-            }
-            else -> {
-                KitHead("Cluster Tune", "Everyday gaming")
-                Spacer(Modifier.height(canvasPx(16f)))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(mode, style = kitTitle(40f))
-                    Text("Open ClusterTune", style = kitSans(17f, 500, Color(0xFFD1CFD7)))
-                }
-                Spacer(Modifier.height(canvasPx(16f)))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(8f))) {
-                    modes.forEach { m ->
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(m, style = kitSans(19f, 500, if (m == mode) accent else HomeKit.MutedLabel))
-                            Spacer(Modifier.height(canvasPx(8f)))
-                            Box(Modifier.fillMaxWidth(0.6f).height(canvasPx(3f)).background(if (m == mode) accent else Color.Transparent))
-                        }
-                    }
+        if (step != 0 || cols > 1) {
+            KitHead("Cluster Tune", if (step >= 2) mode else null)
+            Spacer(Modifier.height(canvasPx(if (step >= 2) 16f else 8f)))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(8f))) {
+            modes.forEach { m ->
+                val selected = m == mode
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(canvasPx(if (step >= 2) 52f else 40f))
+                        .clip(RoundedCornerShape(canvasPx(999f)))
+                        .background(if (selected) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, if (selected) accent else Color.White.copy(alpha = 0.14f), RoundedCornerShape(canvasPx(999f)))
+                        .clickable { onPick(m) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(m, style = kitSans(if (step >= 2) 22f else 18f, 700, if (selected) Color.White else HomeKit.MutedLabel), maxLines = 1)
                 }
             }
         }
