@@ -85,6 +85,10 @@ class SallyLockScreenRenderTest {
         focus: LockFocus = LockFocus(LockFocusKind.UNLOCK),
         unlock: Float = 0f,
         access: Boolean = true,
+        previewUnlockMs: Float = -1f,
+        previewElapsedMs: Float = -1f,
+        previewTickMs: Float = -1f,
+        motion: Boolean = false,
     ) {
         paparazzi.snapshot(name) {
             val loader = SallyLockScreenRenderTest::class.java.classLoader
@@ -133,11 +137,14 @@ class SallyLockScreenRenderTest {
                         previewBackground = wall?.let { BitmapPainter(it.asImageBitmap()) },
                         previewHome = if (unlock > 0f) home?.let { BitmapPainter(it.asImageBitmap()) } else null,
                         unlocking = unlock > 0f,
-                        reducedMotion = true,
-                        settled = true,
+                        reducedMotion = !motion,
+                        settled = !motion && previewElapsedMs < 0f,
                         focus = focus,
                         expandedPackage = expanded,
                         unlockProgress = unlock,
+                        previewUnlockMs = previewUnlockMs,
+                        previewElapsedMs = previewElapsedMs,
+                        previewTickMs = previewTickMs,
                     )
                 }
             }
@@ -154,4 +161,11 @@ class SallyLockScreenRenderTest {
     @Test fun empty() = shoot("lock-04-empty-832", empty = true)
     @Test fun midUnlock() = shoot("lock-05-mid-unlock-832", unlock = 0.55f)
     @Test fun signedOut() = shoot("lock-06-signed-out-832", signedIn = false)
+
+    @Test fun wake0200() = shoot("lock-wake-0200", motion = true, previewElapsedMs = 200f)
+    @Test fun wake0400() = shoot("lock-wake-0400", motion = true, previewElapsedMs = 400f)
+    @Test fun wake0700() = shoot("lock-wake-0700", motion = true, previewElapsedMs = 700f)
+    @Test fun wake1000() = shoot("lock-wake-1000", motion = true, previewElapsedMs = 1000f)
+    @Test fun unlock0250() = shoot("lock-unlock-0250", motion = true, previewElapsedMs = 2000f, previewUnlockMs = 250f, unlock = 1f)
+    @Test fun tick0210() = shoot("lock-tick-0210", motion = true, previewElapsedMs = 2000f, previewTickMs = 210f)
 }

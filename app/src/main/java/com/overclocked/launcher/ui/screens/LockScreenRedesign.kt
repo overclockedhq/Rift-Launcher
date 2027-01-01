@@ -7,6 +7,7 @@ import android.graphics.drawable.Drawable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -64,8 +66,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -88,6 +92,7 @@ import kotlinx.coroutines.delay
 
 internal val LockEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 internal val LockUnlockEase = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+internal val LockEaseInOut = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
 internal val LockBg = Color(0xFF121116)
 internal val LockText = Color(0xFFF2F1F5)
 internal val LockMuted = Color(0xFF8F8D99)
@@ -170,6 +175,9 @@ internal fun BoxScope.LockScreenRedesign(
     previewBackground: androidx.compose.ui.graphics.painter.Painter? = null,
     previewHome: androidx.compose.ui.graphics.painter.Painter? = null,
     unlockProgress: Float = if (unlocking) 1f else 0f,
+    previewElapsedMs: Float = -1f,
+    previewUnlockMs: Float = -1f,
+    previewTickMs: Float = -1f,
 ) {
     val accent = LocalAccentColor.current
     val density = LocalDensity.current
@@ -179,43 +187,44 @@ internal fun BoxScope.LockScreenRedesign(
         visibleLockNotifications(groups, expandedPackage, showAll, policyHide)
     }
     val signedIn = nexus.signedIn
-    var wake by remember { mutableStateOf(if (settled || reducedMotion) 1f else 0f) }
-    LaunchedEffect(settled, reducedMotion) {
-        if (settled) {
-            wake = 1f
-        } else if (reducedMotion) {
-            wake = 0f
-            delay(16)
-            wake = 1f
+    var wakeElapsed by remember { mutableStateOf(if (settled) 2000f else 0f) }
+    LaunchedEffect(settled, reducedMotion, previewElapsedMs) {
+        if (previewElapsedMs >= 0f) {
+            wakeElapsed = previewElapsedMs
+        } else if (settled) {
+            wakeElapsed = 2000f
         } else {
-            wake = 0f
-            delay(16)
-            wake = 1f
+            wakeElapsed = 0f
+            val start = android.os.SystemClock.uptimeMillis()
+            val limit = if (reducedMotion) 180f else 1400f
+            while (wakeElapsed < limit) {
+                delay(16)
+                wakeElapsed = (android.os.SystemClock.uptimeMillis() - start).toFloat()
+            }
+            wakeElapsed = limit
         }
     }
-    val wakeMs = if (reducedMotion) 150 else 1000
-    val wakeT by animateFloatAsState(
-        targetValue = wake,
-        animationSpec = tween(wakeMs, easing = LockEase),
-        label = "wake",
-    )
+    val wakeT = wakeElapsed
+    val unlockTarget = unlockProgress.coerceIn(0f, 1f)
     val unlockT by animateFloatAsState(
-        targetValue = unlockProgress.coerceIn(0f, 1f),
-        animationSpec = tween(if (reducedMotion) 160 else 520, easing = LockUnlockEase),
+        targetValue = if (previewUnlockMs >= 0f) LockUnlockEase.transform((previewUnlockMs / 520f).coerceIn(0f, 1f)) else unlockTarget,
+        animationSpec = if (settled || previewUnlockMs >= 0f) tween(0) else tween(if (reducedMotion) 160 else 520, easing = LockUnlockEase),
         label = "unlock",
     )
     val wallUnlockT by animateFloatAsState(
-        targetValue = unlockProgress.coerceIn(0f, 1f),
-        animationSpec = tween(if (reducedMotion) 160 else 560, delayMillis = if (reducedMotion) 0 else 40, easing = LockUnlockEase),
+        targetValue = if (previewUnlockMs >= 0f) LockUnlockEase.transform(((previewUnlockMs - 40f) / 560f).coerceIn(0f, 1f)) else unlockTarget,
+        animationSpec = if (settled || previewUnlockMs >= 0f) tween(0) else tween(if (reducedMotion) 160 else 560, delayMillis = if (reducedMotion) 0 else 40, easing = LockUnlockEase),
         label = "wallUnlock",
     )
+    val barTarget = when {
+        previewUnlockMs >= 0f -> 1f + 2.6f * LockEase.transform((previewUnlockMs / 480f).coerceIn(0f, 1f))
+        unlocking || unlockProgress > 0f -> 3.6f
+        dragOffset() < 0f -> 1f + min(1f, -dragOffset() / 140f) * 1.2f
+        else -> 1f
+    }
     val barStretch by animateFloatAsState(
-        targetValue = when {
-            unlocking || unlockProgress > 0f -> 3.6f
-            dragOffset() < 0f -> 1f + min(1f, -dragOffset() / 140f) * 1.2f
-            else -> 1f
-        },
-        animationSpec = tween(if (unlocking) 480 else 200, easing = LockEase),
+        targetValue = barTarget,
+        animationSpec = if (settled || previewUnlockMs >= 0f) tween(0) else tween(if (unlocking) 480 else 200, easing = LockEase),
         label = "bar",
     )
 
@@ -223,7 +232,7 @@ internal fun BoxScope.LockScreenRedesign(
     val wallPhase by breathe.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(18_000, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(18_000, easing = LockEaseInOut), RepeatMode.Reverse),
         label = "breathe",
     )
     val orbit by breathe.animateFloat(
@@ -235,25 +244,29 @@ internal fun BoxScope.LockScreenRedesign(
     val twinkle by breathe.animateFloat(
         initialValue = 0.25f,
         targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(tween(3600, easing = LockEase), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(3600, easing = LockEaseInOut), RepeatMode.Reverse),
         label = "twinkle",
     )
     val shimmer by breathe.animateFloat(
         initialValue = 1f,
         targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(5000, easing = LockEase), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(
+            tween(5000, easing = LockEaseInOut),
+            RepeatMode.Restart,
+            initialStartOffset = StartOffset(1000),
+        ),
         label = "shimmer",
     )
     val bob by breathe.animateFloat(
         initialValue = 0f,
         targetValue = -3f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LockEase), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(1200, easing = LockEaseInOut), RepeatMode.Reverse),
         label = "bob",
     )
     val wave by breathe.animateFloat(
         initialValue = 6f,
         targetValue = 23f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LockEase), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(1200, easing = LockEaseInOut), RepeatMode.Reverse),
         label = "wave",
     )
 
@@ -333,8 +346,9 @@ internal fun BoxScope.LockScreenRedesign(
                     )
             )
 
-            val contentLift = dragOffset() + (-180f * density.density * unlockT)
-            val contentAlpha = (1f - unlockT) * if (reducedMotion) wakeT else 1f
+            val motionPx = LocalDensity.current.density
+            val contentLift = dragOffset() + (-180f * motionPx * unlockT)
+            val contentAlpha = (1f - unlockT) * if (reducedMotion) stage(wakeT, 0, 150, true) else 1f
             Box(
                 Modifier
                     .fillMaxSize()
@@ -363,6 +377,7 @@ internal fun BoxScope.LockScreenRedesign(
                     dateAppear = stage(wakeT, 60, 420, reducedMotion),
                     clockAppear = stage(wakeT, 80, 620, reducedMotion),
                     nexusAppear = stage(wakeT, 260, 460, reducedMotion),
+                    previewTickMs = previewTickMs,
                     onFocus = onFocus,
                     onOpenNexus = onOpenNexus,
                 )
@@ -395,6 +410,7 @@ internal fun BoxScope.LockScreenRedesign(
                     reducedMotion = reducedMotion,
                     wakeT = wakeT,
                     headingAppear = stage(wakeT, 160, 360, reducedMotion),
+                    density = motionPx,
                     onFocus = onFocus,
                     onOpenNotification = onOpenNotification,
                     onClearAll = onClearAll,
@@ -414,10 +430,11 @@ internal fun BoxScope.LockScreenRedesign(
                 )
             }
             if (!settled && !reducedMotion) {
+                val shadeT = LockShadeEase.transform((wakeElapsed / 500f).coerceIn(0f, 1f))
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF09080C).copy(alpha = 0.88f * (1f - wakeT)))
+                        .background(Color(0xFF09080C).copy(alpha = 0.88f * (1f - shadeT)))
                 )
             }
         }
@@ -425,11 +442,17 @@ internal fun BoxScope.LockScreenRedesign(
     }
 }
 
-private fun stage(wakeT: Float, delayMs: Int, durationMs: Int, reduced: Boolean): Float {
-    if (reduced) return wakeT
-    val start = delayMs / 1000f
-    val dur = durationMs / 1000f
-    return ((wakeT * 1f - start) / dur).coerceIn(0f, 1f)
+private val LockShadeEase = CubicBezierEasing(0f, 0f, 0.58f, 1f)
+
+private fun stage(elapsedMs: Float, delayMs: Int, durationMs: Int, reduced: Boolean): Float {
+    if (reduced) return (elapsedMs / 150f).coerceIn(0f, 1f)
+    val t = ((elapsedMs - delayMs) / durationMs.toFloat()).coerceIn(0f, 1f)
+    return LockEase.transform(t)
+}
+
+private fun motionShift(appear: Float, distance: Float, reduced: Boolean, density: Float): Float {
+    if (reduced) return 0f
+    return (1f - appear) * distance * density
 }
 
 @Composable
@@ -440,6 +463,7 @@ private fun LockStatusStrip(
     accent: Color,
     appear: Float,
 ) {
+    val density = LocalDensity.current.density
     Row(
         Modifier
             .offset(96.dp, 38.dp)
@@ -447,7 +471,7 @@ private fun LockStatusStrip(
             .height(66.dp)
             .graphicsLayer {
                 alpha = appear
-                translationY = (1f - appear) * -10f
+                translationY = (1f - appear) * -10f * density
             }
             .drawBehind {
                 drawLine(Color.White.copy(alpha = 0.13f), Offset(0f, size.height), Offset(size.width, size.height), 1f)
@@ -498,29 +522,34 @@ private fun LockLeftColumn(
     dateAppear: Float,
     clockAppear: Float,
     nexusAppear: Float,
+    previewTickMs: Float = -1f,
     onFocus: (LockFocus) -> Unit,
     onOpenNexus: () -> Unit,
 ) {
     val top = if (signedIn) 326.dp else 376.dp
+    val motionPx = LocalDensity.current.density
     Column(Modifier.offset(96.dp, top).width(716.dp)) {
         Text(
             now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")),
-            style = titleStyle(34f, 500, LockText).copy(letterSpacing = (-0.51f).sp, lineHeight = 42.sp, shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 18f)),
-            modifier = Modifier.graphicsLayer {
-                alpha = dateAppear
-                translationY = (1f - dateAppear) * 16f
-            },
+            style = titleStyle(34f, 500, LockText).copy(letterSpacing = 0.42f.sp, lineHeight = 42.sp, shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 18f)),
+            modifier = Modifier
+                .height(42.dp)
+                .offset(0.dp, 2.dp)
+                .graphicsLayer {
+                    alpha = dateAppear
+                    translationY = motionShift(dateAppear, 16f, reducedMotion, motionPx)
+                },
         )
-        Spacer(Modifier.height(8.dp))
         Row(
             verticalAlignment = Alignment.Bottom,
             modifier = Modifier
-                .offset((-8).dp, 0.dp)
+                .padding(top = 8.dp)
+                .offset((-4).dp, 0.dp)
                 .height(224.dp)
                 .graphicsLayer {
                     alpha = clockAppear
-                    translationY = (1f - clockAppear) * 28f
-                    val s = 1.045f - 0.045f * clockAppear
+                    translationY = motionShift(clockAppear, 28f, reducedMotion, motionPx)
+                    val s = if (reducedMotion) 1f else 1.045f - 0.045f * clockAppear
                     scaleX = s
                     scaleY = s
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
@@ -528,12 +557,14 @@ private fun LockLeftColumn(
         ) {
             val clock = if (clock24Hour) now.format(DateTimeFormatter.ofPattern("HH:mm"))
             else now.format(DateTimeFormatter.ofPattern("h:mm"))
-            LockClockDigits(clock, reducedMotion)
+            Box(Modifier.offset(0.dp, (-39).dp)) {
+                LockClockDigits(clock, reducedMotion, previewTickMs)
+            }
             if (!clock24Hour) {
                 Text(
                     now.format(DateTimeFormatter.ofPattern("a")),
                     style = titleStyle(36f, 500, LocalAccentColor.current),
-                    modifier = Modifier.padding(start = 22.dp, bottom = 27.dp),
+                    modifier = Modifier.padding(start = 12.dp, bottom = 18.dp),
                 )
             }
         }
@@ -557,36 +588,64 @@ private fun LockLeftColumn(
 }
 
 @Composable
-private fun LockClockDigits(clock: String, reducedMotion: Boolean) {
+private fun LockClockDigits(clock: String, reducedMotion: Boolean, previewTickMs: Float = -1f) {
     var previous by remember { mutableStateOf(clock) }
-    LaunchedEffect(clock) {
+    var tickT by remember { mutableStateOf(1f) }
+    val density = LocalDensity.current.density
+    LaunchedEffect(clock, previewTickMs) {
+        if (previewTickMs >= 0f) {
+            if (previous == clock) previous = clock.dropLast(1) + if (clock.last() == '0') '9' else (clock.last() - 1)
+            tickT = if (reducedMotion) (previewTickMs / 150f).coerceIn(0f, 1f)
+            else LockEase.transform((previewTickMs / 420f).coerceIn(0f, 1f))
+            return@LaunchedEffect
+        }
         if (clock != previous) {
-            delay(if (reducedMotion) 150 else 420)
+            tickT = 0f
+            val start = android.os.SystemClock.uptimeMillis()
+            val duration = if (reducedMotion) 150f else 420f
+            while (tickT < 1f) {
+                delay(16)
+                val raw = ((android.os.SystemClock.uptimeMillis() - start) / duration).coerceIn(0f, 1f)
+                tickT = if (reducedMotion) raw else LockEase.transform(raw)
+            }
             previous = clock
+            tickT = 1f
         }
     }
     Row {
         clock.forEachIndexed { index, ch ->
-            val changed = previous.getOrNull(index) != ch && previous.length == clock.length && !reducedMotion
+            val changed = previous.getOrNull(index) != ch && previous.length == clock.length && tickT < 1f
+            val roll = 224f * density
             Box(
                 Modifier
                     .height(224.dp)
-                    .padding(horizontal = 1.dp),
+                    .padding(horizontal = 1.dp)
+                    .then(if (changed) Modifier.clipToBounds() else Modifier),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (changed) {
                     Text(
                         previous[index].toString(),
                         style = titleStyle(236f, 500, if (ch == ':') LockText.copy(alpha = 0.72f) else LockText)
-                            .copy(letterSpacing = (-15.34f).sp, lineHeight = 224.sp),
-                        modifier = Modifier.graphicsLayer { translationY = -40f; alpha = 0.2f },
+                            .copy(letterSpacing = (-13.0f).sp, lineHeight = 236.sp),
+                        overflow = TextOverflow.Visible,
+                        modifier = Modifier.graphicsLayer {
+                            translationY = -roll * tickT
+                            alpha = 1f - tickT
+                        },
                     )
                 }
                 Text(
                     ch.toString(),
                     style = titleStyle(236f, 500, if (ch == ':') LockText.copy(alpha = 0.72f) else LockText)
-                        .copy(letterSpacing = (-15.34f).sp, lineHeight = 224.sp, shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.45f), blurRadius = 36f)),
-                    modifier = if (ch == ':') Modifier.offset(y = (-12).dp) else Modifier,
+                        .copy(letterSpacing = (-13.0f).sp, lineHeight = 236.sp, shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.45f), blurRadius = 36f)),
+                    overflow = TextOverflow.Visible,
+                    modifier = (if (ch == ':') Modifier.offset(y = (-12).dp) else Modifier).graphicsLayer {
+                        if (changed) {
+                            translationY = roll * (1f - tickT)
+                            alpha = tickT
+                        }
+                    },
                 )
             }
         }
@@ -604,13 +663,14 @@ private fun LockNexusOrbit(
     appear: Float,
     onClick: () -> Unit,
 ) {
+    val density = LocalDensity.current.density
     Box(
         Modifier
             .width(716.dp)
             .height(176.dp)
             .graphicsLayer {
                 alpha = appear
-                translationY = (1f - appear) * 18f
+                translationY = (1f - appear) * 18f * density
             }
             .background(
                 if (focused) Brush.horizontalGradient(listOf(LockCyan.copy(alpha = 0.12f), Color.Transparent))
@@ -679,9 +739,10 @@ private fun LockNexusOrbit(
                 Spacer(Modifier.height(9.dp))
                 Text(
                     if (privacy) "Private profile" else nexus.name,
-                    style = titleStyle(32f, 500, LockText).copy(letterSpacing = (-0.8f).sp),
+                    style = titleStyle(32f, 500, LockText).copy(letterSpacing = 0.05f.sp, lineHeight = 38.sp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.height(38.dp),
                 )
                 Spacer(Modifier.height(9.dp))
                 if (privacy) {
@@ -717,6 +778,7 @@ private fun LockNexusOrbit(
                         "#${nexus.rank}",
                         style = titleStyle(94f, 500, LockCyan).copy(
                             letterSpacing = (-6.5f).sp,
+                            lineHeight = 94.sp,
                             brush = Brush.horizontalGradient(
                                 0f to LockCyan,
                                 (0.40f + 0.2f * shimmer).coerceIn(0f, 1f) to LockCyan,
@@ -726,7 +788,7 @@ private fun LockNexusOrbit(
                             ),
                         ),
                     )
-                    Text("NEXUS RANK", style = monoStyle(13f, 500, Color(0xFFB9E8EF), 0.10f))
+                    Text("NEXUS RANK", style = monoStyle(13f, 500, Color(0xFFB9E8EF), 0.10f).copy(lineHeight = 18.sp), modifier = Modifier.padding(top = 7.dp))
                 }
             }
         }
@@ -747,6 +809,7 @@ private fun LockActivityRow(
     onLaunchGame: (GameEntry) -> Unit,
     onOpenNowPlaying: () -> Unit,
 ) {
+    val density = LocalDensity.current.density
     if (recentGame == null && nowPlaying == null) return
     val top = if (signedIn) 837.dp else 655.dp
     Row(
@@ -755,7 +818,7 @@ private fun LockActivityRow(
             .width(716.dp)
             .graphicsLayer {
                 alpha = appear
-                translationY = (1f - appear) * 16f
+                translationY = (1f - appear) * 16f * density
             }
             .drawBehind {
                 drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, 0f), Offset(size.width, 0f), 1f)
@@ -779,11 +842,11 @@ private fun LockActivityRow(
             ) {
                 LockStrokeIcon(LockIcon.GAME, 22.dp, LockSoft)
                 Column {
-                    Text("LAST PLAYED", style = monoStyle(13f, 500, Color(0xFFB4B1BF), 0.09f))
+                    Text("LAST PLAYED", style = monoStyle(13f, 500, Color(0xFFB4B1BF), 0.09f).copy(lineHeight = 18.sp))
                     Spacer(Modifier.height(5.dp))
                     Text(
                         if (privacy) "Hidden while locked" else recentGame.title,
-                        style = sansStyle(21f, 500, LockText),
+                        style = sansStyle(21f, 500, LockText).copy(lineHeight = 27.sp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -816,11 +879,11 @@ private fun LockActivityRow(
                     }
                 }
                 Column {
-                    Text("NOW PLAYING", style = monoStyle(13f, 500, Color(0xFFB4B1BF), 0.09f))
+                    Text("NOW PLAYING", style = monoStyle(13f, 500, Color(0xFFB4B1BF), 0.09f).copy(lineHeight = 18.sp))
                     Spacer(Modifier.height(5.dp))
                     Text(
                         if (privacy) "Hidden while locked" else nowPlaying.title,
-                        style = sansStyle(21f, 500, LockText),
+                        style = sansStyle(21f, 500, LockText).copy(lineHeight = 27.sp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -847,6 +910,7 @@ private fun LockNotificationCenter(
     reducedMotion: Boolean,
     wakeT: Float,
     headingAppear: Float,
+    density: Float,
     onFocus: (LockFocus) -> Unit,
     onOpenNotification: (PostedNotification) -> Unit,
     onClearAll: () -> Unit,
@@ -867,7 +931,7 @@ private fun LockNotificationCenter(
                 .fillMaxWidth()
                 .graphicsLayer {
                     alpha = headingAppear
-                    translationX = (1f - headingAppear) * 28f
+                    translationX = (1f - headingAppear) * 28f * density
                 }
                 .padding(bottom = 22.dp)
                 .drawBehind {
@@ -878,8 +942,12 @@ private fun LockNotificationCenter(
         ) {
             Column {
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text("Notifications", style = titleStyle(42f, 500, LockText).copy(letterSpacing = (-1.47f).sp, lineHeight = 48.sp))
-                    Text("$total", style = monoStyle(18f, 500, accent))
+                    Text(
+                        "Notifications",
+                        style = titleStyle(42f, 500, LockText).copy(letterSpacing = (-1.47f).sp, lineHeight = 48.sp),
+                        modifier = Modifier.height(48.dp),
+                    )
+                    Text("$total", style = monoStyle(18f, 500, accent), modifier = Modifier.padding(bottom = 6.dp))
                 }
                 if (lockWidgets.isNotEmpty()) {
                     Spacer(Modifier.height(14.dp))
@@ -916,7 +984,7 @@ private fun LockNotificationCenter(
             if (total > 0 && !tabWidgets) {
                 Text(
                     "Clear all",
-                    style = sansStyle(20f, 600, accent),
+                    style = sansStyle(21f, 600, accent),
                     modifier = Modifier
                         .clickable {
                             onFocus(LockFocus(LockFocusKind.CLEAR))
@@ -927,7 +995,7 @@ private fun LockNotificationCenter(
             }
         }
         Row(
-            Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp).height(37.dp),
+            Modifier.fillMaxWidth().height(37.dp).padding(top = 14.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -978,27 +1046,38 @@ private fun LockNotificationCenter(
                 items(visible.groups, key = { it.group.packageName }) { item ->
                     val index = visible.groups.indexOf(item)
                     val appear = stage(wakeT, 240 + index * 75, 420, reducedMotion)
-                    LockGroupBlock(
-                        item = item,
-                        privacy = privacy,
-                        focusedKey = if (focus.kind == LockFocusKind.NOTE) focus.noteKey else "",
-                        expanded = expandedPackage == item.group.packageName || (showAll && item.group.notes.size > 1),
-                        compact = expandedPackage != null && !showAll,
-                        meta = appMeta[item.group.packageName],
-                        nowMs = nowMs,
-                        accent = accent,
-                        appear = appear,
-                        onFocus = onFocus,
-                        onOpenNotification = onOpenNotification,
-                        onToggleGroup = onToggleGroup,
-                    )
+                    Box(
+                        Modifier.animateItem(
+                            fadeInSpec = null,
+                            placementSpec = tween(if (reducedMotion) 0 else 320, easing = LockEase),
+                            fadeOutSpec = null,
+                        ),
+                    ) {
+                        LockGroupBlock(
+                            item = item,
+                            privacy = privacy,
+                            focusedKey = if (focus.kind == LockFocusKind.NOTE) focus.noteKey else "",
+                            expanded = expandedPackage == item.group.packageName || (showAll && item.group.notes.size > 1),
+                            compact = expandedPackage != null && !showAll,
+                            meta = appMeta[item.group.packageName],
+                            nowMs = nowMs,
+                            accent = accent,
+                            appear = appear,
+                            density = density,
+                            onFocus = onFocus,
+                            onOpenNotification = onOpenNotification,
+                            onToggleGroup = onToggleGroup,
+                        )
+                    }
                 }
             }
             if (visible.hiddenCount > 0 || showAll) {
+                val moreAppear = stage(wakeT, 570, 300, reducedMotion)
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .height(53.dp)
+                        .graphicsLayer { alpha = moreAppear }
                         .background(
                             if (focus.kind == LockFocusKind.MORE) Brush.horizontalGradient(listOf(accent.copy(alpha = 0.17f), Color.Transparent))
                             else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
@@ -1037,6 +1116,7 @@ private fun LockGroupBlock(
     nowMs: Long,
     accent: Color,
     appear: Float,
+    density: Float,
     onFocus: (LockFocus) -> Unit,
     onOpenNotification: (PostedNotification) -> Unit,
     onToggleGroup: (String) -> Unit,
@@ -1049,7 +1129,7 @@ private fun LockGroupBlock(
             .fillMaxWidth()
             .graphicsLayer {
                 alpha = appear
-                translationX = (1f - appear) * 42f
+                translationX = (1f - appear) * 42f * density
             }
             .background(
                 if (groupFocused) Brush.horizontalGradient(listOf(accent.copy(alpha = 0.21f), Color.Transparent))
@@ -1061,7 +1141,7 @@ private fun LockGroupBlock(
                     drawRect(accent, topLeft = Offset(0f, 15f), size = Size(3f, size.height - 30f))
                 }
             }
-            .padding(start = 18.dp, end = 14.dp, top = if (privacy) 23.dp else if (compact) 10.dp else 20.dp, bottom = if (privacy) 23.dp else if (compact) 10.dp else 19.dp)
+            .padding(start = 18.dp, end = 14.dp, top = if (privacy) 21.dp else if (compact) 10.dp else 19.dp, bottom = if (privacy) 26.dp else if (compact) 9.dp else 18.dp)
     ) {
         Row(
             Modifier
@@ -1082,8 +1162,8 @@ private fun LockGroupBlock(
             } else {
                 LockAppFallback(item.group.packageName, accent)
             }
-            Text((meta?.label ?: item.group.packageName).uppercase(), style = monoStyle(14f, 500, Color(0xFFD0CED8), 0.08f))
-            if (multi) Text("${item.group.notes.size}", style = monoStyle(13f, 500, accent))
+            Text((meta?.label ?: item.group.packageName).uppercase(), style = monoStyle(14f, 500, Color(0xFFD0CED8), 0.08f).copy(lineHeight = 20.sp))
+            if (multi) Text("${item.group.notes.size}", style = monoStyle(13f, 500, accent).copy(lineHeight = 20.sp))
             Spacer(Modifier.weight(1f))
             if (multi && !privacy && (expanded || item.shown.size < item.group.notes.size)) {
                 val hidden = item.group.notes.size - item.shown.size
@@ -1099,7 +1179,7 @@ private fun LockGroupBlock(
             if (index > 0) {
                 Spacer(Modifier.height(if (compact) 5.dp else 9.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(LockHair))
-                Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+                Spacer(Modifier.height(if (compact) 5.dp else 7.dp))
             }
             val key = noteKey(note)
             val active = key == focusedKey
@@ -1111,14 +1191,14 @@ private fun LockGroupBlock(
                         onFocus(LockFocus(LockFocusKind.NOTE, noteKey = key))
                         onOpenNotification(note)
                     }
-                    .padding(start = 39.dp, top = 3.dp, bottom = 3.dp),
+                    .padding(start = 39.dp, top = if (privacy) 4.dp else 3.dp, bottom = 3.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (privacy) "Notification" else note.title.ifBlank { meta?.label ?: note.packageName },
                         style = titleStyle(if (privacy) 23f else if (compact) 23f else 25f, if (privacy) 400 else 500, if (active) Color.White else if (privacy) Color(0xFFCFCCD7) else LockText)
-                            .copy(letterSpacing = (-0.35f).sp, lineHeight = if (compact || privacy) 28.sp else 31.sp),
+                            .copy(letterSpacing = (if (privacy) 0.85f else if (compact) 0.95f else 0.42f).sp, lineHeight = if (compact || privacy) 28.sp else 31.sp),
                     )
                     if (!privacy && note.text.isNotBlank()) {
                         Text(
@@ -1186,6 +1266,7 @@ private fun LockFooter(
     onFocus: (LockFocus) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val density = LocalDensity.current.density
     Row(
         Modifier
             .offset(96.dp, 962.dp)
@@ -1193,7 +1274,7 @@ private fun LockFooter(
             .height(88.dp)
             .graphicsLayer {
                 alpha = appear
-                translationY = (1f - appear) * 12f
+                translationY = (1f - appear) * 12f * density
             }
             .drawBehind {
                 drawLine(Color.White.copy(alpha = 0.13f), Offset(0f, 0f), Offset(size.width, 0f), 1f)
@@ -1413,18 +1494,26 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLockGlyph(color
     drawRoundRect(color, Offset(5f * s, 11f * s), Size(14f * s, 10f * s), androidx.compose.ui.geometry.CornerRadius(2f * s), style = stroke)
 }
 
+private val LockLineHeight = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.None,
+)
+
 private fun titleStyle(size: Float, weight: Int, color: Color) = TextStyle(
     fontFamily = RiftTitleFont, fontSize = size.sp, fontWeight = FontWeight(weight), color = color,
-    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LockLineHeight,
 )
 private fun sansStyle(size: Float, weight: Int, color: Color) = TextStyle(
     fontFamily = RiftBodyFont, fontSize = size.sp, fontWeight = FontWeight(weight), color = color,
-    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LockLineHeight,
 )
 private fun monoStyle(size: Float, weight: Int, color: Color, spacing: Float = 0f) = TextStyle(
     fontFamily = RiftMonoFont, fontSize = size.sp, fontWeight = FontWeight(weight), color = color,
     letterSpacing = (spacing * size).sp,
-    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LockLineHeight,
 )
 
 internal fun LocalDateTime.toEpochMs(): Long =

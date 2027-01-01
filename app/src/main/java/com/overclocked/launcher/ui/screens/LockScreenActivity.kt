@@ -845,6 +845,9 @@ internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
     onOpenNexus: () -> Unit = {},
     onOpenNowPlaying: () -> Unit = {},
     unlockProgress: Float = 0f,
+    previewElapsedMs: Float = -1f,
+    previewUnlockMs: Float = -1f,
+    previewTickMs: Float = -1f,
 ) {
     LockScreenRedesign(
         homeBackground = homeBackground,
@@ -909,6 +912,9 @@ internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
         previewBackground = previewBackground,
         previewHome = previewHome,
         unlockProgress = unlockProgress,
+        previewElapsedMs = previewElapsedMs,
+        previewUnlockMs = previewUnlockMs,
+        previewTickMs = previewTickMs,
     )
 }
 
