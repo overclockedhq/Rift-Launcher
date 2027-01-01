@@ -7059,7 +7059,7 @@ private fun ThermalsWidgetCard(
             }
             if (sampled != null) {
                 stats = sampled
-                ThermalsTracker.record(sampled.cpuTemp)
+                ThermalsTracker.recordSensors(sampled.cpuTemp, sampled.gpuTemp, readBatteryTempC(context))
                 peak = ThermalsTracker.peakCpuTemp
             }
             batteryTemp = readBatteryTempC(context)

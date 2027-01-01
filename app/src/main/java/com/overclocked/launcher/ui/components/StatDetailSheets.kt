@@ -145,8 +145,19 @@ fun BatteryDetailSheet(
     samples: List<BatterySample>,
     onClose: () -> Unit,
     onOpenBatterySettings: () -> Unit,
-    onOpenBatterySaverSettings: () -> Unit
+    onOpenBatterySaverSettings: () -> Unit,
+    sessions: List<com.overclocked.launcher.data.FinishedPlaySession> = emptyList(),
+    previewSettled: Boolean = false,
 ) {
+    BatteryFullView(
+        samples = samples,
+        sessions = sessions,
+        onClose = onClose,
+        onOpenBatterySettings = onOpenBatterySettings,
+        onOpenBatterySaverSettings = onOpenBatterySaverSettings,
+        previewSettled = previewSettled,
+    )
+    return
     val context = LocalContext.current
     val accent = LocalAccentColor.current
     val battery = remember { readBatteryState(context) }
@@ -560,9 +571,52 @@ fun GamesDetailSheet(
     // Per-tile artwork fit editor (v0.1.8, item 12b).
     onOpenGameArtworkFit: (GameEntry) -> Unit = {},
     gameArtworkFit: Map<String, com.overclocked.launcher.data.ArtworkFit> = emptyMap(),
-    gameHeroArtwork: Map<String, String> = emptyMap()
+    gameHeroArtwork: Map<String, String> = emptyMap(),
+    initialNav: LibraryNav = LibraryNav(),
+    initialView: LibraryViewMode = LibraryViewMode.GRID,
+    onViewChanged: (LibraryViewMode) -> Unit = {},
+    previewSettled: Boolean = false,
 ) {
     var menuGame by remember { mutableStateOf<GameEntry?>(null) }
+    GamesLibraryScreen(
+        games = games,
+        playtime = playtime,
+        emulatorLabelFor = emulatorLabelFor,
+        gameArtwork = gameArtwork,
+        gameHeroArtwork = gameHeroArtwork,
+        initialNav = initialNav,
+        initialView = initialView,
+        onViewChanged = onViewChanged,
+        onClose = onClose,
+        onLaunchGame = onLaunchGame,
+        onOpenOptions = { menuGame = it },
+        previewSettled = previewSettled,
+    )
+    menuGame?.let { game ->
+        OptionsMenuSheet(
+            title = game.title,
+            subtitle = "${game.system.label} · ${emulatorLabelFor(game)}",
+            options = gameMenuOptions(
+                game = game,
+                onPlay = { menuGame = null; onLaunchGame(game) },
+                onChangeEmulator = { menuGame = null; onChangeEmulator(game) },
+                onPin = { menuGame = null; onPinGame(game) },
+                onEmulatorInfo = { menuGame = null; onOpenEmulatorInfo(game) },
+                onOpenFile = if (game.fileUri != null) {
+                    { menuGame = null; onOpenFileLocation(game) }
+                } else null,
+                onHide = { menuGame = null; onHideGame(game) },
+                onChangeArtwork = { menuGame = null; onChangeGameArtwork(game) },
+                onScrapeArtwork = { menuGame = null; onScrapeGameArtwork(game) },
+                onBrowseArtwork = { menuGame = null; onBrowseGameArtwork(game) },
+                onArtworkFit = { menuGame = null; onOpenGameArtworkFit(game) },
+                onReportCompat = { menuGame = null; onReportCompat(game) },
+            ),
+            onDismiss = { menuGame = null }
+        )
+    }
+    return
+    var unusedMenu by remember { mutableStateOf<GameEntry?>(null) }
     // One flat list: every game from every console together, A–Z.
     val allGames = games.sortedBy { it.title.lowercase() }
     // R2 Bug 15 (Dec 20): gaming-side menu language —

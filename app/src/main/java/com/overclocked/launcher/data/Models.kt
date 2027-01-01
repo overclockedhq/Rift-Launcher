@@ -739,6 +739,19 @@ data class BatterySample(
 )
 
 /**
+ * One finished play session kept for the battery chart's session
+ * lane. Stored for the last 24 hours; exact start and end times,
+ * never reconstructed from aggregate playtime.
+ */
+@Serializable
+data class FinishedPlaySession(
+    val targetKey: String,
+    val title: String,
+    val startedEpochMs: Long,
+    val endedEpochMs: Long,
+)
+
+/**
  * One pinned item on the customizable home screen.
  * [packageName] is the app to launch; [position] is its order on the grid.
  *

@@ -134,8 +134,58 @@ fun HomeWidgetDetailSheet(
     milestoneStates: List<com.overclocked.launcher.data.Milestones.State> = emptyList(),
     onOpenFullView: () -> Unit,
     onWidgetOptions: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    gameArtwork: Map<String, String> = emptyMap(),
+    gameHeroArtwork: Map<String, String> = emptyMap(),
+    wallpaperPath: String? = null,
+    gameSessions: List<com.overclocked.launcher.data.FinishedPlaySession> = emptyList(),
+    onOpenGamesLibrary: (LibraryNav) -> Unit = { onOpenFullView() },
+    previewSettled: Boolean = false,
+    previewFocus: String? = null,
 ) {
+    val wideGames = widget.type == HomeWidgetType.STAT && widget.target == "games"
+    if (wideGames) {
+        AllGamesWidgetDetail(
+            widget = widget,
+            games = games,
+            playtime = playtime,
+            gameArtwork = gameArtwork,
+            gameHeroArtwork = gameHeroArtwork,
+            wallpaperPath = wallpaperPath,
+            onOpenFullView = onOpenGamesLibrary,
+            onWidgetOptions = onWidgetOptions,
+            onDismiss = onDismiss,
+            previewSettled = previewSettled,
+            previewFocus = previewFocus,
+        )
+        return
+    }
+    if (widget.type == HomeWidgetType.THERMALS) {
+        ThermalsWidgetDetail(
+            widget = widget,
+            wallpaperPath = wallpaperPath,
+            onOpenFullView = onOpenFullView,
+            onWidgetOptions = onWidgetOptions,
+            onDismiss = onDismiss,
+            previewSettled = previewSettled,
+            previewFocus = previewFocus,
+        )
+        return
+    }
+    if (widget.type == HomeWidgetType.BATTERY_FORECAST) {
+        BatteryWidgetDetail(
+            widget = widget,
+            samples = batterySamples,
+            sessions = gameSessions,
+            wallpaperPath = wallpaperPath,
+            onOpenFullView = onOpenFullView,
+            onWidgetOptions = onWidgetOptions,
+            onDismiss = onDismiss,
+            previewSettled = previewSettled,
+            previewFocus = previewFocus,
+        )
+        return
+    }
     // Keyed by widget id: the model builder remembers per-type
     // state, so switching widgets must restart its slot group.
     val model = androidx.compose.runtime.key(widget.id) {

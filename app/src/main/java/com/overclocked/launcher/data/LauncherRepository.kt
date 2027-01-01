@@ -229,6 +229,8 @@ class LauncherRepository(private val context: Context) {
     private val consoleDefaultEmulatorsKey = stringPreferencesKey("console_default_emulators_json")
     private val consoleDriveModesKey = stringPreferencesKey("console_drive_modes_json")
     private val batterySamplesKey = stringPreferencesKey("battery_samples_json")
+    private val finishedSessionsKey = stringPreferencesKey("finished_play_sessions_json")
+    private val allGamesLibraryViewKey = stringPreferencesKey("all_games_library_view")
     // v0.1.5 keys.
     private val dockAutoHideKey = stringPreferencesKey("dock_auto_hide")
     // v0.1.6 keys.
@@ -1883,6 +1885,39 @@ class LauncherRepository(private val context: Context) {
         if (last != null && now - last.epochMs < 10 * 60 * 1000L) return
         val updated = (current + BatterySample(now, level.coerceIn(0, 100))).takeLast(96)
         context.launcherDataStore.edit { it[batterySamplesKey] = json.encodeToString(updated) }
+    }
+
+    /** Finished game sessions from the last 24 hours, for the battery chart. */
+    val finishedPlaySessions: Flow<List<FinishedPlaySession>> = context.launcherDataStore.data.map { prefs ->
+        prefs[finishedSessionsKey]?.let {
+            runCatching { json.decodeFromString<List<FinishedPlaySession>>(it) }.getOrNull()
+        } ?: emptyList()
+    }
+
+    /** Preferred All Games library view: "grid" or "list". */
+    val allGamesLibraryView: Flow<String> = context.launcherDataStore.data.map { prefs ->
+        prefs[allGamesLibraryViewKey] ?: "grid"
+    }
+
+    suspend fun setAllGamesLibraryView(view: String) {
+        context.launcherDataStore.edit { it[allGamesLibraryViewKey] = if (view == "list") "list" else "grid" }
+    }
+
+    private suspend fun recordFinishedPlaySession(session: PlaySession, endedEpochMs: Long) {
+        if (!session.targetKey.startsWith("game:")) return
+        val title = runCatching {
+            scannedGames.first().firstOrNull { it.id == session.targetKey.removePrefix("game:") }?.title
+        }.getOrNull() ?: session.targetKey.removePrefix("game:")
+        val cutoff = endedEpochMs - 24 * 60 * 60 * 1000L
+        val current = finishedPlaySessions.first()
+            .filter { it.endedEpochMs >= cutoff }
+        val updated = (current + FinishedPlaySession(
+            targetKey = session.targetKey,
+            title = title,
+            startedEpochMs = session.startedEpochMs,
+            endedEpochMs = endedEpochMs,
+        )).filter { it.endedEpochMs >= cutoff }
+        context.launcherDataStore.edit { it[finishedSessionsKey] = json.encodeToString(updated) }
     }
 
     /** App drawer layout (v0.1.3): List / Grid / Compact. Grid is the default (v0.1.4). */
@@ -4110,6 +4145,7 @@ class LauncherRepository(private val context: Context) {
             PlaySessions.foregroundMs(usageEvents(session.startedEpochMs - 60_000, now), pkg, session.startedEpochMs, now)
         }
         val playedMs = measured ?: PlaySessions.wallClockMs(session, now)
+        runCatching { recordFinishedPlaySession(session, now) }
         val current = playtime.first().toMutableMap()
         val prevEntry = current[session.targetKey]
         val folded = PlaySessions.apply(prevEntry, playedMs, now)
