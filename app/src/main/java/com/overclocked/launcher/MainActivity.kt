@@ -673,7 +673,7 @@ class MainActivity : ComponentActivity() {
  * app, Settings, the library, the drawer) always lands on the home page
  * — never a stale screen, the drawer, or Settings.
  */
-private enum class Screen { HOME, LIBRARY, APPS, SETTINGS, ARTWORK, PLATFORMS, SOCIAL }
+internal enum class Screen { HOME, LIBRARY, APPS, SETTINGS, ARTWORK, PLATFORMS, SOCIAL }
 
 /**
  * A removal waiting on the user's confirmation (v0.1.3, item 6): the
@@ -797,7 +797,8 @@ fun LauncherApp(
         com.overclocked.launcher.data.ThemeLayoutStore.init(context)
         com.overclocked.launcher.data.RiftCustomizationStore.init(context)
     }
-    val customization by com.overclocked.launcher.data.RiftCustomizationStore.state.collectAsState()
+    val customizationState = com.overclocked.launcher.data.RiftCustomizationStore.state.collectAsState()
+    val customization by customizationState
     androidx.compose.runtime.LaunchedEffect(customization.revision, customization.titleFontPath, customization.bodyFontPath) {
         com.overclocked.launcher.data.RiftCustomizationStore.applyFonts(context, customization)
         com.overclocked.launcher.data.RiftCustomizationStore.applyColors(customization)
@@ -813,7 +814,8 @@ fun LauncherApp(
     // it through LocalResumeUi.
     val resumeUi = remember { ResumeUiState() }
     val resumeMotionReduced = rememberResumeMotionReduced()
-    val resumeOptOuts by repository.resumeOptOuts.collectAsState(initial = emptySet())
+    val resumeOptOutsState = repository.resumeOptOuts.collectAsState(initial = emptySet())
+    val resumeOptOuts by resumeOptOutsState
     LaunchedEffect(repository) {
         repository.activeSession.collect { session ->
             resumeUi.session = session
@@ -1054,7 +1056,8 @@ fun LauncherApp(
     // pill. Init loads the cached manifest + download state and
     // starts playback when the radio was left on.
     com.overclocked.launcher.data.RiftRadio.init(context)
-    val enhancedEnabled by repository.enhancedAccessEnabled.collectAsState(initial = false)
+    val enhancedEnabledState = repository.enhancedAccessEnabled.collectAsState(initial = false)
+    val enhancedEnabled by enhancedEnabledState
     LaunchedEffect(enhancedEnabled) {
         if (enhancedEnabled) EnhancedAccess.start() else EnhancedAccess.stop()
     }
@@ -1167,18 +1170,25 @@ fun LauncherApp(
     // Persisted settings.
     // v0.1.12: home styles are retired — the stored style is read
     // only by the one-time migration in the repository, never here.
-    val pinnedItems by repository.pinnedItems.collectAsState(initial = emptyList())
-    val homeWidgets by repository.homeWidgets.collectAsState(initial = emptyList())
+    val pinnedItemsState = repository.pinnedItems.collectAsState(initial = emptyList())
+    val pinnedItems by pinnedItemsState
+    val homeWidgetsState = repository.homeWidgets.collectAsState(initial = emptyList())
+    val homeWidgets by homeWidgetsState
     // 0.5.5 home pages: layout mode + pages (page 0 = original home).
-    val homeLayoutMode by repository.homeLayoutMode.collectAsState(initial = HomeLayoutMode.SCROLL_DOWN)
-    val homePages by repository.homePages.collectAsState(initial = emptyList())
-    var currentHomePage by remember { mutableStateOf(0) }
+    val homeLayoutModeState = repository.homeLayoutMode.collectAsState(initial = HomeLayoutMode.SCROLL_DOWN)
+    val homeLayoutMode by homeLayoutModeState
+    val homePagesState = repository.homePages.collectAsState(initial = emptyList())
+    val homePages by homePagesState
+    val currentHomePageState = remember { mutableStateOf(0) }
+    var currentHomePage by currentHomePageState
     // Measured home viewport in layout dp (the scaled-density dp
     // the home column is measured in). The add-widget preview and
     // the continuous canvas read this so their grid math is the
     // real home grid's, never LocalConfiguration system dp.
-    var homeViewportWidthDp by remember { mutableStateOf(0f) }
-    var homeViewportHeightDp by remember { mutableStateOf(0f) }
+    val homeViewportWidthDpState = remember { mutableStateOf(0f) }
+    var homeViewportWidthDp by homeViewportWidthDpState
+    val homeViewportHeightDpState = remember { mutableStateOf(0f) }
+    var homeViewportHeightDp by homeViewportHeightDpState
     LaunchedEffect(homeLayoutMode, homePages.size) {
         if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) {
             currentHomePage = 0
@@ -1212,8 +1222,10 @@ fun LauncherApp(
             currentHomePage = clamped
         }
     }
-    val emulatorChoices by repository.emulatorChoices.collectAsState(initial = emptyMap())
-    val uiScale by repository.uiScale.collectAsState(initial = LauncherRepository.DEFAULT_UI_SCALE)
+    val emulatorChoicesState = repository.emulatorChoices.collectAsState(initial = emptyMap())
+    val emulatorChoices by emulatorChoicesState
+    val uiScaleState = repository.uiScale.collectAsState(initial = LauncherRepository.DEFAULT_UI_SCALE)
+    val uiScale by uiScaleState
     // v0.3.4, item 1: start from the stored accent (a short blocking read, the
     // same source the control center uses) so the status pill and every
     // accent surface never flash the default pink before the flow emits.
@@ -1224,52 +1236,78 @@ fun LauncherApp(
             }
         }.getOrNull() ?: LauncherRepository.DEFAULT_ACCENT_ARGB
     }
-    val accentArgb by repository.accentArgb.collectAsState(initial = initialAccent)
-    val userName by repository.userName.collectAsState(initial = "")
-    val dockSize by repository.dockSize.collectAsState(initial = DockSize.STANDARD)
+    val accentArgbState = repository.accentArgb.collectAsState(initial = initialAccent)
+    val accentArgb by accentArgbState
+    val userNameState = repository.userName.collectAsState(initial = "")
+    val userName by userNameState
+    val dockSizeState = repository.dockSize.collectAsState(initial = DockSize.STANDARD)
+    val dockSize by dockSizeState
     // v0.2.0, item 9: labels under the dock icons, independent of
     // the dock size (labels on = the old size behavior).
-    val dockShowLabels by repository.dockShowLabels.collectAsState(initial = true)
+    val dockShowLabelsState = repository.dockShowLabels.collectAsState(initial = true)
+    val dockShowLabels by dockShowLabelsState
     // v0.2.0, item 8: how the battery shows in the status bar.
-    val batteryDisplay by repository.batteryDisplay.collectAsState(
+    val batteryDisplayState = repository.batteryDisplay.collectAsState(
         initial = BatteryDisplayMode.ICON_AND_PERCENT
     )
-    val dockPosition by repository.dockPosition.collectAsState(initial = DockPosition.LEFT)
-    val romFolders by repository.romFolders.collectAsState(initial = emptyMap())
-    val parentRomFolder by repository.parentRomFolder.collectAsState(initial = null as String?)
-    val parentMatchedSystems by repository.parentMatchedSystems.collectAsState(initial = emptySet())
-    val gamesGridColumns by repository.gamesGridColumns.collectAsState(initial = 7)
+    val batteryDisplay by batteryDisplayState
+    val dockPositionState = repository.dockPosition.collectAsState(initial = DockPosition.LEFT)
+    val dockPosition by dockPositionState
+    val romFoldersState = repository.romFolders.collectAsState(initial = emptyMap())
+    val romFolders by romFoldersState
+    val parentRomFolderState = repository.parentRomFolder.collectAsState(initial = null as String?)
+    val parentRomFolder by parentRomFolderState
+    val parentMatchedSystemsState = repository.parentMatchedSystems.collectAsState(initial = emptySet())
+    val parentMatchedSystems by parentMatchedSystemsState
+    val gamesGridColumnsState = repository.gamesGridColumns.collectAsState(initial = 7)
+    val gamesGridColumns by gamesGridColumnsState
     // v0.1.9: console tile label position (item 5), per-system game
     // counts (item 6), per-console tile spans (item 2), and the
     // console games menu view (item 7).
-    val consoleLabelPosition by repository.consoleLabelPosition.collectAsState(
+    val consoleLabelPositionState = repository.consoleLabelPosition.collectAsState(
         initial = ConsoleLabelPosition.UNDERNEATH
     )
-    val showGameCounts by repository.showGameCounts.collectAsState(initial = true)
-    val consoleGamesArtSize by repository.consoleGamesArtSize.collectAsState(initial = ConsoleGridArtSize.LARGE)
-    val statGridCols by repository.statGridCols.collectAsState(initial = emptyMap())
-    val consoleTileSpans by repository.consoleTileSpans.collectAsState(initial = emptyMap())
-    val consoleGamesLayout by repository.consoleGamesLayout.collectAsState(initial = GamesViewMode.GRID)
-    val libraryViewMode by repository.libraryViewMode.collectAsState(initial = GamesViewMode.GRID)
-    val appCategoryOverrides by repository.appCategoryOverrides.collectAsState(initial = emptyMap())
-    val romGames by repository.scannedGames.collectAsState(initial = emptyList())
+    val consoleLabelPosition by consoleLabelPositionState
+    val showGameCountsState = repository.showGameCounts.collectAsState(initial = true)
+    val showGameCounts by showGameCountsState
+    val consoleGamesArtSizeState = repository.consoleGamesArtSize.collectAsState(initial = ConsoleGridArtSize.LARGE)
+    val consoleGamesArtSize by consoleGamesArtSizeState
+    val statGridColsState = repository.statGridCols.collectAsState(initial = emptyMap())
+    val statGridCols by statGridColsState
+    val consoleTileSpansState = repository.consoleTileSpans.collectAsState(initial = emptyMap())
+    val consoleTileSpans by consoleTileSpansState
+    val consoleGamesLayoutState = repository.consoleGamesLayout.collectAsState(initial = GamesViewMode.GRID)
+    val consoleGamesLayout by consoleGamesLayoutState
+    val libraryViewModeState = repository.libraryViewMode.collectAsState(initial = GamesViewMode.GRID)
+    val libraryViewMode by libraryViewModeState
+    val appCategoryOverridesState = repository.appCategoryOverrides.collectAsState(initial = emptyMap())
+    val appCategoryOverrides by appCategoryOverridesState
+    val romGamesState = repository.scannedGames.collectAsState(initial = emptyList())
+    val romGames by romGamesState
     // v0.3.4: the Steam / PC folder's games: front-end shortcuts + manual entries.
-    val manualPcGames by repository.manualPcGames.collectAsState(initial = emptyList())
-    var shortcutPcGames by remember { mutableStateOf<List<GameEntry>>(emptyList()) }
+    val manualPcGamesState = repository.manualPcGames.collectAsState(initial = emptyList())
+    val manualPcGames by manualPcGamesState
+    val shortcutPcGamesState = remember { mutableStateOf<List<GameEntry>>(emptyList()) }
+    var shortcutPcGames by shortcutPcGamesState
     // v0.4.0: + games imported from the DroidDeck sync folder (deduped).
-    val importedPcGames by repository.importedPcGames.collectAsState(initial = emptyList())
-    val droidDeckFolder by repository.droidDeckFolder.collectAsState(initial = null)
+    val importedPcGamesState = repository.importedPcGames.collectAsState(initial = emptyList())
+    val importedPcGames by importedPcGamesState
+    val droidDeckFolderState = repository.droidDeckFolder.collectAsState(initial = null)
+    val droidDeckFolder by droidDeckFolderState
     val scannedGames = remember(romGames, manualPcGames, shortcutPcGames, importedPcGames) {
         romGames + com.overclocked.launcher.data.PcLibrary.combine(shortcutPcGames, manualPcGames, importedPcGames)
     }
-    val hiddenGameIds by repository.hiddenGameIds.collectAsState(initial = emptySet())
-    val playtimeRaw by repository.playtime.collectAsState(initial = emptyMap())
+    val hiddenGameIdsState = repository.hiddenGameIds.collectAsState(initial = emptySet())
+    val hiddenGameIds by hiddenGameIdsState
+    val playtimeRawState = repository.playtime.collectAsState(initial = emptyMap())
+    val playtimeRaw by playtimeRawState
     // 0.5.7: milestone checks wait for the first REAL playtime +
     // library values. Checking against the flows' initial empty
     // values seeds MilestoneTracker's seen set empty, and the
     // real data landing a moment later then toasts every
     // historical milestone at once (the first-0.5.6-load bunch).
-    var milestoneDataReady by remember { mutableStateOf(false) }
+    val milestoneDataReadyState = remember { mutableStateOf(false) }
+    var milestoneDataReady by milestoneDataReadyState
     LaunchedEffect(Unit) {
         repository.playtime.first()
         repository.scannedGames.first()
@@ -1279,18 +1317,28 @@ fun LauncherApp(
         milestoneDataReady = true
     }
     // 0.6.0 milestones expansion inputs.
-    val milestoneDayLedger by repository.dayLedger.collectAsState(initial = emptyMap())
-    val milestoneEventFlags by repository.milestoneEventFlags.collectAsState(initial = emptySet())
-    val milestoneComebackGames by repository.comebackGameIds.collectAsState(initial = emptySet())
-    val milestoneSeasons by repository.milestoneSeasons.collectAsState(initial = emptySet())
-    val milestoneWindowMinutes by repository.milestoneWindowMinutes.collectAsState(initial = emptyMap())
-    val milestoneCustomArtGames by repository.customArtGameIds.collectAsState(initial = emptySet())
-    val milestoneTrackingStartMs by repository.milestoneTrackingStartMs.collectAsState(initial = 0L)
-    val raAwardedCount by com.overclocked.launcher.data.RiftPoints.awardedCount.collectAsState()
+    val milestoneDayLedgerState = repository.dayLedger.collectAsState(initial = emptyMap())
+    val milestoneDayLedger by milestoneDayLedgerState
+    val milestoneEventFlagsState = repository.milestoneEventFlags.collectAsState(initial = emptySet())
+    val milestoneEventFlags by milestoneEventFlagsState
+    val milestoneComebackGamesState = repository.comebackGameIds.collectAsState(initial = emptySet())
+    val milestoneComebackGames by milestoneComebackGamesState
+    val milestoneSeasonsState = repository.milestoneSeasons.collectAsState(initial = emptySet())
+    val milestoneSeasons by milestoneSeasonsState
+    val milestoneWindowMinutesState = repository.milestoneWindowMinutes.collectAsState(initial = emptyMap())
+    val milestoneWindowMinutes by milestoneWindowMinutesState
+    val milestoneCustomArtGamesState = repository.customArtGameIds.collectAsState(initial = emptySet())
+    val milestoneCustomArtGames by milestoneCustomArtGamesState
+    val milestoneTrackingStartMsState = repository.milestoneTrackingStartMs.collectAsState(initial = 0L)
+    val milestoneTrackingStartMs by milestoneTrackingStartMsState
+    val raAwardedCountState = com.overclocked.launcher.data.RiftPoints.awardedCount.collectAsState()
+    val raAwardedCount by raAwardedCountState
     // Shutterbug: capture count is null (unknown) without media
     // permission — never shown as zero.
-    var capturesCount by remember { mutableStateOf<Int?>(null) }
-    var capturesRefreshTick by remember { mutableStateOf(0) }
+    val capturesCountState = remember { mutableStateOf<Int?>(null) }
+    var capturesCount by capturesCountState
+    val capturesRefreshTickState = remember { mutableStateOf(0) }
+    var capturesRefreshTick by capturesRefreshTickState
     val capturesPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { capturesRefreshTick++ }
@@ -1302,96 +1350,148 @@ fun LauncherApp(
     }
     // v0.3.3: Game-vs-App classification: per-app overrides, and the
     // home Games widget's style.
-    val appGameOverrides by repository.appGameOverrides.collectAsState(initial = emptyMap())
-    val gamesWidgetStyle by repository.gamesWidgetStyle.collectAsState(
+    val appGameOverridesState = repository.appGameOverrides.collectAsState(initial = emptyMap())
+    val appGameOverrides by appGameOverridesState
+    val gamesWidgetStyleState = repository.gamesWidgetStyle.collectAsState(
         initial = com.overclocked.launcher.data.GamesWidgetStyle.BOX_ART
     )
-    val homeBackground by repository.homeBackground.collectAsState(
+    val gamesWidgetStyle by gamesWidgetStyleState
+    val homeBackgroundState = repository.homeBackground.collectAsState(
         initial = com.overclocked.launcher.data.HomeBackground()
     )
+    val homeBackground by homeBackgroundState
     // B70: the lock screen's background (override, or home when unset).
-    val lockBackground by repository.lockBackground.collectAsState(
+    val lockBackgroundState = repository.lockBackground.collectAsState(
         initial = com.overclocked.launcher.data.HomeBackground()
     )
-    val gameDriveModes by repository.gameDriveModes.collectAsState(initial = emptyMap())
+    val lockBackground by lockBackgroundState
+    val gameDriveModesState = repository.gameDriveModes.collectAsState(initial = emptyMap())
+    val gameDriveModes by gameDriveModesState
     // v0.4.5 (wave 1): per-game fan modes, beaten marks, playlists, first-seen dates.
-    val gameFanModes by repository.gameFanModes.collectAsState(initial = emptyMap())
-    val beatenGameIds by repository.beatenGameIds.collectAsState(initial = emptySet())
-    val playlists by repository.playlists.collectAsState(initial = emptyList())
-    val gameFirstSeen by repository.gameFirstSeen.collectAsState(initial = emptyMap())
-    val consoleDefaultEmulators by repository.consoleDefaultEmulators.collectAsState(initial = emptyMap())
-    val emulatorCatalog by DownloadsHub.emulatorCatalog(context).collectAsState(initial = EmulatorCatalog.entries)
-    var downloadsConsole by remember { mutableStateOf<GameSystem?>(null) }
-    val consoleDriveModes by repository.consoleDriveModes.collectAsState(initial = emptyMap())
-    val batterySamples by repository.batterySamples.collectAsState(initial = emptyList())
+    val gameFanModesState = repository.gameFanModes.collectAsState(initial = emptyMap())
+    val gameFanModes by gameFanModesState
+    val beatenGameIdsState = repository.beatenGameIds.collectAsState(initial = emptySet())
+    val beatenGameIds by beatenGameIdsState
+    val playlistsState = repository.playlists.collectAsState(initial = emptyList())
+    val playlists by playlistsState
+    val gameFirstSeenState = repository.gameFirstSeen.collectAsState(initial = emptyMap())
+    val gameFirstSeen by gameFirstSeenState
+    val consoleDefaultEmulatorsState = repository.consoleDefaultEmulators.collectAsState(initial = emptyMap())
+    val consoleDefaultEmulators by consoleDefaultEmulatorsState
+    val emulatorCatalogState = DownloadsHub.emulatorCatalog(context).collectAsState(initial = EmulatorCatalog.entries)
+    val emulatorCatalog by emulatorCatalogState
+    val downloadsConsoleState = remember { mutableStateOf<GameSystem?>(null) }
+    var downloadsConsole by downloadsConsoleState
+    val consoleDriveModesState = repository.consoleDriveModes.collectAsState(initial = emptyMap())
+    val consoleDriveModes by consoleDriveModesState
+    val batterySamplesState = repository.batterySamples.collectAsState(initial = emptyList())
+    val batterySamples by batterySamplesState
     val finishedPlaySessionsState = repository.finishedPlaySessions.collectAsState(initial = emptyList())
     val finishedPlaySessions by finishedPlaySessionsState
     val allGamesLibraryViewState = repository.allGamesLibraryView.collectAsState(initial = "grid")
     val allGamesLibraryView by allGamesLibraryViewState
     // 0.5.6: Rift update state for the Updates home widget (the
     // same flow the Settings Updates section reads).
-    val updateState by repository.updateState.collectAsState(initial = AppUpdate.UpdateState())
-    val statsStripVisible by repository.statsStripVisible.collectAsState(initial = true)
-    val hiddenStats by repository.hiddenStats.collectAsState(initial = emptySet())
-    val statSizes by repository.statSizes.collectAsState(initial = emptyMap())
-    val statOrder by repository.statOrder.collectAsState(initial = listOf("storage", "games"))
-    val driveModeCompact by repository.driveModeCompact.collectAsState(initial = false)
-    val driveModeVisible by repository.driveModeVisible.collectAsState(initial = true)
-    val driveModeSize by repository.driveModeSize.collectAsState(initial = TileSize(1f, 64f))
-    val drawerLayout by repository.drawerLayout.collectAsState(initial = DrawerLayout.GRID)
-    val controllerType by repository.controllerType.collectAsState(initial = ControllerType.XBOX_360)
+    val updateStateState = repository.updateState.collectAsState(initial = AppUpdate.UpdateState())
+    val updateState by updateStateState
+    val statsStripVisibleState = repository.statsStripVisible.collectAsState(initial = true)
+    val statsStripVisible by statsStripVisibleState
+    val hiddenStatsState = repository.hiddenStats.collectAsState(initial = emptySet())
+    val hiddenStats by hiddenStatsState
+    val statSizesState = repository.statSizes.collectAsState(initial = emptyMap())
+    val statSizes by statSizesState
+    val statOrderState = repository.statOrder.collectAsState(initial = listOf("storage", "games"))
+    val statOrder by statOrderState
+    val driveModeCompactState = repository.driveModeCompact.collectAsState(initial = false)
+    val driveModeCompact by driveModeCompactState
+    val driveModeVisibleState = repository.driveModeVisible.collectAsState(initial = true)
+    val driveModeVisible by driveModeVisibleState
+    val driveModeSizeState = repository.driveModeSize.collectAsState(initial = TileSize(1f, 64f))
+    val driveModeSize by driveModeSizeState
+    val drawerLayoutState = repository.drawerLayout.collectAsState(initial = DrawerLayout.GRID)
+    val drawerLayout by drawerLayoutState
+    val controllerTypeState = repository.controllerType.collectAsState(initial = ControllerType.XBOX_360)
+    val controllerType by controllerTypeState
     // v0.1.5 settings: dock auto-hide, 12/24-hour clock, SteamGridDB key,
     // artwork maps, quick-settings toggle set, hero / Essential clock
     // geometry, and keep-screen-on.
-    val dockAutoHide by repository.dockAutoHide.collectAsState(initial = DockAutoHide.OFF)
-    val clock24Hour by repository.clock24Hour.collectAsState(initial = false)
-    val reduceEffects by repository.reduceEffects.collectAsState(initial = false)
-    val favoriteAppPackages by repository.favoriteAppPackages.collectAsState(initial = emptySet())
-    val showControllerHints by repository.showControllerHints.collectAsState(initial = true)
-    val steamGridDbKey by repository.steamGridDbKey.collectAsState(initial = "")
+    val dockAutoHideState = repository.dockAutoHide.collectAsState(initial = DockAutoHide.OFF)
+    val dockAutoHide by dockAutoHideState
+    val clock24HourState = repository.clock24Hour.collectAsState(initial = false)
+    val clock24Hour by clock24HourState
+    val reduceEffectsState = repository.reduceEffects.collectAsState(initial = false)
+    val reduceEffects by reduceEffectsState
+    val favoriteAppPackagesState = repository.favoriteAppPackages.collectAsState(initial = emptySet())
+    val favoriteAppPackages by favoriteAppPackagesState
+    val showControllerHintsState = repository.showControllerHints.collectAsState(initial = true)
+    val showControllerHints by showControllerHintsState
+    val steamGridDbKeyState = repository.steamGridDbKey.collectAsState(initial = "")
+    val steamGridDbKey by steamGridDbKeyState
     // v0.4.3: social panel credentials (Steam Web API key + SteamID64,
     // Discord app client ID). Collected here so Settings can edit them.
-    val steamId64 by repository.steamId64Flow.collectAsState(initial = "")
-    val steamDisplayName by repository.steamDisplayNameFlow.collectAsState(initial = "")
-    val discordClientId by repository.discordClientIdFlow.collectAsState(initial = "")
-    val savedGameArtwork by repository.gameArtwork.collectAsState(initial = emptyMap())
-    val appArtwork by repository.appArtwork.collectAsState(initial = emptyMap())
+    val steamId64State = repository.steamId64Flow.collectAsState(initial = "")
+    val steamId64 by steamId64State
+    val steamDisplayNameState = repository.steamDisplayNameFlow.collectAsState(initial = "")
+    val steamDisplayName by steamDisplayNameState
+    val discordClientIdState = repository.discordClientIdFlow.collectAsState(initial = "")
+    val discordClientId by discordClientIdState
+    val savedGameArtworkState = repository.gameArtwork.collectAsState(initial = emptyMap())
+    val savedGameArtwork by savedGameArtworkState
+    val appArtworkState = repository.appArtwork.collectAsState(initial = emptyMap())
+    val appArtwork by appArtworkState
     // v0.4.0: DroidDeck's exported images/ cover is the offline fallback art.
     val gameArtwork = remember(savedGameArtwork, importedPcGames) {
         importedPcGames.filter { it.imageUri != null }
             .associate { com.overclocked.launcher.data.SteamImport.entryId(it) to it.imageUri!! } + savedGameArtwork
     }
-    val consoleArtwork by repository.consoleArtwork.collectAsState(initial = emptyMap())
+    val consoleArtworkState = repository.consoleArtwork.collectAsState(initial = emptyMap())
+    val consoleArtwork by consoleArtworkState
     // v0.2.3, bug 41: Hero / Logo slots (Icon = gameArtwork / consoleArtwork).
-    val gameHeroArtwork by repository.gameHeroArtwork.collectAsState(initial = emptyMap())
-    val gameLogoArtwork by repository.gameLogoArtwork.collectAsState(initial = emptyMap())
-    val gameIconArtwork by repository.gameIconArtwork.collectAsState(initial = emptyMap())
-    val gameSpineArtwork by repository.gameSpineArtwork.collectAsState(initial = emptyMap())
-    val scrapeTypesOff by repository.scrapeTypesOff.collectAsState(initial = emptySet())
+    val gameHeroArtworkState = repository.gameHeroArtwork.collectAsState(initial = emptyMap())
+    val gameHeroArtwork by gameHeroArtworkState
+    val gameLogoArtworkState = repository.gameLogoArtwork.collectAsState(initial = emptyMap())
+    val gameLogoArtwork by gameLogoArtworkState
+    val gameIconArtworkState = repository.gameIconArtwork.collectAsState(initial = emptyMap())
+    val gameIconArtwork by gameIconArtworkState
+    val gameSpineArtworkState = repository.gameSpineArtwork.collectAsState(initial = emptyMap())
+    val gameSpineArtwork by gameSpineArtworkState
+    val scrapeTypesOffState = repository.scrapeTypesOff.collectAsState(initial = emptySet())
+    val scrapeTypesOff by scrapeTypesOffState
     // v0.4.0 (31): per-game home look. Fix round (Note 12):
     // the X style menu is the game/app X panel ([xMenuTarget]
     // below); the old centered look menus are gone.
-    val gameHomeLook by repository.gameHomeLook.collectAsState(initial = emptyMap())
+    val gameHomeLookState = repository.gameHomeLook.collectAsState(initial = emptyMap())
+    val gameHomeLook by gameHomeLookState
     // Build 36: the same look storage per Android app package.
-    val appHeroArtwork by repository.appHeroArtwork.collectAsState(initial = emptyMap())
-    val appLogoArtwork by repository.appLogoArtwork.collectAsState(initial = emptyMap())
-    val appHomeLook by repository.appHomeLook.collectAsState(initial = emptyMap())
-    val consoleHeroArtwork by repository.consoleHeroArtwork.collectAsState(initial = emptyMap())
-    val consoleLogoArtwork by repository.consoleLogoArtwork.collectAsState(initial = emptyMap())
-    val quickSettingsToggles by repository.quickSettingsToggles.collectAsState(
+    val appHeroArtworkState = repository.appHeroArtwork.collectAsState(initial = emptyMap())
+    val appHeroArtwork by appHeroArtworkState
+    val appLogoArtworkState = repository.appLogoArtwork.collectAsState(initial = emptyMap())
+    val appLogoArtwork by appLogoArtworkState
+    val appHomeLookState = repository.appHomeLook.collectAsState(initial = emptyMap())
+    val appHomeLook by appHomeLookState
+    val consoleHeroArtworkState = repository.consoleHeroArtwork.collectAsState(initial = emptyMap())
+    val consoleHeroArtwork by consoleHeroArtworkState
+    val consoleLogoArtworkState = repository.consoleLogoArtwork.collectAsState(initial = emptyMap())
+    val consoleLogoArtwork by consoleLogoArtworkState
+    val quickSettingsTogglesState = repository.quickSettingsToggles.collectAsState(
         initial = QuickSettingsToggleDefaults.ALL.toList()
     )
+    val quickSettingsToggles by quickSettingsTogglesState
     // v0.1.8 settings: focus outline, launcher data folder, language,
     // per-tile artwork fit, and the drive-mode card position.
-    val focusOutlineArgb by repository.focusOutlineArgb.collectAsState(initial = null as Int?)
-    val focusOutlineStyleChoice by repository.focusOutlineStyleChoice.collectAsState(
+    val focusOutlineArgbState = repository.focusOutlineArgb.collectAsState(initial = null as Int?)
+    val focusOutlineArgb by focusOutlineArgbState
+    val focusOutlineStyleChoiceState = repository.focusOutlineStyleChoice.collectAsState(
         initial = null
     )
+    val focusOutlineStyleChoice by focusOutlineStyleChoiceState
     // Dec 16 settings redo: focus-ring thickness (dp).
-    val focusOutlineThickness by repository.focusOutlineThickness.collectAsState(
+    val focusOutlineThicknessState = repository.focusOutlineThickness.collectAsState(
         initial = LauncherRepository.DEFAULT_FOCUS_OUTLINE_THICKNESS
     )
-    val dataFolderUri by repository.dataFolderUri.collectAsState(initial = null as String?)
+    val focusOutlineThickness by focusOutlineThicknessState
+    val dataFolderUriState = repository.dataFolderUri.collectAsState(initial = null as String?)
+    val dataFolderUri by dataFolderUriState
     // 0.5.0: the Rift Launcher folder. Point the shared storage at the
     // granted data folder (only while the grant is still held; a
     // revoked grant falls back to private storage), and create every
@@ -1406,27 +1506,39 @@ fun LauncherApp(
             runCatching { StockWallpapers.refresh(context.applicationContext) }
         }
     }
-    val riftFolderPromptShown by repository.riftFolderPromptShown.collectAsState(initial = true)
+    val riftFolderPromptShownState = repository.riftFolderPromptShown.collectAsState(initial = true)
+    val riftFolderPromptShown by riftFolderPromptShownState
     // Initial true so the Nexus invite never flashes before DataStore loads.
-    val nexusOnboardingShown by repository.nexusOnboardingShown.collectAsState(initial = true)
-    val ochqLink by com.overclocked.launcher.data.Ochq.state.collectAsState()
-    val languageCode by repository.languageCode.collectAsState(initial = AppLanguages.ENGLISH)
-    val gameArtworkFit by repository.gameArtworkFit.collectAsState(initial = emptyMap())
-    val consoleArtworkFit by repository.consoleArtworkFit.collectAsState(initial = emptyMap())
-    val driveModeAtTop by repository.driveModeAtTop.collectAsState(initial = false)
+    val nexusOnboardingShownState = repository.nexusOnboardingShown.collectAsState(initial = true)
+    val nexusOnboardingShown by nexusOnboardingShownState
+    val ochqLinkState = com.overclocked.launcher.data.Ochq.state.collectAsState()
+    val ochqLink by ochqLinkState
+    val languageCodeState = repository.languageCode.collectAsState(initial = AppLanguages.ENGLISH)
+    val languageCode by languageCodeState
+    val gameArtworkFitState = repository.gameArtworkFit.collectAsState(initial = emptyMap())
+    val gameArtworkFit by gameArtworkFitState
+    val consoleArtworkFitState = repository.consoleArtworkFit.collectAsState(initial = emptyMap())
+    val consoleArtworkFit by consoleArtworkFitState
+    val driveModeAtTopState = repository.driveModeAtTop.collectAsState(initial = false)
+    val driveModeAtTop by driveModeAtTopState
     // v0.1.12: the dedicated Now Playing hero and Essential clock
     // are widgets now (HERO / CLOCK), so their separate sizes are
     // retired with the three home screens.
-    val keepScreenOn by repository.keepScreenOn.collectAsState(initial = false)
+    val keepScreenOnState = repository.keepScreenOn.collectAsState(initial = false)
+    val keepScreenOn by keepScreenOnState
     // Custom lock screen (v0.1.13): toggle + the widgets the user
     // chose for it. Off by default; the service only runs while on.
-    val lockScreenEnabled by repository.lockScreenEnabled.collectAsState(initial = false)
-    val toastOverlayEnabled by repository.toastOverlayEnabled.collectAsState(initial = true)
-    val lockScreenWidgets by repository.lockScreenWidgets.collectAsState(initial = emptyList())
+    val lockScreenEnabledState = repository.lockScreenEnabled.collectAsState(initial = false)
+    val lockScreenEnabled by lockScreenEnabledState
+    val toastOverlayEnabledState = repository.toastOverlayEnabled.collectAsState(initial = true)
+    val toastOverlayEnabled by toastOverlayEnabledState
+    val lockScreenWidgetsState = repository.lockScreenWidgets.collectAsState(initial = emptyList())
+    val lockScreenWidgets by lockScreenWidgetsState
     // Grant states for the lock-screen Settings rows, re-read on
     // every resume (same pattern as the setup wizard) so returning
     // from a system settings page shows the fresh state.
-    var settingsRefreshTick by remember { mutableStateOf(0) }
+    val settingsRefreshTickState = remember { mutableStateOf(0) }
+    var settingsRefreshTick by settingsRefreshTickState
     // v0.3.4: re-read front-end shortcuts whenever the launcher comes back.
     LaunchedEffect(settingsRefreshTick) {
         shortcutPcGames = withContext(Dispatchers.IO) { repository.shortcutPcGames() }
@@ -1497,20 +1609,30 @@ fun LauncherApp(
     // v0.1.6 settings: setup flow, SteamGridDB key validation, scrape
     // region / platform selection, scraped game metadata, parent-folder
     // matches, and dock transparency.
-    val setupCompleted by repository.setupCompleted.collectAsState(initial = true)
-    val steamGridDbKeyValid by repository.steamGridDbKeyValid.collectAsState(initial = null as Boolean?)
-    val scrapeRegion by repository.scrapeRegion.collectAsState(initial = SteamGridDb.ArtworkRegion.US)
-    val scrapePlatforms by repository.scrapePlatforms.collectAsState(initial = emptySet())
-    val gameMetadata by repository.gameMetadata.collectAsState(initial = emptyMap())
+    val setupCompletedState = repository.setupCompleted.collectAsState(initial = true)
+    val setupCompleted by setupCompletedState
+    val steamGridDbKeyValidState = repository.steamGridDbKeyValid.collectAsState(initial = null as Boolean?)
+    val steamGridDbKeyValid by steamGridDbKeyValidState
+    val scrapeRegionState = repository.scrapeRegion.collectAsState(initial = SteamGridDb.ArtworkRegion.US)
+    val scrapeRegion by scrapeRegionState
+    val scrapePlatformsState = repository.scrapePlatforms.collectAsState(initial = emptySet())
+    val scrapePlatforms by scrapePlatformsState
+    val gameMetadataState = repository.gameMetadata.collectAsState(initial = emptyMap())
+    val gameMetadata by gameMetadataState
     // B72 (Wave 2): the six metadata sources' optional logins/keys.
-    val metadataCreds by repository.metadataCredentials.collectAsState(initial = MetadataCredentials())
-    val parentMatchedFolders by repository.parentMatchedFolders.collectAsState(initial = emptyMap())
-    val dockOpacity by repository.dockOpacity.collectAsState(initial = 1f)
+    val metadataCredsState = repository.metadataCredentials.collectAsState(initial = MetadataCredentials())
+    val metadataCreds by metadataCredsState
+    val parentMatchedFoldersState = repository.parentMatchedFolders.collectAsState(initial = emptyMap())
+    val parentMatchedFolders by parentMatchedFoldersState
+    val dockOpacityState = repository.dockOpacity.collectAsState(initial = 1f)
+    val dockOpacity by dockOpacityState
     // Tile transparency (v0.1.7, item 9): provided to the home and
     // Games-tab content only (see the providers below) — never to a
     // screen, sheet or dialog.
-    val tileOpacity by repository.tileOpacity.collectAsState(initial = 1f)
-    val solidTiles by repository.solidTiles.collectAsState(initial = false)
+    val tileOpacityState = repository.tileOpacity.collectAsState(initial = 1f)
+    val tileOpacity by tileOpacityState
+    val solidTilesState = repository.solidTiles.collectAsState(initial = false)
+    val solidTiles by solidTilesState
 
     // Hidden games are excluded everywhere games are listed; the Games
     // tab shows them in their own section with an Unhide action.
@@ -1518,7 +1640,8 @@ fun LauncherApp(
     val hiddenGames = scannedGames.filter { it.id in hiddenGameIds }
 
     // Local UI state.
-    var installedApps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
+    val installedAppsState = remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
+    var installedApps by installedAppsState
     // v0.3.3: playtime / last played / Jump back in only count GAMES.
     val playtime = remember(playtimeRaw, installedApps, appGameOverrides) {
         com.overclocked.launcher.data.gamesOnlyPlaytime(playtimeRaw, installedApps, appGameOverrides)
@@ -1526,7 +1649,8 @@ fun LauncherApp(
     // v0.3.4: Jump back in = the most recent GAME played on the device: ROM and
     // Steam / PC sessions from the launcher, plus game-classified Android apps,
     // including ones opened outside the launcher (Usage access, if granted).
-    var gameAppLastUsed by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    val gameAppLastUsedState = remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var gameAppLastUsed by gameAppLastUsedState
     LaunchedEffect(settingsRefreshTick, installedApps, appGameOverrides) {
         val pkgs = installedApps.filter { it.isGame(appGameOverrides) && !com.overclocked.launcher.data.isPcFrontEnd(it.packageName) }.map { it.packageName }
         gameAppLastUsed = withContext(Dispatchers.IO) { repository.lastUsedTimes(pkgs) }
@@ -1551,21 +1675,32 @@ fun LauncherApp(
     // Home refresh: the Jump back in hero's Game details
     // action routes here — switch to the library and open
     // that game's detail (LibraryScreen consumes the request).
-    var homeDetailRequest by remember { mutableStateOf<GameEntry?>(null) }
-    var fullLayoutPane by remember { mutableStateOf(com.overclocked.launcher.ui.screens.FullLayoutPane.HOME) }
-    var fullLayoutConsole by remember { mutableStateOf<GameSystem?>(null) }
-    var fullLayoutOverlay by remember { mutableStateOf(false) }
-    var fullLayoutSawModal by remember { mutableStateOf(false) }
-    var fullLayoutSettingsDeep by remember { mutableStateOf(false) }
-    var fullLayoutDetailGame by remember { mutableStateOf<GameEntry?>(null) }
-    var screen by remember { mutableStateOf(Screen.HOME) }
-    var scanning by remember { mutableStateOf(false) }
+    val homeDetailRequestState = remember { mutableStateOf<GameEntry?>(null) }
+    var homeDetailRequest by homeDetailRequestState
+    val fullLayoutPaneState = remember { mutableStateOf(com.overclocked.launcher.ui.screens.FullLayoutPane.HOME) }
+    var fullLayoutPane by fullLayoutPaneState
+    val fullLayoutConsoleState = remember { mutableStateOf<GameSystem?>(null) }
+    var fullLayoutConsole by fullLayoutConsoleState
+    val fullLayoutOverlayState = remember { mutableStateOf(false) }
+    var fullLayoutOverlay by fullLayoutOverlayState
+    val fullLayoutSawModalState = remember { mutableStateOf(false) }
+    var fullLayoutSawModal by fullLayoutSawModalState
+    val fullLayoutSettingsDeepState = remember { mutableStateOf(false) }
+    var fullLayoutSettingsDeep by fullLayoutSettingsDeepState
+    val fullLayoutDetailGameState = remember { mutableStateOf<GameEntry?>(null) }
+    var fullLayoutDetailGame by fullLayoutDetailGameState
+    val screenState = remember { mutableStateOf(Screen.HOME) }
+    var screen by screenState
+    val scanningState = remember { mutableStateOf(false) }
+    var scanning by scanningState
     // The saved ROM folder exists but its storage (SD card) is not
     // readable yet — typically right after a reboot, before the card
     // mounts. The library and link are kept; rescans retry until
     // storage answers (see doRescan).
-    var romStorageWaiting by remember { mutableStateOf(false) }
-    var didInitialScan by remember { mutableStateOf(false) }
+    val romStorageWaitingState = remember { mutableStateOf(false) }
+    var romStorageWaiting by romStorageWaitingState
+    val didInitialScanState = remember { mutableStateOf(false) }
+    var didInitialScan by didInitialScanState
     // Per-game emulator picker (long-press → Change emulator).
     val emulatorPickerGameState = remember { mutableStateOf<GameEntry?>(null) }
     var emulatorPickerGame by emulatorPickerGameState
@@ -1588,8 +1723,10 @@ fun LauncherApp(
     LaunchedEffect(quickSettingsOpen) { if (quickSettingsOpen) notificationsShown = true }
     // Social panel (v0.4.3): Steam + Discord friends, opened with L2.
     // Same stay-composed-while-closing pattern as the notifications panel.
-    var socialReturnTo by remember { mutableStateOf(Screen.HOME) }
-    var socialTab by remember { mutableStateOf(com.overclocked.launcher.ui.components.SocialTab.OCHQ) }
+    val socialReturnToState = remember { mutableStateOf(Screen.HOME) }
+    var socialReturnTo by socialReturnToState
+    val socialTabState = remember { mutableStateOf(com.overclocked.launcher.ui.components.SocialTab.OCHQ) }
+    var socialTab by socialTabState
     val socialPanelOpen = screen == Screen.SOCIAL
     fun openSocial() {
         if (screen != Screen.SOCIAL) socialReturnTo = screen
@@ -1617,17 +1754,24 @@ fun LauncherApp(
     }
     // SteamGridDB scraping state (v0.1.5, item 19; outcomes and
     // progress per game/console in v0.1.6).
-    var scrapingArtwork by remember { mutableStateOf(false) }
-    var scrapeStatus by remember { mutableStateOf<String?>(null) }
-    var scrapeProgress by remember { mutableStateOf<String?>(null) }
+    val scrapingArtworkState = remember { mutableStateOf(false) }
+    var scrapingArtwork by scrapingArtworkState
+    val scrapeStatusState = remember { mutableStateOf<String?>(null) }
+    var scrapeStatus by scrapeStatusState
+    val scrapeProgressState = remember { mutableStateOf<String?>(null) }
+    var scrapeProgress by scrapeProgressState
     // B72 (Wave 2): metadata-only scrape-all (no SteamGridDB key
     // needed — the keyless sources always run).
-    var metadataScraping by remember { mutableStateOf(false) }
-    var metadataScrapeStatus by remember { mutableStateOf<String?>(null) }
-    var metadataScrapeProgress by remember { mutableStateOf<String?>(null) }
-    var scrapeOutcomes by remember {
+    val metadataScrapingState = remember { mutableStateOf(false) }
+    var metadataScraping by metadataScrapingState
+    val metadataScrapeStatusState = remember { mutableStateOf<String?>(null) }
+    var metadataScrapeStatus by metadataScrapeStatusState
+    val metadataScrapeProgressState = remember { mutableStateOf<String?>(null) }
+    var metadataScrapeProgress by metadataScrapeProgressState
+    val scrapeOutcomesState = remember {
         mutableStateOf<Map<String, SteamGridDb.ScrapeOutcome>>(emptyMap())
     }
+    var scrapeOutcomes by scrapeOutcomesState
     val needsApiKeyPromptState = remember { mutableStateOf(false) }
     var needsApiKeyPrompt by needsApiKeyPromptState
     // First-run setup flow (v0.1.6): guided permission checklist,
@@ -1637,41 +1781,55 @@ fun LauncherApp(
     // `remember` reset both flags, so setup re-opened at step 1.
     val setupOpenState = rememberSaveable { mutableStateOf(false) }
     var setupOpen by setupOpenState
-    var didAutoOpenSetup by rememberSaveable { mutableStateOf(false) }
+    val didAutoOpenSetupState = rememberSaveable { mutableStateOf(false) }
+    var didAutoOpenSetup by didAutoOpenSetupState
     // The debounced SteamGridDB key check (v0.2.0, item 3): the
     // pending validation job is cancelled on every keystroke, so the
     // network check only fires ~900 ms after typing stops.
-    var steamGridDbKeyValidationJob by remember { mutableStateOf<Job?>(null) }
+    val steamGridDbKeyValidationJobState = remember { mutableStateOf<Job?>(null) }
+    var steamGridDbKeyValidationJob by steamGridDbKeyValidationJobState
     // Artwork / Platforms screens (v0.1.6): not tabs — RB/LB and Back
     // return to the screen they were opened from.
-    var artworkReturnTo by remember { mutableStateOf(Screen.HOME) }
-    var platformsReturnTo by remember { mutableStateOf(Screen.HOME) }
+    val artworkReturnToState = remember { mutableStateOf(Screen.HOME) }
+    var artworkReturnTo by artworkReturnToState
+    val platformsReturnToState = remember { mutableStateOf(Screen.HOME) }
+    var platformsReturnTo by platformsReturnToState
     // Pending folder replace (Platforms screen "Change"): the folder
     // being swapped out, so the picker callback knows to replace it
     // instead of adding a second folder.
-    var pendingFolderReplace by remember { mutableStateOf<Pair<GameSystem, String>?>(null) }
+    val pendingFolderReplaceState = remember { mutableStateOf<Pair<GameSystem, String>?>(null) }
+    var pendingFolderReplace by pendingFolderReplaceState
 
     // On-home edit mode (v0.1.3, item 6): entered by long-pressing any
     // home item, left with Done / Back / Home. While on, items show
     // minus badges, move / resize controls, and the picked-up item can
     // be dragged. Exactly one item is "picked up" at a time.
-    var homeEditing by remember { mutableStateOf(false) }
+    val homeEditingState = remember { mutableStateOf(false) }
+    var homeEditing by homeEditingState
     // Edit-mode focus (Dec 12 night): Up from the top widget row
     // lands on the edit chrome; Down from the chrome returns to
     // the last focused widget frame.
     val editChromeFocus = remember { FocusRequester() }
-    var lastEditFrameFocus by remember { mutableStateOf<FocusRequester?>(null) }
-    var pickedUpWidgetId by remember { mutableStateOf<String?>(null) }
-    var pickedUpPinned by remember { mutableStateOf<String?>(null) }
-    var pickedUpStat by remember { mutableStateOf<String?>(null) }
-    var pickedUpDriveMode by remember { mutableStateOf(false) }
-    var crossPageCarry by remember { mutableStateOf<CrossPageCarry?>(null) }
-    var continuousHorizontalTarget by remember { mutableStateOf<Triple<Float, Float, Int>?>(null) }
+    val lastEditFrameFocusState = remember { mutableStateOf<FocusRequester?>(null) }
+    var lastEditFrameFocus by lastEditFrameFocusState
+    val pickedUpWidgetIdState = remember { mutableStateOf<String?>(null) }
+    var pickedUpWidgetId by pickedUpWidgetIdState
+    val pickedUpPinnedState = remember { mutableStateOf<String?>(null) }
+    var pickedUpPinned by pickedUpPinnedState
+    val pickedUpStatState = remember { mutableStateOf<String?>(null) }
+    var pickedUpStat by pickedUpStatState
+    val pickedUpDriveModeState = remember { mutableStateOf(false) }
+    var pickedUpDriveMode by pickedUpDriveModeState
+    val crossPageCarryState = remember { mutableStateOf<CrossPageCarry?>(null) }
+    var crossPageCarry by crossPageCarryState
+    val continuousHorizontalTargetState = remember { mutableStateOf<Triple<Float, Float, Int>?>(null) }
+    var continuousHorizontalTarget by continuousHorizontalTargetState
     // Removal waiting on confirmation ("Are you sure you want to remove?").
     val pendingRemovalState = remember { mutableStateOf<PendingRemoval?>(null) }
     var pendingRemoval by pendingRemovalState
     // Add-widgets picker (v0.1.3, item 3).
-    var addWidgetPickerOpen by remember { mutableStateOf(false) }
+    val addWidgetPickerOpenState = remember { mutableStateOf(false) }
+    var addWidgetPickerOpen by addWidgetPickerOpenState
     // Home layout & pages menu (Y / edit mode): layout mode, add a
     // page, manage/delete pages — reachable from home itself, not
     // only Settings > Customization or the ghost page (which never
@@ -1685,26 +1843,32 @@ fun LauncherApp(
     var detailWidgetId by detailWidgetIdState
     val playlistPickerGameState = remember { mutableStateOf<GameEntry?>(null) }
     var playlistPickerGame by playlistPickerGameState
-    var quickTogglesPickerTick by remember { mutableIntStateOf(0) }
+    val quickTogglesPickerTickState = remember { mutableIntStateOf(0) }
+    var quickTogglesPickerTick by quickTogglesPickerTickState
     val addPageDialogOpenState = remember { mutableStateOf(false) }
     var addPageDialogOpen by addPageDialogOpenState
     val deletePageConfirmState = remember { mutableStateOf<Int?>(null) }
     var deletePageConfirm by deletePageConfirmState
     val pagesOverviewOpenState = remember { mutableStateOf(false) }
     var pagesOverviewOpen by pagesOverviewOpenState
-    var retargetAchievementWidget by remember { mutableStateOf<HomeWidget?>(null) }
+    val retargetAchievementWidgetState = remember { mutableStateOf<HomeWidget?>(null) }
+    var retargetAchievementWidget by retargetAchievementWidgetState
     // 0.5.6: the up next widget whose queue is being edited (Y ->
     // Edit queue), and the next-unlock widget's route into the
     // Library's Achievements page (sub-tab request + game focus).
-    var editUpNextWidget by remember { mutableStateOf<HomeWidget?>(null) }
+    val editUpNextWidgetState = remember { mutableStateOf<HomeWidget?>(null) }
+    var editUpNextWidget by editUpNextWidgetState
     // 0.5.6 library polish: the active library sub-tab, reported
     // by LibraryScreen so the top bar title swaps with the tab.
-    var librarySubTab by remember { mutableStateOf(com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES) }
-    var libraryPlaylistsView by remember { mutableStateOf(false) }
+    val librarySubTabState = remember { mutableStateOf(com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES) }
+    var librarySubTab by librarySubTabState
+    val libraryPlaylistsViewState = remember { mutableStateOf(false) }
+    var libraryPlaylistsView by libraryPlaylistsViewState
     // Dec 19: while a Cover Flow detail owns the screen, the top
     // bar's "Game Library" title hides (the detail is its own
     // screen; only the status pill and dock stay over it).
-    var libraryCoverDetailOpen by remember { mutableStateOf(false) }
+    val libraryCoverDetailOpenState = remember { mutableStateOf(false) }
+    var libraryCoverDetailOpen by libraryCoverDetailOpenState
     val libraryGameDetailOpenState = remember { mutableStateOf(false) }
     var libraryGameDetailOpen by libraryGameDetailOpenState
     LaunchedEffect(screen) {
@@ -1717,11 +1881,14 @@ fun LauncherApp(
             coverDetailBackdrop.frame = null
         }
     }
-    val raUsername by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
-    var librarySubTabRequest by remember {
+    val raUsernameState = com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
+    val raUsername by raUsernameState
+    val librarySubTabRequestState = remember {
         mutableStateOf<com.overclocked.launcher.ui.screens.LibrarySubTab?>(null)
     }
-    var achievementsFocusGameId by remember { mutableStateOf<String?>(null) }
+    var librarySubTabRequest by librarySubTabRequestState
+    val achievementsFocusGameIdState = remember { mutableStateOf<String?>(null) }
+    var achievementsFocusGameId by achievementsFocusGameIdState
     // v0.2.3, bug 48: the home item that holds focus (reported by the
     // tiles) and the Y context menu it opened, if any.
     // Fix round (Dec 19, 2026, Notes 12/22): X is the focused
@@ -1730,17 +1897,20 @@ fun LauncherApp(
     // widgets open the X widget panel ([xWidgetPanelOpen]);
     // strip stats and the Cluster Tune section card open their
     // tile panels ([xStatKey] / [xDriveModeOpen]).
-    var focusedHomeItem by remember { mutableStateOf<com.overclocked.launcher.ui.components.FocusedHomeItem?>(null) }
+    val focusedHomeItemState = remember { mutableStateOf<com.overclocked.launcher.ui.components.FocusedHomeItem?>(null) }
+    var focusedHomeItem by focusedHomeItemState
     // Bug 17: the last home tile that held focus, kept across
     // tab swaps (the widgets section disposes with the tab, so
     // section-local memory cannot restore the origin tile on
     // return). The section claims this tile on re-entry.
-    var lastHomeTileId by remember { mutableStateOf<String?>(null) }
+    val lastHomeTileIdState = remember { mutableStateOf<String?>(null) }
+    var lastHomeTileId by lastHomeTileIdState
     // 0.6.0 dual screen: mirror the game focused on Home (Jump Back In hero, Also Recent
     // rail, All Games wall, Favorites / Pinned, Pick for Me, Most Played, ...) to the
     // bottom screen's hover hero. Read-only observer of the existing focus report, so
     // single-screen Home behavior is unchanged. Leaving Home clears only a hover Home set.
-    val dualHomeActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
+    val dualHomeActiveState = com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
+    val dualHomeActive by dualHomeActiveState
     val dualHomeHoverId = remember { arrayOfNulls<String>(1) }
     LaunchedEffect(dualHomeActive, screen, focusedHomeItem?.gameId) {
         val bus = com.overclocked.launcher.data.DualScreenBus
@@ -1780,11 +1950,14 @@ fun LauncherApp(
     // open time. The panels render in their own window, and
     // focus reports from the tiles underneath must never
     // retarget an open panel mid-flight.
-    var xWidgetPanelItem by remember {
+    val xWidgetPanelItemState = remember {
         mutableStateOf<com.overclocked.launcher.ui.components.FocusedHomeItem?>(null)
     }
-    var xMenuWidgetId by remember { mutableStateOf<String?>(null) }
-    val favoriteGameIds by repository.favoriteGameIds.collectAsState(initial = emptySet())
+    var xWidgetPanelItem by xWidgetPanelItemState
+    val xMenuWidgetIdState = remember { mutableStateOf<String?>(null) }
+    var xMenuWidgetId by xMenuWidgetIdState
+    val favoriteGameIdsState = repository.favoriteGameIds.collectAsState(initial = emptySet())
+    val favoriteGameIds by favoriteGameIdsState
     // SteamGridDB artwork browser (v0.1.8, item 7): which game or
     // console is being browsed, or null when it is closed.
     val artworkBrowserTargetState = remember { mutableStateOf<ArtworkBrowserTarget?>(null) }
@@ -1954,12 +2127,17 @@ fun LauncherApp(
 
     // ClusterTune state, hoisted here so the drive-mode card is identical
     // on all three home styles and re-detects whenever we return home.
-    var ctStatus by remember { mutableStateOf<ClusterTune.Status>(ClusterTune.Status.NotInstalled) }
-    var ctMode by remember { mutableStateOf<ClusterTune.DriveMode?>(null) }
+    val ctStatusState = remember { mutableStateOf<ClusterTune.Status>(ClusterTune.Status.NotInstalled) }
+    var ctStatus by ctStatusState
+    val ctModeState = remember { mutableStateOf<ClusterTune.DriveMode?>(null) }
+    var ctMode by ctModeState
     val driveRestore = remember { com.overclocked.launcher.clustertune.DriveModeRestore(context) }
-    var ctApplying by remember { mutableStateOf(false) }
-    var ctNote by remember { mutableStateOf<String?>(null) }
-    var ctShowInstall by remember { mutableStateOf(false) }
+    val ctApplyingState = remember { mutableStateOf(false) }
+    var ctApplying by ctApplyingState
+    val ctNoteState = remember { mutableStateOf<String?>(null) }
+    var ctNote by ctNoteState
+    val ctShowInstallState = remember { mutableStateOf(false) }
+    var ctShowInstall by ctShowInstallState
     val ctShowOpenState = remember { mutableStateOf(false) }
     var ctShowOpen by ctShowOpenState
 
@@ -1981,7 +2159,8 @@ fun LauncherApp(
     }
 
     // Physical Home key: every HOME intent re-delivery goes home.
-    val resetCount by homeResetRequests.collectAsState()
+    val resetCountState = homeResetRequests.collectAsState()
+    val resetCount by resetCountState
     LaunchedEffect(resetCount) {
         if (resetCount > 0) {
             // Rift Resume: Home mid-dive cancels the dive (state
@@ -1997,9 +2176,12 @@ fun LauncherApp(
     // flash; updatePageRequest re-targets About when Settings is
     // already open on another page. Leaving Settings clears the
     // initial page so re-entering opens on Customization as usual.
-    var settingsInitialPage by remember { mutableStateOf<String?>(null) }
-    var updatePageRequest by remember { mutableStateOf(0) }
-    var updateAutoDownload by remember { mutableStateOf(false) }
+    val settingsInitialPageState = remember { mutableStateOf<String?>(null) }
+    var settingsInitialPage by settingsInitialPageState
+    val updatePageRequestState = remember { mutableStateOf(0) }
+    var updatePageRequest by updatePageRequestState
+    val updateAutoDownloadState = remember { mutableStateOf(false) }
+    var updateAutoDownload by updateAutoDownloadState
     // Full-screen update prompt: (tag, versionCode) while shown.
     // Shown when an update check (launch, foreground return,
     // periodic, or the daily worker) has found a newer build and
@@ -2096,8 +2278,10 @@ fun LauncherApp(
             RiftToastTarget.None -> Unit
         }
     }
-    val openAccountsCount by openAccountsRequests.collectAsState()
-    val previewNexusInviteCount by previewNexusInviteRequests.collectAsState()
+    val openAccountsCountState = openAccountsRequests.collectAsState()
+    val openAccountsCount by openAccountsCountState
+    val previewNexusInviteCountState = previewNexusInviteRequests.collectAsState()
+    val previewNexusInviteCount by previewNexusInviteCountState
     LaunchedEffect(previewNexusInviteCount) {
         if (previewNexusInviteCount > 0) {
             com.overclocked.launcher.ui.components.NexusInvitePreview.requested = true
@@ -2109,7 +2293,8 @@ fun LauncherApp(
             screen = Screen.SETTINGS
         }
     }
-    val openUpdatesCount by openUpdatesRequests.collectAsState()
+    val openUpdatesCountState = openUpdatesRequests.collectAsState()
+    val openUpdatesCount by openUpdatesCountState
     LaunchedEffect(openUpdatesCount) {
         if (openUpdatesCount > 0) {
             settingsInitialPage = "ABOUT"
@@ -2117,7 +2302,8 @@ fun LauncherApp(
             screen = Screen.SETTINGS
         }
     }
-    val autoDownloadCount by autoDownloadUpdateRequests.collectAsState()
+    val autoDownloadCountState = autoDownloadUpdateRequests.collectAsState()
+    val autoDownloadCount by autoDownloadCountState
     LaunchedEffect(autoDownloadCount) {
         if (autoDownloadCount > 0) updateAutoDownload = true
     }
@@ -2169,9 +2355,12 @@ fun LauncherApp(
         val next = (current + direction).mod(tabs.size)
         screen = tabs[next]
     }
-    val yCount by yPressRequests.collectAsState()
-    val xCount by xPressRequests.collectAsState()
-    val nextCount by nextTabRequests.collectAsState()
+    val yCountState = yPressRequests.collectAsState()
+    val yCount by yCountState
+    val xCountState = xPressRequests.collectAsState()
+    val xCount by xCountState
+    val nextCountState = nextTabRequests.collectAsState()
+    val nextCount by nextCountState
     LaunchedEffect(nextCount) {
         if (nextCount > 0) {
             // v0.4.3: while the social panel is open, L1/R1 cycle its
@@ -2182,7 +2371,8 @@ fun LauncherApp(
             else cycleTab(+1)
         }
     }
-    val prevCount by prevTabRequests.collectAsState()
+    val prevCountState = prevTabRequests.collectAsState()
+    val prevCount by prevCountState
     LaunchedEffect(prevCount) {
         if (prevCount > 0) {
             if (socialPanelOpen) socialTab = socialTab.prev()
@@ -2195,7 +2385,8 @@ fun LauncherApp(
     // first closes any other overlay (drawer, console pop-up, tile
     // sheet, add-widget picker) so it opens cleanly instead of
     // stacking on top of one (v0.1.6 crash hardening).
-    val qsCount by quickSettingsRequests.collectAsState()
+    val qsCountState = quickSettingsRequests.collectAsState()
+    val qsCount by qsCountState
     LaunchedEffect(qsCount) {
         if (qsCount > 0) {
             if (quickSettingsOpen) {
@@ -2219,7 +2410,8 @@ fun LauncherApp(
     // L2 (v0.4.3): toggles the social panel from anywhere. Same
     // clean-open rule as R2: opening it first closes any other
     // overlay so it never stacks on top of one.
-    val socialCount by socialPanelRequests.collectAsState()
+    val socialCountState = socialPanelRequests.collectAsState()
+    val socialCount by socialCountState
     LaunchedEffect(socialCount) {
         if (socialCount > 0) {
             if (screen == Screen.SOCIAL) {
@@ -2238,8 +2430,10 @@ fun LauncherApp(
     // after the chosen idle time and reappears on any touch or on a
     // tab change. The timer is a 1-second ticker so a setting change
     // takes effect immediately.
-    var dockVisible by remember { mutableStateOf(true) }
-    var lastInteractionMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    val dockVisibleState = remember { mutableStateOf(true) }
+    var dockVisible by dockVisibleState
+    val lastInteractionMsState = remember { mutableStateOf(System.currentTimeMillis()) }
+    var lastInteractionMs by lastInteractionMsState
     fun pokeDock() {
         dockVisible = true
         lastInteractionMs = System.currentTimeMillis()
@@ -2288,10 +2482,14 @@ fun LauncherApp(
     val appsContentFocusRequester = remember { FocusRequester() }
     val settingsContentFocusRequester = remember { FocusRequester() }
     val screenEntryClaims = remember { mutableMapOf<Screen, () -> Boolean>() }
-    var lastSeededScreen by remember { mutableStateOf<Screen?>(null) }
-    var prevScreen by remember { mutableStateOf(screen) }
-    var settingsReturnFromSubScreen by remember { mutableStateOf(false) }
-    var libraryContentHasFocus by remember { mutableStateOf(false) }
+    val lastSeededScreenState = remember { mutableStateOf<Screen?>(null) }
+    var lastSeededScreen by lastSeededScreenState
+    val prevScreenState = remember { mutableStateOf(screen) }
+    var prevScreen by prevScreenState
+    val settingsReturnFromSubScreenState = remember { mutableStateOf(false) }
+    var settingsReturnFromSubScreen by settingsReturnFromSubScreenState
+    val libraryContentHasFocusState = remember { mutableStateOf(false) }
+    var libraryContentHasFocus by libraryContentHasFocusState
     // Bug 19: true while a library modal (detail/binder/options)
     // owns focus — dock interceptors stand down so they cannot
     // steal focus out of a trapped layer.
@@ -2304,17 +2502,23 @@ fun LauncherApp(
             fullLayoutSawModal = false
         }
     }
-    var appsContentHasFocus by remember { mutableStateOf(false) }
-    var settingsContentHasFocus by remember { mutableStateOf(false) }
-    var restoreDockFocusHome by remember { mutableStateOf(false) }
-    var stripFocused by remember { mutableStateOf(false) }
+    val appsContentHasFocusState = remember { mutableStateOf(false) }
+    var appsContentHasFocus by appsContentHasFocusState
+    val settingsContentHasFocusState = remember { mutableStateOf(false) }
+    var settingsContentHasFocus by settingsContentHasFocusState
+    val restoreDockFocusHomeState = remember { mutableStateOf(false) }
+    var restoreDockFocusHome by restoreDockFocusHomeState
+    val stripFocusedState = remember { mutableStateOf(false) }
+    var stripFocused by stripFocusedState
     // v0.1.8, item 1: where focus currently lives — on the dock, or
     // in the screen content. The DPAD_UP interceptor uses these to
     // tell a genuine dead end (focus on the dock, or lost entirely)
     // from a normal top-of-content stop (focus in the content, where
     // Up correctly does nothing).
-    var dockHasFocus by remember { mutableStateOf(false) }
-    var homeContentHasFocus by remember { mutableStateOf(false) }
+    val dockHasFocusState = remember { mutableStateOf(false) }
+    var dockHasFocus by dockHasFocusState
+    val homeContentHasFocusState = remember { mutableStateOf(false) }
+    var homeContentHasFocus by homeContentHasFocusState
     LaunchedEffect(dockVisible) {
         if (dockVisible && restoreDockFocusHome) {
             restoreDockFocusHome = false
@@ -2419,8 +2623,10 @@ fun LauncherApp(
     // artworkBrowserTarget is a key so closing the artwork
     // browser re-seeds focus (its in-window overlay displaced
     // the focus node underneath — Bug 17 exit restore).
-    val riftTheme by com.overclocked.launcher.data.RiftThemeStore.active.collectAsState()
-    val themeLayoutModes by com.overclocked.launcher.data.ThemeLayoutStore.modes.collectAsState()
+    val riftThemeState = com.overclocked.launcher.data.RiftThemeStore.active.collectAsState()
+    val riftTheme by riftThemeState
+    val themeLayoutModesState = com.overclocked.launcher.data.ThemeLayoutStore.modes.collectAsState()
+    val themeLayoutModes by themeLayoutModesState
     val themeFullLayout = com.overclocked.launcher.data.ThemeLayoutStore.usesFullLayout(riftTheme)
     val fullLayoutShell = themeFullLayout &&
         (riftTheme.baseId == "cyber" || riftTheme.id == "cyber" || riftTheme.baseId == "aero" || riftTheme.id == "aero") &&
@@ -2653,7 +2859,8 @@ fun LauncherApp(
     // resolves is dropped after 5 seconds so a stale handoff can
     // never fire later. The actual launch runs in the effect after
     // launchGame is defined, below.
-    val pendingLockId by pendingLockGameId.collectAsState()
+    val pendingLockIdState = pendingLockGameId.collectAsState()
+    val pendingLockId by pendingLockIdState
     LaunchedEffect(pendingLockId) {
         if (pendingLockId == null) return@LaunchedEffect
         kotlinx.coroutines.delay(5_000)
@@ -2682,7 +2889,8 @@ fun LauncherApp(
     // the link and library untouched in that case and returns null;
     // retry every 15s (up to ~2 minutes) until storage answers, so
     // the library comes back on its own — no relink needed.
-    var rescanRetryJob by remember { mutableStateOf<Job?>(null) }
+    val rescanRetryJobState = remember { mutableStateOf<Job?>(null) }
+    var rescanRetryJob by rescanRetryJobState
     suspend fun attemptRescan(attempt: Int) {
         scanning = true
         val result = withContext(Dispatchers.IO) { repository.rescanRoms() }
@@ -2767,7 +2975,8 @@ fun LauncherApp(
     // Apps never needs a Rift restart to notice a new app. The short
     // delay coalesces bursts (an install fires ADDED then REPLACED);
     // the first load (tick 0) is not delayed.
-    var appsRefreshTick by remember { mutableStateOf(0) }
+    val appsRefreshTickState = remember { mutableStateOf(0) }
+    var appsRefreshTick by appsRefreshTickState
     LaunchedEffect(appCategoryOverrides, appsRefreshTick) {
         if (appsRefreshTick > 0) delay(400)
         installedApps = withContext(Dispatchers.IO) {
@@ -3331,7 +3540,8 @@ fun LauncherApp(
     }
 
     // ROM folder picker (Storage Access Framework).
-    var pendingFolderSystem by remember { mutableStateOf<GameSystem?>(null) }
+    val pendingFolderSystemState = remember { mutableStateOf<GameSystem?>(null) }
+    var pendingFolderSystem by pendingFolderSystemState
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -3389,7 +3599,8 @@ fun LauncherApp(
             }
         }
     }
-    var pendingConfigFolder by remember { mutableStateOf<String?>(null) }
+    val pendingConfigFolderState = remember { mutableStateOf<String?>(null) }
+    var pendingConfigFolder by pendingConfigFolderState
     val compatFolderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -3443,14 +3654,17 @@ fun LauncherApp(
     // permission is persistable and the photo survives restarts).
     // The size picked in the add-widget picker, applied when the
     // photo lands (the system picker runs in between).
-    var pendingPhotoSize by remember { mutableStateOf(TileSize(1f, 192f)) }
+    val pendingPhotoSizeState = remember { mutableStateOf(TileSize(1f, 192f)) }
+    var pendingPhotoSize by pendingPhotoSizeState
     // The placement chosen in the picker, applied when the photo lands;
     // cancelling the system picker writes nothing (no reflow either).
-    var pendingPhotoPlacement by remember { mutableStateOf<HomePlacement?>(null) }
+    val pendingPhotoPlacementState = remember { mutableStateOf<HomePlacement?>(null) }
+    var pendingPhotoPlacement by pendingPhotoPlacementState
     // Fix round (Note 22): the X panel's Change photo reuses
     // this picker against an existing Photo widget; null means
     // the picker is adding a new widget as before.
-    var pendingPhotoRetargetId by remember { mutableStateOf<String?>(null) }
+    val pendingPhotoRetargetIdState = remember { mutableStateOf<String?>(null) }
+    var pendingPhotoRetargetId by pendingPhotoRetargetIdState
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -3527,8 +3741,10 @@ fun LauncherApp(
 
     // Artwork pickers (v0.1.5, item 19): per-game and per-console custom
     // images, picked via SAF so the permission persists across restarts.
-    var pendingArtworkGame by remember { mutableStateOf<GameEntry?>(null) }
-    var pendingArtworkSystem by remember { mutableStateOf<GameSystem?>(null) }
+    val pendingArtworkGameState = remember { mutableStateOf<GameEntry?>(null) }
+    var pendingArtworkGame by pendingArtworkGameState
+    val pendingArtworkSystemState = remember { mutableStateOf<GameSystem?>(null) }
+    var pendingArtworkSystem by pendingArtworkSystemState
     val gameArtworkPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -5877,9 +6093,12 @@ fun LauncherApp(
     // and a visible compatibility report card.
     val riftFolderPromptVisible = setupCompleted && !riftFolderPromptShown && dataFolderUri == null
     val nexusInvitePreview = com.overclocked.launcher.ui.components.NexusInvitePreview.requested
-    var nexusInviteOpen by rememberSaveable { mutableStateOf(false) }
-    var nexusInvitePreviewSession by rememberSaveable { mutableStateOf(false) }
-    val compatPrompt by com.overclocked.launcher.data.CompatReports.prompt.collectAsState()
+    val nexusInviteOpenState = rememberSaveable { mutableStateOf(false) }
+    var nexusInviteOpen by nexusInviteOpenState
+    val nexusInvitePreviewSessionState = rememberSaveable { mutableStateOf(false) }
+    var nexusInvitePreviewSession by nexusInvitePreviewSessionState
+    val compatPromptState = com.overclocked.launcher.data.CompatReports.prompt.collectAsState()
+    val compatPrompt by compatPromptState
     val compatPromptVisible = compatPrompt !is com.overclocked.launcher.data.CompatReports.Prompt.Hidden
     val startupDialogsClear = !setupOpen && updatePrompt == null && !riftFolderPromptVisible && !compatPromptVisible
     val nexusInviteEligible = setupCompleted &&
@@ -5962,7 +6181,7 @@ fun LauncherApp(
     // can scroll fully above both, including a Large dock. The 48dp
     // long-press spacer in the home column is extra. Hidden dock stays a
     // few dp, as before.
-    val dockClearance by animateDpAsState(
+    val dockClearanceState = animateDpAsState(
         // Bug 6 (Dec 20 retest): the edit bar now overlays the
         // dock zone instead of stacking above it, so editing
         // adds no extra clearance — the bar lives inside the
@@ -5973,6 +6192,7 @@ fun LauncherApp(
         animationSpec = tween(300, easing = FastOutSlowInEasing),
         label = "dock-clearance"
     )
+    val dockClearance by dockClearanceState
     // Dec 19: the Cover Flow detail's hints row sits this far
     // above the screen's bottom edge. A centered dock shares
     // the hints' horizontal band, so the hints stay above it
@@ -6051,3557 +6271,82 @@ fun LauncherApp(
     overlayUi.setupOpenState = setupOpenState
     overlayUi.libraryGameDetailOpenState = libraryGameDetailOpenState
     overlayUi.updatePromptState = updatePromptState
-    CompositionLocalProvider(
-        LocalDensity provides scaledDensity,
-        com.overclocked.launcher.ui.components.LocalHomeCellDp provides rootHomeCellDp,
-        LocalAccentColor provides accent,
-        com.overclocked.launcher.ui.theme.LocalRiftTheme provides riftTheme,
-        com.overclocked.launcher.ui.components.LocalAppArtwork provides appArtwork,
-        com.overclocked.launcher.ui.theme.LocalReduceEffects provides reduceEffects,
-        com.overclocked.launcher.ui.theme.LocalSolidTiles provides solidTiles,
-        com.overclocked.launcher.ui.components.LocalControllerType provides controllerType,
-        LocalRippleConfiguration provides rippleConfig,
-        LocalIndication provides focusIndication,
-        // v0.1.11: the explicit focus outline (Modifier.focusOutline)
-        // reads the same color / style directly, so it draws even if
-        // the indication chain does not.
-        LocalFocusOutlineColor provides Color(resolvedFocusArgb),
-        // Home keeps the full tracing ring. Glass defaults other screens to
-        // corner brackets, and those brackets sit on the square corners that
-        // Home cards clip away, so the Home ring has to stay the full outline
-        // unless the user picked a style.
-        LocalFocusOutlineStyle provides if (screen == Screen.HOME && focusOutlineStyleChoice == null) {
-            FocusOutlineStyle.FULL
-        } else {
-            focusOutlineStyle
-        },
-        LocalFocusOutlineThickness provides focusOutlineThickness,
-        com.overclocked.launcher.ui.components.LocalGamesWidgetStyle provides gamesWidgetStyle,
-        com.overclocked.launcher.ui.components.LocalFavoriteGameIds provides favoriteGameIds,
-        com.overclocked.launcher.ui.components.LocalFavoriteAppPackages provides favoriteAppPackages,
-        com.overclocked.launcher.ui.components.LocalStatusPillAnchor provides statusPillAnchor,
-        com.overclocked.launcher.ui.components.LocalCoverDetailBackdrop provides coverDetailBackdrop,
-        LocalResumeUi provides resumeUi,
-        com.overclocked.launcher.ui.components.LocalDockPosition provides dockPosition,
-        com.overclocked.launcher.ui.components.LocalDockSize provides dockSize,
-        com.overclocked.launcher.ui.components.LocalRiftNavActive provides com.overclocked.launcher.ui.theme.isGlassTheme(riftTheme)
-    ) {
-        MaterialTheme(colorScheme = overclockedColorScheme(accent), typography = OverclockedTypography) {
-            // Back in on-home edit mode exits edit mode (v0.1.3, item 6).
-            BackHandler(enabled = homeEditing) { exitHomeEdit() }
-            // Back from any other screen returns Home; back on Home stays put (launcher).
-            BackHandler(enabled = !homeEditing && screen != Screen.HOME) {
-                when {
-                    fullLayoutSettingsDeep -> {
-                        fullLayoutSettingsDeep = false
-                        screen = Screen.SETTINGS
-                    }
-                    screen == Screen.ARTWORK -> screen = artworkReturnTo
-                    screen == Screen.PLATFORMS -> screen = platformsReturnTo
-                    screen == Screen.SOCIAL -> closeSocial()
-                    else -> goHome()
-                }
-            }
-            BackHandler(enabled = !homeEditing && screen == Screen.HOME) { /* stay */ }
-            // Rift Resume: Back during the dive cancels it (before
-            // the intent fires); after firing, Back is swallowed
-            // until the game takes over.
-            BackHandler(enabled = resumeUi.diveActive || resumeUi.diveCapturing) { cancelDive() }
-            // Back closes the quick-settings panel first (v0.1.5, item 22).
-            BackHandler(enabled = overlayUi.quickSettingsOpen) { overlayUi.quickSettingsOpen = false }
-
-            // No Scaffold: the dock is a floating pill overlaid on the
-            // content (v0.1.2), not a bottom bar reserving a full-width
-            // strip. Screens run full-bleed underneath it and clear it
-            // with bottomClearance inside their own scrollable content.
-            val focusManager = LocalFocusManager.current
-            var lastHomeVerticalMoveMs by remember { mutableStateOf(0L) }
-            fun homeGridNavigationAllowed(): Boolean =
-                screen == Screen.HOME &&
-                    !homeEditing &&
-                    homeContentHasFocus &&
-                    !dockHasFocus &&
-                    !overlayUi.quickSettingsOpen && !overlayUi.setupOpen && !addWidgetPickerOpen &&
-                    overlayUi.statDetail == null && overlayUi.emulatorPickerGame == null && !overlayUi.ctShowOpen &&
-                    overlayUi.artworkBrowserTarget == null && overlayUi.retargetHeroWidget == null && overlayUi.fitEditorTarget == null &&
-                    !overlayUi.homeLayoutMenuOpen && !overlayUi.xWidgetPanelOpen && overlayUi.xMenuTarget == null &&
-                    overlayUi.xStatKey == null && !overlayUi.xDriveModeOpen && overlayUi.detailWidgetId == null &&
-                    overlayUi.playlistPickerGame == null && !overlayUi.pagesOverviewOpen && !overlayUi.addPageDialogOpen &&
-                    overlayUi.deletePageConfirm == null && !socialPanelOpen
-            fun tryHomeGridVertical(
-                event: androidx.compose.ui.input.key.KeyEvent,
-                dir: FocusDirection
-            ): Boolean {
-                if (!homeGridNavigationAllowed()) return false
-                val nowMs = event.nativeKeyEvent.eventTime
-                if (event.nativeKeyEvent.repeatCount > 0 && nowMs - lastHomeVerticalMoveMs < 110L) {
-                    return true
-                }
-                lastHomeVerticalMoveMs = nowMs
-                val handlerPage = if (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT) 0 else currentHomePage
-                return homeDirectionHandlers[handlerPage]?.invoke(dir) == true
-            }
-            // Rift Resume: the dive overlay must live OUTSIDE
-            // the camera-scaled layer below — inside it, the
-            // layer transform applied a second time to the
-            // overlay's own camera math and threw the opening
-            // off-center (Chris's Dec 14 video). This outer Box
-            // holds the scaled surface and, after it, the
-            // overlay sibling in the same local coordinates.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .onGloballyPositioned { resumeUi.overlayOffset = it.positionInRoot() }
-            ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    // Rift Resume: Through the Tear camera — the
-                    // whole home surface pushes into the tapped
-                    // artwork's center (draw-phase transform, so
-                    // the dive never recomposes the tree). The
-                    // overlay draws the opening on top.
-                    .graphicsLayer {
-                        val ms = resumeUi.diveElapsedMs
-                        if (resumeUi.diveActive && ms > 0f && !resumeUi.diveReduced) {
-                            val rootW = resumeUi.rootSize.width.toFloat()
-                            if (rootW > 0f) {
-                                val h = com.overclocked.launcher.ui.components.ResumeLaunch.phase(
-                                    ms, 0f, 420f, com.overclocked.launcher.ui.components.ResumeLaunch.Split,
-                                )
-                                transformOrigin = TransformOrigin.Center
-                                val s = 1f - 0.035f * h
-                                scaleX = s
-                                scaleY = s
-                                translationX = 0f
-                                translationY = 0f
-                                renderEffect = diveBlurEffect(2f * h * rootW / 1920f)
-                            }
-                        }
-                    }
-                    .onGloballyPositioned {
-                        resumeUi.rootSize = it.size
-                        resumeUi.rootOffset = it.positionInRoot()
-                    }
-                    // Dock auto-hide (v0.1.5, item 1): any touch anywhere
-                    // resets the idle timer. Events are only observed,
-                    // never consumed, so children still receive them.
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.type == PointerEventType.Press) {
-                                    pokeDock()
-                                    // Dual screen: a tap on the main display gives it controller focus
-                                    // (moved here from DualFocusFrame, which blocked home touches).
-                                    val dualBus = com.overclocked.launcher.data.DualScreenBus
-                                    if (dualBus.active.value) dualBus.setFocusBottom(false)
-                                }
-                            }
-                        }
-                    }
-                    // Minimized-strip stick restore (v0.1.7, item 6):
-                    // when the dock is hidden, a stick-down is first
-                    // offered to normal traversal; only when traversal
-                    // has nowhere further down to go does the strip
-                    // take focus and restore the dock. A stick-down
-                    // anywhere else (mid-screen) never pops the dock
-                    // back. Skipped while any overlay owns focus.
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        // Stick-down arrives as a DPAD_DOWN key event.
-                        if (event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return@onPreviewKeyEvent false
-                        // 0.5.6 item 1: edit mode owns D-pad Down (grid
-                        // navigation). This interceptor runs in the
-                        // preview phase, BEFORE the edit frame sees the
-                        // key, and its spatial moveFocus / strip
-                        // fallback yanked focus out of the edit grid
-                        // whenever the dock was auto-hidden — the
-                        // "focus drops after moving a widget, pressing
-                        // Down" bug. Stand down while editing (the
-                        // third interceptor already did).
-                        if (homeEditing) {
-                            RiftEditFocus.log("root Down interceptor stands down (editing)")
-                            return@onPreviewKeyEvent false
-                        }
-                        if (dockVisible || dockAutoHide == DockAutoHide.OFF) return@onPreviewKeyEvent false
-                        if (overlayUi.libraryModalOpen) return@onPreviewKeyEvent false
-                        if (overlayUi.quickSettingsOpen || overlayUi.setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
-                        if (overlayUi.statDetail != null || overlayUi.emulatorPickerGame != null || overlayUi.ctShowOpen) return@onPreviewKeyEvent false
-                        if (overlayUi.artworkBrowserTarget != null || overlayUi.retargetHeroWidget != null || overlayUi.fitEditorTarget != null) return@onPreviewKeyEvent false
-                        if (tryHomeGridVertical(event, FocusDirection.Down)) return@onPreviewKeyEvent true
-                        // We perform the move ourselves and consume the
-                        // key, so the default traversal does not move
-                        // a second stop for the same press.
-                        if (!focusManager.moveFocus(FocusDirection.Down)) {
-                            restoreDockFocusHome = true
-                            runCatching { stripFocusRequester.requestFocus() }
-                        }
-                        true
-                    }
-                    // Stick-up from the dock (v0.1.8, item 1): the
-                    // mirror of the Down interceptor. Normal traversal
-                    // runs first; only when it finds nowhere up to go
-                    // — the dead end Chris hit on home — do we step
-                    // in, and only when focus is actually on the dock
-                    // (or lost entirely): anchor on the Home dock item
-                    // and try up once more, so one stick-up always
-                    // returns to home content. When focus is in the
-                    // content and Up fails, that is the genuine top
-                    // of the screen — focus stays put, as it should.
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        if (event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_DPAD_UP) return@onPreviewKeyEvent false
-                        // 0.5.6 item 1: same edit-mode stand-down as
-                        // the Down interceptor — Up in edit mode is
-                        // grid navigation (top row -> edit chrome),
-                        // never dock rescue.
-                        if (homeEditing) {
-                            RiftEditFocus.log("root Up interceptor stands down (editing)")
-                            return@onPreviewKeyEvent false
-                        }
-                        if (tryHomeGridVertical(event, FocusDirection.Up)) return@onPreviewKeyEvent true
-                        // Bug 17: Settings gets the dock rescue too.
-                        if (screen != Screen.HOME && screen != Screen.LIBRARY && screen != Screen.APPS && screen != Screen.SETTINGS) return@onPreviewKeyEvent false
-                        // Bug 19: a library modal owns focus —
-                        // the rescue must not pull focus out of
-                        // its trap.
-                        if (overlayUi.libraryModalOpen) return@onPreviewKeyEvent false
-                        if (!dockVisible) return@onPreviewKeyEvent false
-                        if (overlayUi.quickSettingsOpen || overlayUi.setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
-                        if (overlayUi.statDetail != null || overlayUi.emulatorPickerGame != null || overlayUi.ctShowOpen) return@onPreviewKeyEvent false
-                        if (overlayUi.artworkBrowserTarget != null || overlayUi.retargetHeroWidget != null || overlayUi.fitEditorTarget != null) return@onPreviewKeyEvent false
-                        if (focusManager.moveFocus(FocusDirection.Up)) return@onPreviewKeyEvent true
-                        // Bug 3 (Dec 20): the rescue below used to
-                        // request the content group only on HOME,
-                        // so in the console/library view focus
-                        // stuck in the dock — spatial search up
-                        // from the dock found no console and every
-                        // retry re-ran the same failing search
-                        // (from the leftmost Home item, the worst
-                        // beam origin). The rescue now covers
-                        // every dock screen and goes straight to
-                        // the deterministic target: when search
-                        // fails and focus is on the dock (or
-                        // lost), request the current screen's
-                        // content group directly — no re-anchor,
-                        // no second search. When focus is
-                        // genuinely at the top of the content, Up
-                        // correctly does nothing.
-                        val contentHasFocus = when (screen) {
-                            Screen.HOME -> homeContentHasFocus
-                            Screen.LIBRARY -> libraryContentHasFocus
-                            Screen.APPS -> appsContentHasFocus
-                            Screen.SETTINGS -> settingsContentHasFocus
-                            else -> homeContentHasFocus
-                        }
-                        if (dockHasFocus || !contentHasFocus) {
-                            val landed = when (screen) {
-                                Screen.HOME -> claimHomeEntry(currentHomePage)
-                                Screen.LIBRARY, Screen.APPS, Screen.SETTINGS ->
-                                    screenEntryClaims[screen]?.invoke() == true ||
-                                        when (screen) {
-                                            Screen.LIBRARY -> libraryContentFocusRequester
-                                            Screen.APPS -> appsContentFocusRequester
-                                            Screen.SETTINGS -> settingsContentFocusRequester
-                                            else -> null
-                                        }?.let { runCatching { it.requestFocus(); true }.getOrDefault(false) } == true
-                                else -> false
-                            }
-                            RiftEditFocus.log(
-                                "dock up-rescue screen=$screen dockFocus=$dockHasFocus contentReq=$landed"
-                            )
-                            if (!landed) {
-                                runCatching { homeFocusRequester.requestFocus() }
-                            }
-                            return@onPreviewKeyEvent true
-                        }
-                        false
-                    }
-                    // Stick-down into the dock: the mirror rescue.
-                    // Normal traversal runs first; only when it
-                    // finds nowhere down to go while focus is in
-                    // the content — the same sparse-grid dead end
-                    // in reverse — do we step in and land focus
-                    // on the Home dock item, so the dock is always
-                    // reachable by stick. Edit mode is excluded:
-                    // down there is tile navigation, not tab
-                    // navigation.
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        if (event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return@onPreviewKeyEvent false
-                        if (screen != Screen.HOME && screen != Screen.LIBRARY && screen != Screen.APPS) return@onPreviewKeyEvent false
-                        // Bug 19 (Dec 20): this rescue ran before
-                        // the Cover Flow detail's own handler
-                        // (preview pass is top-down), so Down at
-                        // the metadata bottom stole focus to the
-                        // dock instead of scrolling — and Y went
-                        // dead. Stand down while a library modal
-                        // owns focus; its handler scrolls.
-                        if (overlayUi.libraryModalOpen) return@onPreviewKeyEvent false
-                        if (!dockVisible || homeEditing) return@onPreviewKeyEvent false
-                        if (overlayUi.quickSettingsOpen || overlayUi.setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
-                        if (overlayUi.statDetail != null || overlayUi.emulatorPickerGame != null || overlayUi.ctShowOpen) return@onPreviewKeyEvent false
-                        if (overlayUi.artworkBrowserTarget != null || overlayUi.retargetHeroWidget != null || overlayUi.fitEditorTarget != null) return@onPreviewKeyEvent false
-                        // Bug 17: the down-rescue keys off the
-                        // CURRENT screen's content focus, not
-                        // home's — on Library/Apps the home flag
-                        // is always false, so this rescue never
-                        // fired there.
-                        val contentHasFocus = when (screen) {
-                            Screen.HOME -> homeContentHasFocus
-                            Screen.LIBRARY -> libraryContentHasFocus
-                            Screen.APPS -> appsContentHasFocus
-                            else -> homeContentHasFocus
-                        }
-                        if (!contentHasFocus || dockHasFocus) return@onPreviewKeyEvent false
-                        if (tryHomeGridVertical(event, FocusDirection.Down)) return@onPreviewKeyEvent true
-                        if (focusManager.moveFocus(FocusDirection.Down)) return@onPreviewKeyEvent true
-                        runCatching { homeFocusRequester.requestFocus() }
-                        true
-                    }
-                    // Signature toast A/B (0.5.6): while a Blade First
-                    // toast sits in its hold phase, A opens its
-                    // target and B dismisses it. The toast never
-                    // takes focus; this preview interceptor is the
-                    // only place the keys are claimed, and only in
-                    // the hold window (RiftToastBus.actionable), so
-                    // a press during seed/beat/extend still belongs
-                    // to the UI underneath.
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        if (event.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent false
-                        val actionable = RiftToastBus.actionable.value
-                            ?: return@onPreviewKeyEvent false
-                        when (event.key) {
-                            androidx.compose.ui.input.key.Key.ButtonA,
-                            androidx.compose.ui.input.key.Key.Enter,
-                            androidx.compose.ui.input.key.Key.DirectionCenter -> {
-                                openToastTarget(actionable)
-                                RiftToastBus.requestDismiss(actionable.id)
-                                true
-                            }
-                            androidx.compose.ui.input.key.Key.ButtonB -> {
-                                RiftToastBus.requestDismiss(actionable.id)
-                                true
-                            }
-                            else -> false
-                        }
-                    }
-            ) {
-                // Home background (v0.1.3, item 4): the custom background
-                // applies to the home screen, the Games tab and the
-                // Apps tab (v0.1.11: the drawer is a tab now).
-                // Every other screen keeps the default dark background.
-                // Keep the wallpaper layer composed on Settings too. Tearing it
-                // down disposes the animated GIF, and coming back rebuilds it
-                // from an empty first frame. Settings still covers it with its
-                // own opaque background, so the page looks the same.
-                val homeWallpaperVisible = screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS
-                val xyMenuOpen = overlayUi.homeLayoutMenuOpen || overlayUi.xWidgetPanelOpen || overlayUi.xMenuTarget != null
-                val xyRecede by androidx.compose.animation.core.animateFloatAsState(
-                    targetValue = if (xyMenuOpen && screen == Screen.HOME && !reduceEffects) 1f else 0f,
-                    animationSpec = androidx.compose.animation.core.tween(
-                        durationMillis = if (xyMenuOpen) 420 else 220,
-                        easing = if (xyMenuOpen) {
-                            androidx.compose.animation.core.CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
-                        } else {
-                            androidx.compose.animation.core.CubicBezierEasing(0.4f, 0f, 0.8f, 0.5f)
-                        },
-                    ),
-                    label = "xyHomeRecede",
-                )
-                val xyRecedeShift = com.overclocked.launcher.ui.components.canvasPxValue(20f)
-                HomeBackgroundLayer(
-                    background = homeBackground,
-                    modifier = Modifier.fillMaxSize().graphicsLayer {
-                        val s = 1f - 0.025f * xyRecede
-                        scaleX = s
-                        scaleY = s
-                        translationX = -xyRecedeShift * xyRecede
-                    },
-                    readabilityVeil = homeWallpaperVisible && screen != Screen.APPS,
-                    playing = homeWallpaperVisible && !overlayUi.libraryGameDetailOpen,
-                    liveView = !(screen == Screen.LIBRARY && overlayUi.libraryGameDetailOpen),
-                )
-                if (homeWallpaperVisible) {
-                    com.overclocked.launcher.ui.theme.ThemeBackdropLayer(
-                        Modifier.fillMaxSize().graphicsLayer {
-                            if (screen == Screen.HOME) {
-                                val s = 1f - 0.025f * xyRecede
-                                scaleX = s
-                                scaleY = s
-                                translationX = -xyRecedeShift * xyRecede
-                            }
-                        },
-                    )
-                }
-                // Dec 19 bottom-gap fix: the Cover Flow detail
-                // backdrop (scrim + full-height art) renders here
-                // at the window root — above the home background,
-                // below the tab content, dock and status bar — so
-                // it reaches the physical bottom edge behind the
-                // dock instead of stopping short inside the tab
-                // subtree. Inert (no frame) whenever no detail is
-                // open.
-                com.overclocked.launcher.ui.components.CoverDetailBackdropHost(coverDetailBackdrop)
-                // Tab switches (v0.1.3, item 13): a smooth horizontal
-                // slide + fade — new tab slides in from the side, old
-                // one out the other way — never the drawer's roll-up.
-                // Forward (Home → Games → Apps → Settings) slides left;
-                // going back slides right.
-                // Settings back-navigation fix: AnimatedContent disposes the
-                // outgoing screen, and rememberSaveable state inside it (the
-                // Settings page, folds, scroll spots) was lost on return —
-                // B from Artwork/Platforms landed back on Appearance. The
-                // holder keeps each screen's saveable state alive across
-                // swaps so Back returns to the tab you came from.
-                val screenStateHolder = rememberSaveableStateHolder()
-
+    val launcherUi = remember { LauncherUi() }
+    // Each binder is its own local composable so no generated method captures more than one chunk.
     @Composable
-    fun LauncherTabScreens(targetScreen: Screen) {
-                    screenStateHolder.SaveableStateProvider(targetScreen) {
-                    when (targetScreen) {
-                        // Tile transparency (v0.1.7, item 9): the tile
-                        // alpha is provided to the home content only —
-                        // the overlays, sheets and dialogs in this Box
-                        // never see it, so it cannot leak into a full
-                        // screen (the Setup screen stays opaque).
-                        // B62 exception: the L2 social panel gets it
-                        // too (provided around the SocialPanel call
-                        // below) — its friend rows are tiles.
-                        Screen.HOME -> CompositionLocalProvider(
-                            LocalTileAlpha provides tileOpacity,
-                            com.overclocked.launcher.ui.components.LocalHomeAnimationsPaused provides
-                                (overlayUi.statDetail != null || overlayUi.quickSettingsOpen || addWidgetPickerOpen || overlayUi.setupOpen || reduceEffects),
-                            com.overclocked.launcher.ui.components.LocalGameLook provides com.overclocked.launcher.ui.components.GameLookConfig(
-                                gameHomeLook, gameHeroArtwork, gameLogoArtwork, onStyle = { xMenuWidgetId = focusedHomeItem?.widgetId; overlayUi.xMenuTarget = XMenuTarget.Game(it) },
-                                appLooks = appHomeLook, appHero = appHeroArtwork, appLogo = appLogoArtwork,
-                                onStyleApp = { _, pkg -> xMenuWidgetId = focusedHomeItem?.widgetId; overlayUi.xMenuTarget = XMenuTarget.App(pkg) }
-                            )
-                        ) {
-                            // v0.1.12: one unified home — the three styles are
-                            // widgets now, so there is no style to switch
-                            // between. The greeting, stats strip, drive-mode
-                            // card, widgets flow and pinned row all live here.
-                            // One home-screen body for every mode.
-                            // Scroll right passes ALL tiles with
-                            // global columns on one wide canvas;
-                            // Pages / Scroll down pass one page's
-                            // tiles on the 12-column square grid.
-                            val continuousCanvas = homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT
-                            val canvasCols = HOME_GRID_COLUMNS * (homePages.size + 1)
-                            val homeConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
-                            val effectiveViewportWidthDp = if (homeViewportWidthDp > 0f) homeViewportWidthDp
-                                else homeConfiguration.screenWidthDp.toFloat() / uiScale.coerceAtLeast(0.1f)
-                            val effectiveViewportHeightDp = if (homeViewportHeightDp > 0f) homeViewportHeightDp
-                                else homeConfiguration.screenHeightDp.toFloat() / uiScale.coerceAtLeast(0.1f)
-                            val continuousMetrics = homeGridMetrics(
-                                viewportWidthDp = effectiveViewportWidthDp,
-                                viewportHeightDp = effectiveViewportHeightDp,
-                                statsStripVisible = statsStripVisible,
-                                statSizes = statSizes,
-                                hiddenStats = hiddenStats,
-                                statOrder = statOrder,
-                                driveModeVisible = driveModeVisible,
-                                driveModeAtTop = driveModeAtTop,
-                                driveModeSize = driveModeSize,
-                                bottomClearanceDp = dockClearance.value,
-                                dockHidden = !dockVisible,
-                                // Bug 12: the canvas is fixed-height
-                                // too — same 6-row cell as Pages.
-                                fixedHeight = true
-                            )
-                            val canvasWidthDp = (continuousMetrics.horizontalPaddingDp +
-                                canvasCols * continuousMetrics.cellWidthDp).dp
-                            fun moveContinuousWidget(widget: HomeWidget, col: Int, row: Int) {
-                                val span = widget.size.spanCols()
-                                val targetPage = (col / HOME_GRID_COLUMNS).coerceAtLeast(0)
-                                val localCol = clampGridCol(col % HOME_GRID_COLUMNS, span)
-                                scope.launch {
-                                    if (targetPage >= homePages.size) {
-                                        repository.addHomePage(HomePageKind.BLANK)
-                                    }
-                                    repository.moveHomeWidgetToGrid(widget.id, localCol, row, targetPage)
-                                }
-                            }
-                            fun moveContinuousPinned(item: PinnedItem, col: Int, row: Int) {
-                                val span = item.size.spanCols()
-                                val targetPage = (col / HOME_GRID_COLUMNS).coerceAtLeast(0)
-                                val localCol = clampGridCol(col % HOME_GRID_COLUMNS, span)
-                                scope.launch {
-                                    if (targetPage >= homePages.size) {
-                                        repository.addHomePage(HomePageKind.BLANK)
-                                    }
-                                    repository.movePinnedItemToGrid(item.packageName, localCol, row, targetPage)
-                                }
-                            }
-                            LaunchedEffect(homeEditing, pickedUpWidgetId, pickedUpPinned, homeLayoutMode) {
-                                if (!homeEditing ||
-                                    (pickedUpWidgetId == null && pickedUpPinned == null) ||
-                                    homeLayoutMode != HomeLayoutMode.SCROLL_RIGHT
-                                ) {
-                                    continuousHorizontalTarget = null
-                                }
-                            }
-                            val homeScreenContent: @Composable (Int) -> Unit = { rawHomePage ->
-                            // Note 10 (Dec 19): clamp the page index
-                            // the pager hands us — a deletion can
-                            // shrink the page list under a composed
-                            // page, and an out-of-range page must
-                            // never reach the tile filters.
-                            val homePage = rawHomePage.coerceIn(
-                                0, (homePages.size - 1).coerceAtLeast(0)
-                            )
-                            val activeCarry = crossPageCarry
-                            val pagePinned = if (continuousCanvas) {
-                                pinnedItems.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
-                            } else {
-                                val base = pinnedItems.filter {
-                                    it.page == homePage && it.packageName != activeCarry?.pinnedPackage
-                                }
-                                val carried = activeCarry?.pinnedPackage
-                                    ?.takeIf { activeCarry.page == homePage }
-                                    ?.let { pkg -> pinnedItems.firstOrNull { it.packageName == pkg } }
-                                    ?.copy(page = homePage, gridCol = activeCarry.col, gridRow = activeCarry.row)
-                                if (carried != null) base + carried else base
-                            }
-                            val pageWidgets = if (continuousCanvas) {
-                                homeWidgets.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
-                            } else {
-                                val base = homeWidgets.filter {
-                                    it.page == homePage && it.id != activeCarry?.widgetId
-                                }
-                                val carried = activeCarry?.widgetId
-                                    ?.takeIf { activeCarry.page == homePage }
-                                    ?.let { id -> homeWidgets.firstOrNull { it.id == id } }
-                                    ?.copy(page = homePage, gridCol = activeCarry.col, gridRow = activeCarry.row)
-                                if (carried != null) base + carried else base
-                            }
-                            val carriedTileIds = activeCarry
-                                ?.takeIf { it.page != it.originPage }
-                                ?.let { c -> setOfNotNull(c.widgetId, c.pinnedPackage?.let { "pinned:$it" }) }
-                                ?: emptySet()
-                            UnifiedHomeScreen(
-                                editChromeFocusRequester = editChromeFocus,
-                                onEditFrameFocused = { lastEditFrameFocus = it },
-                                games = visibleGames,
-                                pinnedItems = pagePinned,
-                                widgets = pageWidgets,
-                                apps = installedApps,
-                                playtime = playtime,
-                                jumpBackInGame = jumpBackInGame,
-                                jumpBackInRanked = jumpBackInRanked,
-                                onOpenGameDetails = { game ->
-                                    homeDetailRequest = game
-                                    screen = Screen.LIBRARY
-                                },
-                                driveModeUi = driveModeUi,
-                                statsStripVisible = statsStripVisible && (continuousCanvas || homePage == 0),
-                                hiddenStats = hiddenStats,
-                                statSizes = statSizes,
-                                statOrder = statOrder,
-                                batterySamples = batterySamples,
-                                driveModeCompact = driveModeCompact,
-                                driveModeVisible = driveModeVisible && (continuousCanvas || homePage == 0),
-                                driveModeSize = driveModeSize,
-                                driveModeAtTop = driveModeAtTop,
-                                onToggleDriveModePosition = {
-                                    scope.launch { repository.setDriveModeAtTop(!driveModeAtTop) }
-                                },
-                                editing = homeEditing,
-                                pickedUpWidgetId = pickedUpWidgetId,
-                                pickedUpPinned = pickedUpPinned,
-                                pickedUpStat = pickedUpStat,
-                                pickedUpDriveMode = pickedUpDriveMode,
-                                onPickUpWidget = ::pickUpWidget,
-                                onDrop = {
-                                    cancelUncommittedCrossPageCarry()
-                                    pickedUpWidgetId = null
-                                    pickedUpPinned = null
-                                    pickedUpStat = null
-                                    pickedUpDriveMode = false
-                                    continuousHorizontalTarget = null
-                                },
-                                onRemoveWidget = onRemoveWidget,
-                                onMoveWidget = { widget, col, row ->
-                                    if (continuousCanvas) {
-                                        moveContinuousWidget(widget, col, row)
-                                    } else {
-                                        val carry = crossPageCarry?.takeIf { it.widgetId == widget.id && !it.committed }
-                                        if (carry != null) {
-                                            crossPageCarry = carry.copy(col = col, row = row, committed = true)
-                                        }
-                                        scope.launch {
-                                            repository.moveHomeWidgetToGrid(widget.id, col, row, newPage = homePage)
-                                            if (carry != null) {
-                                                val created = carry.autoCreatedPageIndex
-                                                if (created != null && created != homePage && created > 0 && created < homePages.size) {
-                                                    val hasRealTiles = homeWidgets.any { it.page == created && it.id != widget.id } ||
-                                                        pinnedItems.any { it.page == created }
-                                                    if (!hasRealTiles) repository.deleteHomePage(created)
-                                                }
-                                                crossPageCarry = null
-                                            }
-                                        }
-                                    }
-                                },
-                                onResizeWidget = { widget, size ->
-                                    scope.launch { repository.resizeHomeWidget(widget.id, size) }
-                                },
-                                onPickUpPinned = ::pickUpPinned,
-                                onRemovePinned = onRemovePinned,
-                                onMovePinned = { item, col, row ->
-                                    if (continuousCanvas) {
-                                        moveContinuousPinned(item, col, row)
-                                    } else {
-                                        val carry = crossPageCarry?.takeIf { it.pinnedPackage == item.packageName && !it.committed }
-                                        if (carry != null) {
-                                            crossPageCarry = carry.copy(col = col, row = row, committed = true)
-                                        }
-                                        scope.launch {
-                                            repository.movePinnedItemToGrid(item.packageName, col, row, newPage = homePage)
-                                            if (carry != null) {
-                                                val created = carry.autoCreatedPageIndex
-                                                if (created != null && created != homePage && created > 0 && created < homePages.size) {
-                                                    val hasRealTiles = homeWidgets.any { it.page == created } ||
-                                                        pinnedItems.any { it.page == created && it.packageName != item.packageName }
-                                                    if (!hasRealTiles) repository.deleteHomePage(created)
-                                                }
-                                                crossPageCarry = null
-                                            }
-                                        }
-                                    }
-                                },
-                                onResizePinned = { item, size ->
-                                    scope.launch { repository.resizePinnedItem(item.packageName, size) }
-                                },
-                                onPickUpStat = ::pickUpStat,
-                                onTapStat = { overlayUi.statDetail = it },
-                                updateState = updateState,
-                                onTapUpdates = ::checkUpdatesFromWidget,
-                                onRequestMediaPermission = ::requestMediaPermission,
-                                onOpenAchievements = ::openAchievementsFromWidget,
-                                milestoneStates = milestoneStates,
-                                comebackGameIds = milestoneComebackGames,
-                                onRetargetWidget = { widget, target, label ->
-                                    scope.launch {
-                                        repository.retargetHomeWidget(widget.id, target, label)
-                                    }
-                                },
-                                onChangePhotoWidget = ::changePhoto,
-                                onRemoveStat = onRemoveStat,
-                                onResizeStat = { statKey, size ->
-                                    scope.launch { repository.setStatSize(statKey, size) }
-                                },
-                                onMoveStat = { statKey, col ->
-                                    scope.launch { repository.setStatGridCol(statKey, col) }
-                                },
-                                statGridCols = statGridCols,
-                                onPickUpDriveMode = ::pickUpDriveMode,
-                                onRemoveDriveMode = onRemoveDriveMode,
-                                onToggleDriveModeCompact = {
-                                    scope.launch { repository.setDriveModeCompact(!driveModeCompact) }
-                                },
-                                onResizeDriveMode = { size ->
-                                    scope.launch { repository.setDriveModeSize(size) }
-                                },
-                                onLaunchApp = ::launchPackage,
-                                onOpenLibrary = { screen = Screen.LIBRARY },
-                                onLaunchGame = ::launchGame,
-                                onLongPressEmpty = {
-                                    // Long-press background: pages overview
-                                    // where pages exist; scroll-down keeps
-                                    // the old add-widget behavior.
-                                    if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) {
-                                        addWidgetPickerOpen = true
-                                    } else {
-                                        overlayUi.pagesOverviewOpen = true
-                                    }
-                                },
-                                gameArtwork = gameArtwork,
-                                gameHeroArtwork = gameHeroArtwork, // v0.2.3, bug 41
-                                gameIconArtwork = gameIconArtwork,
-                                gameArtworkFit = gameArtworkFit,
-                                onRetargetHero = { overlayUi.retargetHeroWidget = it },
-                                onOpenQuickSettings = { context.startActivity(android.content.Intent(context, com.overclocked.launcher.controlcenter.ControlCenterActivity::class.java)) },
-                                quickSettingsToggles = quickSettingsToggles,
-                                bottomClearance = dockClearance,
-                                dockHidden = !dockVisible,
-                                onStatToWidget = ::statToWidget,
-                                onWidgetEscapeAbove = ::widgetEscapeAbove,
-                                // v0.2.3, bug 46: floating add-widget button.
-                                onAddWidget = { addWidgetPickerOpen = true },
-                                dockPosition = dockPosition,
-                                onFloatingButtonFocused = { focusedHomeItem = null },
-                                onFocusedItem = { item ->
-                                    // Fix round (Note 12): focus-loss
-                                    // reports clear the held item only
-                                    // when they still name it, so a late
-                                    // loss can never erase a newer gain
-                                    // and X never targets a stale tile.
-                                    val lostId = item?.widgetId
-                                        ?.takeIf { it.startsWith(FOCUS_LOST_PREFIX) }
-                                        ?.removePrefix(FOCUS_LOST_PREFIX)
-                                    if (lostId != null) {
-                                        if (focusedHomeItem?.widgetId == lostId) {
-                                            focusedHomeItem = null
-                                        }
-                                    } else {
-                                        focusedHomeItem = item
-                                        // Bug 17: remember the origin
-                                        // tile across tab swaps.
-                                        item?.widgetId?.let { lastHomeTileId = it }
-                                    }
-                                },
-                                onOpenWidgetDetail = { overlayUi.detailWidgetId = it.id },
-                                quickTogglesPickerTick = quickTogglesPickerTick,
-                                // Note 10: ONLY the current page
-                                // attaches the shared content focus
-                                // requester. The pager composes
-                                // neighboring pages too; one
-                                // requester on several pages' focus
-                                // groups meant a request could hit a
-                                // disposing node (crash) or land on
-                                // the wrong page (focus desync).
-                                // Bug 17: scroll-right's canvas is
-                                // one content group (homePage 0)
-                                // while currentHomePage tracks the
-                                // visible slice — attach the
-                                // requester for the canvas too, or
-                                // the dock rescue requests an
-                                // unattached requester past slice 1.
-                                contentFocusRequester = if (continuousCanvas || homePage == currentHomePage) {
-                                    homeContentFocusRequester
-                                } else null,
-                                restoreTileId = lastHomeTileId,
-                                // R3 hotfix: per-page primary
-                                // entry claim + grid
-                                // directional handler.
-                                onRegisterEntryClaim = { claim ->
-                                    if (claim == null) homeEntryClaims.remove(homePage)
-                                    else homeEntryClaims[homePage] = claim
-                                },
-                                onRegisterDirectionHandler = { handler ->
-                                    if (handler == null) homeDirectionHandlers.remove(homePage)
-                                    else homeDirectionHandlers[homePage] = handler
-                                },
-                                onRegisterEditFallback = { fallback ->
-                                    if (fallback == null) homeEditFallbacks.remove(homePage)
-                                    else homeEditFallbacks[homePage] = fallback
-                                },
-                                // Pages / Scroll right: fixed-height
-                                // page, no vertical scrolling.
-                                verticalScrollEnabled = homeLayoutMode == HomeLayoutMode.SCROLL_DOWN,
-                                gridColumns = if (continuousCanvas) canvasCols else HOME_GRID_COLUMNS,
-                                canvasWidth = if (continuousCanvas) canvasWidthDp else null,
-                                carriedTileIds = carriedTileIds,
-                                onStepPage = if (!continuousCanvas && homeLayoutMode == HomeLayoutMode.PAGES) {
-                                    { step, currentRow, spanCols, spanRows, maxRowCount ->
-                                        val curCarry = crossPageCarry
-                                        val activeWidget = pickedUpWidgetId?.let { id -> homeWidgets.firstOrNull { it.id == id } }
-                                        val activePinned = pickedUpPinned?.let { pkg -> pinnedItems.firstOrNull { it.packageName == pkg } }
-                                        if (activeWidget != null || activePinned != null) {
-                                            val currentLogicalPage = curCarry?.page ?: homePage
-                                            val targetPage = currentLogicalPage + step
-                                            if (targetPage >= 0) {
-                                                val originPage = curCarry?.originPage ?: homePage
-                                                val targetCol = if (step > 0) 0 else (HOME_GRID_COLUMNS - spanCols).coerceAtLeast(0)
-                                                val maxRowBound = if (maxRowCount == Int.MAX_VALUE) Int.MAX_VALUE else (maxRowCount - spanRows).coerceAtLeast(0)
-                                                val targetRow = currentRow.coerceIn(0, maxRowBound)
-                                                val autoCreated = if (targetPage >= homePages.size) {
-                                                    scope.launch { repository.addHomePage(HomePageKind.BLANK) }
-                                                    curCarry?.autoCreatedPageIndex ?: targetPage
-                                                } else {
-                                                    curCarry?.autoCreatedPageIndex
-                                                }
-                                                crossPageCarry = CrossPageCarry(
-                                                    widgetId = activeWidget?.id,
-                                                    pinnedPackage = activePinned?.packageName,
-                                                    originPage = originPage,
-                                                    page = targetPage,
-                                                    col = targetCol,
-                                                    row = targetRow,
-                                                    autoCreatedPageIndex = autoCreated,
-                                                    committed = false
-                                                )
-                                                RiftEditFocus.log("pages carry step=$step $currentLogicalPage->$targetPage col=$targetCol row=$targetRow")
-                                                currentHomePage = targetPage
-                                            }
-                                        }
-                                    }
-                                } else null,
-                                onHorizontalMoveTarget = if (continuousCanvas) {
-                                    { leftPx, rightPx, seq ->
-                                        continuousHorizontalTarget = Triple(leftPx, rightPx, seq)
-                                    }
-                                } else null,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            }
-                            DisposableEffect(Unit) {
-                                onDispose { homeContentHasFocus = false }
-                            }
-                            BoxWithConstraints(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .onFocusChanged { homeContentHasFocus = it.hasFocus }
-                            ) {
-                                SideEffect {
-                                    homeViewportWidthDp = maxWidth.value
-                                    homeViewportHeightDp = maxHeight.value
-                                }
-                                if (themeFullLayout && (riftTheme.baseId == "cyber" || riftTheme.id == "cyber" || riftTheme.baseId == "aero" || riftTheme.id == "aero")) {
-                                    // The full layout shell is drawn above the tabs.
-                                    Box(Modifier.fillMaxSize())
-                                } else HomePagesHost(
-                                    mode = homeLayoutMode,
-                                    pages = homePages,
-                                    currentPage = currentHomePage,
-                                    onPageChange = {
-                                        // Bug 8: every page write
-                                        // carries its writer tag.
-                                        RiftEditFocus.log("pages write settled->$it")
-                                        currentHomePage = it
-                                    },
-                                    editing = homeEditing,
-                                    // R3 hotfix: the pager
-                                    // delegates directional
-                                    // presses to the settled
-                                    // page's arithmetic grid
-                                    // handler before spatial
-                                    // search / edge-flip.
-                                    pageDirectionHandler = { page, dir ->
-                                        homeDirectionHandlers[page]?.invoke(dir) == true
-                                    },
-                                    onAddPage = ::addHomePage,
-                                    onDeletePage = { index -> overlayUi.deletePageConfirm = index },
-                                    horizontalMoveTarget = continuousHorizontalTarget,
-                                    isPickupActive = pickedUpWidgetId != null || pickedUpPinned != null || pickedUpStat != null || pickedUpDriveMode,
-                                    modifier = Modifier.fillMaxSize(),
-                                    pageContent = homeScreenContent,
-                                    continuousContent = { homeScreenContent(0) }
-                                )
-                            }
-                        }
-                        Screen.LIBRARY -> if (fullLayoutShell) Box(Modifier.fillMaxSize()) else CompositionLocalProvider(LocalTileAlpha provides tileOpacity) {
-                            // Bug 3/17: library content focus group
-                            // (entry seeding + dock Up-rescue target).
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .focusRequester(libraryContentFocusRequester)
-                                    .focusGroup()
-                                    .onFocusChanged { libraryContentHasFocus = it.hasFocus }
-                            ) {
-                            LibraryScreen(
-                            onRegisterEntryClaim = { claim ->
-                                if (claim == null) screenEntryClaims.remove(Screen.LIBRARY)
-                                else screenEntryClaims[Screen.LIBRARY] = claim
-                            },
-                            yPressRequests = yPressRequests.collectAsState().value,
-                            onModalFocusChanged = { overlayUi.libraryModalOpen = it },
-                            games = visibleGames,
-                            milestoneStates = milestoneStates,
-                            milestoneCapturesCount = capturesCount,
-                            milestoneComebackGames = milestoneComebackGames,
-                            milestoneTrackingStartMs = milestoneTrackingStartMs,
-                            onRequestCapturesAccess = {
-                                capturesPermissionLauncher.launch(
-                                    arrayOf(
-                                        android.Manifest.permission.READ_MEDIA_IMAGES,
-                                        android.Manifest.permission.READ_MEDIA_VIDEO,
-                                    )
-                                )
-                            },
-                            romFolders = romFolders,
-                            parentRomFolder = parentRomFolder,
-                            romStorageWaiting = romStorageWaiting,
-                            parentMatchedSystems = parentMatchedSystems,
-                            emulatorChoices = emulatorChoices,
-                            consoleDefaultEmulators = consoleDefaultEmulators,
-                            consoleDriveModes = consoleDriveModes,
-                            gridColumns = gamesGridColumns,
-                            playtime = playtime,
-                            hiddenGames = hiddenGames,
-                            onPickFolder = ::pickFolder,
-                            onUnlinkFolder = { system, uri ->
-                                scope.launch {
-                                    repository.removeRomFolder(system, uri)
-                                    doRescan()
-                                }
-                            },
-                            onPickParentFolder = { parentFolderPicker.launch(null) },
-                            onUnlinkParentFolder = {
-                                scope.launch {
-                                    repository.removeParentRomFolder()
-                                    doRescan()
-                                }
-                            },
-                            onLaunchGame = ::launchGame,
-                            externalDetailGame = homeDetailRequest,
-                            onExternalDetailConsumed = { homeDetailRequest = null },
-                            externalConsole = fullLayoutConsole,
-                            onExternalConsoleConsumed = { fullLayoutConsole = null },
-                            onChangeEmulator = { game -> overlayUi.emulatorPickerGame = game },
-                            onConsoleDefaultEmulatorSelected = { system, emulator ->
-                                scope.launch { repository.setConsoleDefaultEmulator(system, emulator) }
-                            },
-                            onSwitch2DefaultEmulatorSelected = { emulator ->
-                                scope.launch {
-                                    repository.setConsoleDefaultEmulatorKey(
-                                        com.overclocked.launcher.data.Switch2Support.DEFAULT_KEY,
-                                        emulator,
-                                    )
-                                }
-                            },
-                            onSwitchBothDefaultEmulatorSelected = { emulator ->
-                                scope.launch {
-                                    repository.setConsoleDefaultEmulatorKey(
-                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
-                                        emulator,
-                                    )
-                                }
-                            },
-                            onSwitchBothDefaultEmulatorCleared = {
-                                scope.launch {
-                                    repository.clearConsoleDefaultEmulatorKey(
-                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
-                                    )
-                                }
-                            },
-                            onConsoleDriveModeSelected = { system, mode ->
-                                scope.launch { repository.setConsoleDriveMode(system, mode) }
-                            },
-                            onPinGame = ::addGameWidget,
-                            onHideGame = { game ->
-                                scope.launch { repository.setGameHidden(game.id, true) }
-                            },
-                            onUnhideGame = { game ->
-                                scope.launch { repository.setGameHidden(game.id, false) }
-                            },
-                            onOpenEmulatorInfo = ::openEmulatorInfo,
-                            onOpenFileLocation = ::openGameFile,
-                            onReportCompat = { game ->
-                                scope.launch {
-                                    com.overclocked.launcher.data.CompatReports.deviceAccessEnabled =
-                                        repository.enhancedAccessEnabled.first()
-                                }
-                                com.overclocked.launcher.data.CompatReports.openManual(
-                                    context,
-                                    com.overclocked.launcher.data.CompatReports.Draft(
-                                        gameId = game.id,
-                                        game = game.title,
-                                        platform = game.system.label,
-                                        emulatorLabel = emulatorForGame(game),
-                                        packageName = null,
-                                        fileUri = game.fileUri,
-                                        sessionMinutes = 0,
-                                        fps = com.overclocked.launcher.data.SessionFpsRecorder.last(),
-                                        manual = true,
-                                    ),
-                                    com.overclocked.launcher.data.Ochq.state.value.linked,
-                                )
-                            },
-                            onOpenSettings = { screen = Screen.SETTINGS },
-                            onOpenDownloadsForConsole = { system ->
-                                downloadsConsole = system
-                                settingsInitialPage = "DOWNLOADS"
-                                updatePageRequest++
-                                screen = Screen.SETTINGS
-                            },
-                            onOpenAccounts = {
-                                settingsInitialPage = "ACCOUNTS"
-                                screen = Screen.SETTINGS
-                            },
-                            gameArtwork = gameArtwork,
-                            gameHeroArtwork = gameHeroArtwork,
-                            gameLogoArtwork = gameLogoArtwork,
-                            gameSpineArtwork = gameSpineArtwork,
-                            consoleArtwork = consoleArtwork,
-                            droidDeckPackage = droidDeckPackage,
-                            onOpenDroidDeck = ::openDroidDeck,
-                            onAddPcGame = { overlayUi.addPcGameOpen = true },
-                            onOpenMachlator = ::openMachlator,
-                            droidDeckFolderLinked = droidDeckFolder != null,
-                            onPickDroidDeckFolder = { droidDeckFolderPicker.launch(null) },
-                            onRemovePcGame = { game -> scope.launch { repository.removeManualPcGame(game.id) } },
-                            onChangeGameArtwork = ::pickGameArtwork,
-                            onScrapeGameArtwork = ::scrapeGame,
-                            onBrowseGameArtwork = { game ->
-                                overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forGame(game)
-                            },
-                            onOpenGameArtworkFit = { game ->
-                                overlayUi.fitEditorTarget = ArtworkFitTarget.forGame(
-                                    game, gameArtwork[game.id],
-                                    gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT
-                                )
-                            },
-                            onSaveGameArtworkFit = { game, fit ->
-                                scope.launch { repository.setGameArtworkFit(game.id, fit) }
-                            },
-                            onChangeConsoleArtwork = ::pickConsoleArtwork,
-                            onScrapeConsoleArtwork = ::scrapeConsole,
-                            onBrowseConsoleArtwork = { system ->
-                                overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forConsole(system)
-                            },
-                            onOpenConsoleArtworkFit = { system ->
-                                overlayUi.fitEditorTarget = ArtworkFitTarget.forConsole(
-                                    system, consoleArtwork[system.name],
-                                    consoleArtworkFit[system.name] ?: ArtworkFit.DEFAULT
-                                )
-                            },
-                            gameArtworkFit = gameArtworkFit,
-                            consoleArtworkFit = consoleArtworkFit,
-                            onRemoveConsoleArtwork = { system ->
-                                scope.launch { repository.setConsoleArtwork(system, null) }
-                            },
-                            labelPosition = consoleLabelPosition,
-                            showGameCounts = showGameCounts,
-                            consoleTileSpans = consoleTileSpans,
-                            onConsoleTileSpanSelected = { system, span ->
-                                scope.launch { repository.setConsoleTileSpan(system, span) }
-                            },
-                            consoleGamesLayout = consoleGamesLayout,
-                            onConsoleGamesLayoutSelected = { layout ->
-                                scope.launch { repository.setConsoleGamesLayout(layout) }
-                            },
-                            libraryViewMode = libraryViewMode,
-                            onLibraryViewModeSelected = { mode ->
-                                scope.launch { repository.setLibraryViewMode(mode) }
-                            },
-                            requestedSubTab = librarySubTabRequest,
-                            onRequestedSubTabConsumed = { librarySubTabRequest = null },
-                            onSubTabChanged = { librarySubTab = it },
-                            onPlaylistsViewChanged = { libraryPlaylistsView = it },
-                            detailBottomClearance = detailBottomClearance,
-                            onCoverDetailOpenChanged = { libraryCoverDetailOpen = it },
-                            onGameDetailOpenChanged = { overlayUi.libraryGameDetailOpen = it },
-                            achievementsFocusGameId = achievementsFocusGameId,
-                            onAchievementsFocusConsumed = { achievementsFocusGameId = null },
-                            consoleGamesArtSize = consoleGamesArtSize,
-                            onConsoleGamesArtSizeSelected = { size ->
-                                scope.launch { repository.setConsoleGamesArtSize(size) }
-                            },
-                            // v0.4.5 (wave 1): Y detail menu, Milestones tab, playlists.
-                            gameMetadata = gameMetadata,
-                            installedApps = installedApps,
-                            // B63: the Y detail menu's favorite star —
-                            // games toggle the game flag, "app:" entries
-                            // toggle the app flag (same DataStore sets
-                            // the drawer and the Favorites widget use).
-                            onToggleFavorite = { game ->
-                                scope.launch {
-                                    if (game.id.startsWith("app:")) {
-                                        val pkg = game.id.removePrefix("app:")
-                                        repository.setAppFavorite(pkg, pkg !in favoriteAppPackages)
-                                    } else {
-                                        repository.setGameFavorite(game.id, game.id !in favoriteGameIds)
-                                    }
-                                }
-                            },
-                            gameDriveModes = gameDriveModes,
-                            gameFanModes = gameFanModes,
-                            beatenGameIds = beatenGameIds,
-                            playlists = playlists,
-                            gameFirstSeen = gameFirstSeen,
-                            onGameDriveModeSelected = { game, mode ->
-                                scope.launch { repository.setGameDriveMode(game.id, mode) }
-                            },
-                            onGameFanModeSelected = { game, mode ->
-                                scope.launch { repository.setGameFanMode(game.id, mode) }
-                            },
-                            onToggleGameBeaten = { game ->
-                                scope.launch { repository.setGameBeaten(game.id, game.id !in beatenGameIds) }
-                            },
-                            onCreatePlaylist = { name ->
-                                scope.launch { repository.addPlaylist(name) }
-                            },
-                            onCreatePlaylistWithGame = { name, game ->
-                                scope.launch {
-                                    val playlist = repository.addPlaylist(name)
-                                    repository.addGameToPlaylist(playlist.id, game.id)
-                                }
-                            },
-                            onRenamePlaylist = { playlist, name ->
-                                scope.launch { repository.renamePlaylist(playlist.id, name) }
-                            },
-                            onDeletePlaylist = { playlist ->
-                                scope.launch { repository.deletePlaylist(playlist.id) }
-                            },
-                            onAddGameToPlaylist = { playlistId, game ->
-                                scope.launch { repository.addGameToPlaylist(playlistId, game.id) }
-                            },
-                            onRemoveGameFromPlaylist = { playlistId, game ->
-                                scope.launch { repository.removeGameFromPlaylist(playlistId, game.id) }
-                            },
-                            onFetchGameMetadata = { game -> fetchMetadataFor(game, force = true) },
-                            // B72 (Wave 2): hand edits from the full
-                            // detail screen save straight back to the
-                            // stored metadata (flagged user-edited, so
-                            // a re-scrape never overwrites them).
-                            onSaveGameMetadata = { game, metadata ->
-                                scope.launch {
-                                    repository.setGameMetadata(
-                                        game.id,
-                                        metadata.copy(userEdited = true)
-                                    )
-                                }
-                            },
-                            // Playlist V3: subscriber name for the magazine cover.
-                            userName = userName,
-                            bottomClearance = dockClearance
-                            )
-                            }
-                        }
-                        // Apps tab (v0.1.11): the drawer is a real tab
-                        // now, not a bottom-sheet overlay — same
-                        // content (A–Z, search, filters, real icons,
-                        // long-press options), navigated to like the
-                        // Games tab. Launching just launches; there
-                        // is no sheet to dismiss any more.
-                        // Layout A tile backs follow the tile
-                        // transparency setting, like Home/Library.
-                        Screen.APPS -> if (fullLayoutShell) Box(Modifier.fillMaxSize()) else CompositionLocalProvider(LocalTileAlpha provides tileOpacity) {
-                            // Bug 17: apps content focus group.
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .focusRequester(appsContentFocusRequester)
-                                    .focusGroup()
-                                    .onFocusChanged { appsContentHasFocus = it.hasFocus }
-                            ) { AppDrawerTab(
-                            onRegisterEntryClaim = { claim ->
-                                if (claim == null) screenEntryClaims.remove(Screen.APPS)
-                                else screenEntryClaims[Screen.APPS] = claim
-                            },
-                            apps = installedApps,
-                            layout = drawerLayout,
-                            onLayoutSelected = { layout ->
-                                scope.launch { repository.setDrawerLayout(layout) }
-                            },
-                            controllerType = controllerType,
-                            onLaunchApp = { app -> launchPackage(app.packageName) },
-                            onPinApp = { app ->
-                                // Round 2: Pin toggles — the sheet
-                                // shows "Pinned to home" pressed.
-                                scope.launch {
-                                    if (pinnedItems.any { it.packageName == app.packageName }) {
-                                        repository.unpinApp(app.packageName)
-                                        Toast.makeText(context, "${app.label} unpinned from home", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        repository.pinApp(app)
-                                        Toast.makeText(context, "${app.label} pinned to home", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            pinnedAppPackages = pinnedItems.map { it.packageName }.toSet(),
-                            appGameOverrides = appGameOverrides,
-                            onSetAppGame = { app, isGame ->
-                                scope.launch { repository.setAppGameOverride(app.packageName, isGame) }
-                            },
-                            onSetCategory = { app, category ->
-                                scope.launch { repository.setAppCategory(app.packageName, category) }
-                            },
-                            onAppInfo = { app -> openAppInfo(app.packageName) },
-                            onUninstall = { app -> uninstallApp(app.packageName) },
-                            onEditAppArtwork = { app -> overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forApp(app.label, app.packageName) },
-                            onResetAppArtwork = { app ->
-                                scope.launch { repository.setAppArtwork(app.packageName, null) }
-                                Toast.makeText(context, "Icon reset", Toast.LENGTH_SHORT).show()
-                            },
-                            yPressRequests = if (screen == Screen.APPS) yPressRequests.collectAsState().value else 0,
-                            xPressRequests = if (screen == Screen.APPS) xPressRequests.collectAsState().value else 0,
-                            favoriteAppPackages = favoriteAppPackages,
-                            onToggleFavoriteApp = { app ->
-                                scope.launch { repository.setAppFavorite(app.packageName, app.packageName !in favoriteAppPackages) }
-                            },
-                            onEditAppMetadata = { app ->
-                                scope.launch {
-                                    val md = com.overclocked.launcher.data.MetadataFetcher.fetchMetadata(app.label)
-                                    repository.setGameMetadata("app:${app.packageName}", md)
-                                    Toast.makeText(context, "Metadata updated for ${app.label}", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            bottomClearance = dockClearance
-                        ) } }
-                        Screen.SETTINGS -> if (fullLayoutShell) Box(Modifier.fillMaxSize()) else Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .focusRequester(settingsContentFocusRequester)
-                                .focusGroup()
-                                .onFocusChanged { settingsContentHasFocus = it.hasFocus }
-                        ) { androidx.compose.runtime.CompositionLocalProvider(
-                            com.overclocked.launcher.ui.components.LocalOpenDownloadsForConsole provides { system ->
-                                downloadsConsole = system
-                                settingsInitialPage = "DOWNLOADS"
-                                updatePageRequest++
-                            },
-                        ) { SettingsScreen(
-                            onRegisterEntryClaim = { claim ->
-                                if (claim == null) screenEntryClaims.remove(Screen.SETTINGS)
-                                else screenEntryClaims[Screen.SETTINGS] = claim
-                            },
-                            restoreEntryOnReturn = settingsReturnFromSubScreen,
-                            onRestoreEntryConsumed = { settingsReturnFromSubScreen = false },
-                            // v0.1.12: no home-style picker — the
-                            // styles are widgets now.
-                            userName = userName,
-                            onUserNameChanged = { name -> scope.launch { repository.setUserName(name) } },
-                            uiScale = uiScale,
-                            onUiScaleChanged = { scale -> scope.launch { repository.setUiScale(scale) } },
-                            accentArgb = accentArgb,
-                            onAccentChanged = { argb -> scope.launch { repository.setAccentArgb(argb) } },
-                            dockSize = dockSize,
-                            onDockSizeSelected = { size -> scope.launch { repository.setDockSize(size) } },
-                            dockPosition = dockPosition,
-                            onDockPositionSelected = { position ->
-                                scope.launch { repository.setDockPosition(position) }
-                            },
-                            homeLayoutMode = homeLayoutMode,
-                            onHomeLayoutModeSelected = { mode ->
-                                scope.launch { repository.setHomeLayoutMode(mode) }
-                            },
-                            // v0.2.0, item 9: labels under the dock
-                            // icons, on every dock size.
-                            dockShowLabels = dockShowLabels,
-                            onDockShowLabelsChanged = { show ->
-                                scope.launch { repository.setDockShowLabels(show) }
-                            },
-                            // v0.2.0, item 8: battery display in the
-                            // status bar.
-                            batteryDisplay = batteryDisplay,
-                            onBatteryDisplaySelected = { mode ->
-                                scope.launch { repository.setBatteryDisplay(mode) }
-                            },
-                            dockAutoHide = dockAutoHide,
-                            onDockAutoHideSelected = { value ->
-                                scope.launch { repository.setDockAutoHide(value) }
-                            },
-                            clock24Hour = clock24Hour,
-                            onClock24HourChanged = { enabled ->
-                                scope.launch { repository.setClock24Hour(enabled) }
-                            },
-                            consoleDefaultEmulators = consoleDefaultEmulators,
-                            onConsoleDefaultEmulatorSelected = { system, emulator ->
-                                scope.launch { repository.setConsoleDefaultEmulator(system, emulator) }
-                            },
-                            onSwitch2DefaultEmulatorSelected = { emulator ->
-                                scope.launch {
-                                    repository.setConsoleDefaultEmulatorKey(
-                                        com.overclocked.launcher.data.Switch2Support.DEFAULT_KEY,
-                                        emulator,
-                                    )
-                                }
-                            },
-                            onSwitchBothDefaultEmulatorSelected = { emulator ->
-                                scope.launch {
-                                    repository.setConsoleDefaultEmulatorKey(
-                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
-                                        emulator,
-                                    )
-                                }
-                            },
-                            onSwitchBothDefaultEmulatorCleared = {
-                                scope.launch {
-                                    repository.clearConsoleDefaultEmulatorKey(
-                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
-                                    )
-                                }
-                            },
-                            consoleDriveModes = consoleDriveModes,
-                            onConsoleDriveModeSelected = { system, mode ->
-                                scope.launch { repository.setConsoleDriveMode(system, mode) }
-                            },
-                            consoleArtwork = consoleArtwork,
-                            onChangeConsoleArtwork = ::pickConsoleArtwork,
-                            onScrapeConsoleArtwork = ::scrapeConsole,
-                            onRemoveConsoleArtwork = { system ->
-                                scope.launch { repository.setConsoleArtwork(system, null) }
-                            },
-                            gridColumns = gamesGridColumns,
-                            onGridColumnsSelected = { columns ->
-                                scope.launch { repository.setGamesGridColumns(columns) }
-                            },
-                            consoleLabelPosition = consoleLabelPosition,
-                            onConsoleLabelPositionSelected = { position ->
-                                scope.launch { repository.setConsoleLabelPosition(position) }
-                            },
-                            showGameCounts = showGameCounts,
-                            onShowGameCountsChanged = { shown ->
-                                scope.launch { repository.setShowGameCounts(shown) }
-                            },
-                            homeBackground = homeBackground,
-                            lockBackground = lockBackground,
-                            onBuiltInBackgroundSelected = { bg ->
-                                scope.launch { repository.setBuiltInBackground(bg) }
-                            },
-                            onPickBackgroundImage = ::pickBackgroundImage,
-                            onRemoveCustomBackground = {
-                                scope.launch { repository.clearCustomBackgroundImage() }
-                            },
-                            onPickBackgroundGif = ::pickBackgroundGif,
-                            onRemoveBackgroundGif = {
-                                scope.launch { repository.clearBackgroundGif() }
-                            },
-                            onStockBackgroundSelected = { assetUri, target ->
-                                scope.launch { repository.setStockBackgroundGif(assetUri, target) }
-                            },
-                            quickSettingsToggles = quickSettingsToggles,
-                            onQuickSettingsTogglesChanged = { toggles ->
-                                scope.launch { repository.setQuickSettingsToggles(toggles) }
-                            },
-                            focusOutlineArgb = focusOutlineArgb,
-                            onFocusOutlineColorChanged = { argb ->
-                                scope.launch { repository.setFocusOutlineArgb(argb) }
-                            },
-                            installedApps = installedApps,
-                            appGameOverrides = appGameOverrides,
-                            onSetAppGame = { pkg, isGame ->
-                                scope.launch { repository.setAppGameOverride(pkg, isGame) }
-                            },
-                            gamesWidgetStyle = gamesWidgetStyle,
-                            onGamesWidgetStyleChanged = { st ->
-                                scope.launch { repository.setGamesWidgetStyle(st) }
-                            },
-                            focusOutlineStyle = focusOutlineStyle,
-                            onFocusOutlineStyleChanged = { style ->
-                                scope.launch { repository.setFocusOutlineStyle(style) }
-                            },
-                            focusOutlineThickness = focusOutlineThickness,
-                            onFocusOutlineThicknessChanged = { thickness ->
-                                scope.launch { repository.setFocusOutlineThickness(thickness) }
-                            },
-                            dataFolderUri = dataFolderUri,
-                            onDataFolderPicked = ::onDataFolderPicked,
-                            steamGridDbKey = steamGridDbKey,
-                            onSteamGridDbKeyChanged = ::onSteamGridDbKeyChanged,
-                            keyValid = steamGridDbKeyValid,
-                            onTestApiKey = ::testApiKey,
-                            // B72 (Wave 2): the six metadata sources'
-                            // optional logins/keys + metadata-only
-                            // scrape-all (no SteamGridDB key needed).
-                            metadataCreds = metadataCreds,
-                            onMetadataCredsChanged = { creds ->
-                                scope.launch { repository.setMetadataCredentials(creds) }
-                            },
-                            metadataScrapeStatus = metadataScrapeStatus,
-                            metadataScraping = metadataScraping,
-                            onScrapeAllMetadata = ::scrapeAllMetadata,
-                            // v0.4.5/B48: token login — the QR lives in
-                            // the L2 Steam tab and in the Settings Steam
-                            // row's own dialog; the tab/dialog report
-                            // the id + name, and sign-out clears the
-                            // encrypted tokens plus the saved id/name.
-                            steamId64 = steamId64,
-                            // v0.4.5: show the Steam persona name, never the raw id.
-                            steamDisplayName = steamDisplayName,
-                            onSteamSignedIn = { id ->
-                                scope.launch { repository.setSteamId64(id) }
-                            },
-                            onSteamSelfName = { name ->
-                                scope.launch { repository.setSteamDisplayName(name) }
-                            },
-                            onSteamSignOut = {
-                                com.overclocked.launcher.data.SteamAuth.clearTokens(context)
-                                scope.launch {
-                                    repository.setSteamId64("")
-                                    repository.setSteamDisplayName("")
-                                }
-                            },
-                            discordClientId = discordClientId,
-                            onDiscordClientIdChanged = ::onDiscordClientIdChanged,
-                            onOpenSetup = { overlayUi.setupOpen = true },
-                            onOpenArtwork = {
-                                artworkReturnTo = Screen.SETTINGS
-                                screen = Screen.ARTWORK
-                            },
-                            lockScreenEnabled = lockScreenEnabled,
-                            onLockScreenChanged = onLockScreenChanged,
-                            toastOverlayEnabled = toastOverlayEnabled,
-                            onToastOverlayChanged = onToastOverlayChanged,
-                            lockScreenWidgets = lockScreenWidgets,
-                            onLockScreenWidgetsChanged = { widgets ->
-                                scope.launch { repository.setLockScreenWidgets(widgets) }
-                            },
-                            overlayGranted = overlayGranted,
-                            notificationAccessGranted = notificationAccessGranted,
-                            onOpenOverlaySettings = {
-                                context.startActivity(
-                                    Permissions.overlayPermissionIntent(context)
-                                )
-                            },
-                            onOpenNotificationAccessSettings = {
-                                context.startActivity(Permissions.notificationAccessIntent())
-                            },
-                            onOpenPlatforms = {
-                                platformsReturnTo = Screen.SETTINGS
-                                screen = Screen.PLATFORMS
-                            },
-                            dockOpacity = dockOpacity,
-                            onDockOpacityChanged = { value ->
-                                scope.launch { repository.setDockOpacity(value) }
-                            },
-                            tileOpacity = tileOpacity,
-                            solidTiles = solidTiles,
-                            onSolidTilesChanged = { scope.launch { repository.setSolidTiles(it) } },
-                            reduceEffects = reduceEffects,
-                            onReduceEffectsChanged = { scope.launch { repository.setReduceEffects(it) } },
-                            showControllerHints = showControllerHints,
-                            onShowControllerHintsChanged = { scope.launch { repository.setShowControllerHints(it) } },
-                            onTileOpacityChanged = { value ->
-                                scope.launch { repository.setTileOpacity(value) }
-                            },
-                            romFolders = romFolders,
-                            parentRomFolder = parentRomFolder,
-                            parentMatchedSystems = parentMatchedSystems,
-                            games = visibleGames,
-                            controllerType = controllerType,
-                            onControllerTypeSelected = { type ->
-                                scope.launch { repository.setControllerType(type) }
-                            },
-                            onPickFolder = ::pickFolder,
-                            onUnlinkFolder = { system, uri ->
-                                scope.launch {
-                                    repository.removeRomFolder(system, uri)
-                                    doRescan()
-                                }
-                            },
-                            onPickParentFolder = { parentFolderPicker.launch(null) },
-                            droidDeckFolder = droidDeckFolder,
-                            droidDeckGameCount = importedPcGames.size,
-                            onPickDroidDeckFolder = { droidDeckFolderPicker.launch(null) },
-                            onUnlinkParentFolder = {
-                                scope.launch {
-                                    repository.removeParentRomFolder()
-                                    doRescan()
-                                }
-                            },
-                            onRescan = ::doRescan,
-                            scanning = scanning,
-                            bottomClearance = dockClearance,
-                            repository = repository,
-                            initialPage = settingsInitialPage,
-                            downloadsConsole = downloadsConsole,
-                            requestedPage = settingsInitialPage,
-                            pageRequestCount = updatePageRequest,
-                            updateAutoDownload = updateAutoDownload,
-                            onUpdateAutoDownloadConsumed = { updateAutoDownload = false },
-                            onUpdateAvailable = { tag, versionCode ->
-                                overlayUi.updatePrompt = tag to versionCode
-                            }
-                        ) } }
-                        Screen.ARTWORK -> ArtworkScreen(
-                            games = visibleGames,
-                            gameArtwork = gameArtwork,
-                            consoleArtwork = consoleArtwork,
-                            gameHeroArtwork = gameHeroArtwork, // v0.2.3, bug 41
-                            gameLogoArtwork = gameLogoArtwork,
-                            consoleHeroArtwork = consoleHeroArtwork,
-                            consoleLogoArtwork = consoleLogoArtwork,
-                            gameMetadata = gameMetadata,
-                            outcomes = scrapeOutcomes,
-                            scraping = scrapingArtwork,
-                            scrapeProgress = scrapeProgress,
-                            scrapeStatus = scrapeStatus,
-                            keyValid = steamGridDbKeyValid,
-                            keyBlank = steamGridDbKey.isBlank(),
-                            scrapeRegion = scrapeRegion,
-                            onScrapeRegionSelected = { region ->
-                                scope.launch { repository.setScrapeRegion(region) }
-                            },
-                            availablePlatforms = GameSystem.romSystems.filter { system ->
-                                romFolders[system.name].orEmpty().isNotEmpty() ||
-                                    visibleGames.any { it.system == system }
-                            },
-                            scrapeTypesOff = scrapeTypesOff,
-                            onScrapeTypesOffChanged = { off -> scope.launch { repository.setScrapeTypesOff(off) } },
-                            selectedPlatforms = scrapePlatforms,
-                            onSelectedPlatformsChanged = { platforms ->
-                                scope.launch { repository.setScrapePlatforms(platforms) }
-                            },
-                            onScrapeAll = ::scrapeAllArtwork,
-                            onScrapeGame = ::scrapeGame,
-                            onScrapeConsole = ::scrapeConsole,
-                            onPickGameArtwork = ::pickGameArtwork,
-                            onPickConsoleArtwork = ::pickConsoleArtwork,
-                            onBrowseGameArtwork = { game ->
-                                overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forGame(game)
-                            },
-                            onBrowseConsoleArtwork = { system ->
-                                overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forConsole(system)
-                            },
-                            onOpenGameArtworkFit = { game ->
-                                overlayUi.fitEditorTarget = ArtworkFitTarget.forGame(
-                                    game, gameArtwork[game.id],
-                                    gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT
-                                )
-                            },
-                            onOpenConsoleArtworkFit = { system ->
-                                overlayUi.fitEditorTarget = ArtworkFitTarget.forConsole(
-                                    system, consoleArtwork[system.name],
-                                    consoleArtworkFit[system.name] ?: ArtworkFit.DEFAULT
-                                )
-                            },
-                            gameArtworkFit = gameArtworkFit,
-                            consoleArtworkFit = consoleArtworkFit,
-                            onRemoveGameArtwork = { game ->
-                                scope.launch { repository.setGameArtwork(game.id, null) }
-                            },
-                            onRemoveConsoleArtwork = { system ->
-                                scope.launch { repository.setConsoleArtwork(system, null) }
-                            },
-                            onFetchMetadata = { game -> fetchMetadataFor(game, force = true) },
-                            onClearDownloadedMedia = ::clearDownloadedArtwork,
-                            cachedMediaCount = gameArtwork.values.count {
-                                SteamGridDb.isDownloadedArtwork(it, dataFolderUri)
-                            } + consoleArtwork.values.count {
-                                SteamGridDb.isDownloadedArtwork(it, dataFolderUri)
-                            },
-                            onOpenSettings = { screen = Screen.SETTINGS },
-                            onBack = { screen = artworkReturnTo },
-                            bottomClearance = dockClearance
-                        )
-                        Screen.SOCIAL -> com.overclocked.launcher.ui.screens.SocialScreen(
-                            accent = accent,
-                            tab = socialTab,
-                            onTabSelected = { socialTab = it },
-                            onClose = { closeSocial() },
-                            onLaunchSteamGame = { appId ->
-                                val ddPkg = frontEndPackage("DroidDeck")
-                                if (ddPkg == null) {
-                                    Toast.makeText(context, "DroidDeck is not installed", Toast.LENGTH_LONG).show()
-                                } else if (!launchDroidDeckGame(ddPkg, appId, "STEAM", "social:steam:$appId")) {
-                                    launchPackage(ddPkg, trackAs = "social:steam:$appId")
-                                }
-                            },
-                            onOpenSettings = {
-                                closeSocial()
-                                settingsInitialPage = "SOCIAL"
-                                screen = Screen.SETTINGS
-                            },
-                            onOpenGamerCard = {
-                                com.overclocked.launcher.controlcenter.CcPanelState.gamerCardOpen = true
-                            },
-                            onSteamSelfName = { name ->
-                                scope.launch { repository.setSteamDisplayName(name) }
-                            },
-                            onSteamSignedIn = { id ->
-                                scope.launch { repository.setSteamId64(id) }
-                            },
-                        )
-                        Screen.PLATFORMS -> PlatformsScreen(
-                            romFolders = romFolders,
-                            parentRomFolder = parentRomFolder,
-                            parentMatchedSystems = parentMatchedSystems,
-                            parentMatchedFolders = parentMatchedFolders,
-                            games = visibleGames,
-                            onAddFolder = ::pickFolder,
-                            onReplaceFolder = ::pickFolderToReplace,
-                            onRemoveFolder = { system, uri ->
-                                scope.launch {
-                                    repository.removeRomFolder(system, uri)
-                                    doRescan()
-                                }
-                            },
-                            onOpenDroidDeck = ::openDroidDeck,
-                            onOpenMachlator = ::openMachlator,
-                            onBack = { screen = platformsReturnTo },
-                            bottomClearance = dockClearance,
-                            gameArtwork = gameArtwork,
-                            consoleArtwork = consoleArtwork,
-                            onScrapeConsole = ::scrapeConsole,
-                            onRescan = ::doRescan,
-                            scanning = scanning,
-                            playtime = playtime,
-                            onPickConsoleArtwork = ::pickConsoleArtwork,
-                            onScrapeConsoleArtwork = ::scrapeConsole,
-                            onRemoveConsoleArtwork = { system ->
-                                scope.launch { repository.setConsoleArtwork(system, null) }
-                            },
-                            consoleDefaultEmulators = consoleDefaultEmulators,
-                            consoleDriveModes = consoleDriveModes,
-                            onConsoleDefaultEmulatorSelected = { system, emulator ->
-                                scope.launch { repository.setConsoleDefaultEmulator(system, emulator) }
-                            },
-                            onSwitch2DefaultEmulatorSelected = { emulator ->
-                                scope.launch {
-                                    repository.setConsoleDefaultEmulatorKey(
-                                        com.overclocked.launcher.data.Switch2Support.DEFAULT_KEY,
-                                        emulator,
-                                    )
-                                }
-                            },
-                            onSwitchBothDefaultEmulatorSelected = { emulator ->
-                                scope.launch {
-                                    repository.setConsoleDefaultEmulatorKey(
-                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
-                                        emulator,
-                                    )
-                                }
-                            },
-                            onSwitchBothDefaultEmulatorCleared = {
-                                scope.launch {
-                                    repository.clearConsoleDefaultEmulatorKey(
-                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
-                                    )
-                                }
-                            },
-                            onConsoleDriveModeSelected = { system, mode ->
-                                scope.launch { repository.setConsoleDriveMode(system, mode) }
-                            },
-                            installedApps = installedApps,
-                            onReportCompat = { game ->
-                                com.overclocked.launcher.data.CompatReports.openManual(
-                                    context,
-                                    com.overclocked.launcher.data.CompatReports.Draft(
-                                        gameId = game.id,
-                                        game = game.title,
-                                        platform = game.system.label,
-                                        emulatorLabel = emulatorForGame(game),
-                                        packageName = null,
-                                        fileUri = game.fileUri,
-                                        sessionMinutes = 0,
-                                        fps = com.overclocked.launcher.data.SessionFpsRecorder.last(),
-                                        manual = true,
-                                    ),
-                                    com.overclocked.launcher.data.Ochq.state.value.linked,
-                                )
-                            },
-                        )
-                    }
-                    }
+    fun bindLauncherUi0() {
+    bindLauncherStates0(launcherUi, homePagesState, homeWidgetsState, pinnedItemsState, homeEditingState, crossPageCarryState, currentHomePageState, pickedUpWidgetIdState, pickedUpPinnedState, pickedUpStatState, pickedUpDriveModeState, continuousHorizontalTargetState, screenState, fullLayoutSettingsDeepState, artworkReturnToState, platformsReturnToState, socialReturnToState, fullLayoutPaneState, fullLayoutOverlayState, fullLayoutConsoleState, fullLayoutDetailGameState, emulatorPickerGameState, statDetailState, quickSettingsOpenState, addWidgetPickerOpenState, dockAutoHideState, homeLayoutModeState, dockVisibleState, lastInteractionMsState, homeContentHasFocusState, dockHasFocusState, restoreDockFocusHomeState, libraryContentHasFocusState, appsContentHasFocusState, settingsContentHasFocusState, socialTabState, achievementsFocusGameIdState, librarySubTabRequestState, settingsInitialPageState, updatePageRequestState, updatePromptState)
     }
-
+    bindLauncherUi0()
     @Composable
-    fun androidx.compose.foundation.layout.BoxScope.LauncherThemedOverlays() {
-                // Rift Radio sheet (0.6.0 track): opened from the
-                // status-pill segment or Settings → Rift Radio.
-                val radioSheetOpen by com.overclocked.launcher.data.RiftRadio.sheetOpen.collectAsState()
-                if (radioSheetOpen) {
-                    com.overclocked.launcher.ui.components.RadioSheet()
-                }
-
-                // v0.3.0 shared frame: controller hint bar (opposite the
-                // dock; hidden with a centered dock or in edit mode) and the
-                // accent control center grip on the panel edge (only when the
-                // system-wide edge handle is off, so there is never two).
-                val tabIndex = when (screen) { Screen.HOME -> 0; Screen.LIBRARY -> 1; Screen.APPS -> 2; Screen.SETTINGS -> 3; else -> -1 }
-                if (tabIndex >= 0 && dockPosition != DockPosition.CENTER && !homeEditing && !themeFullLayout) {
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = dockVisible,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier
-                            .align(if (dockPosition == DockPosition.RIGHT) Alignment.BottomStart else Alignment.BottomEnd)
-                            // Home also has the floating add-widget button in that
-                            // corner: the hints sit just inside it.
-                            .padding(
-                                start = if (dockPosition == DockPosition.RIGHT &&
-                                    com.overclocked.launcher.ui.theme.isGlassTheme(riftTheme)
-                                ) 34.dp else 16.dp,
-                                end = 16.dp,
-                                bottom = 10.dp
-                            )
-                    ) {
-                        if (showControllerHints) {
-                            val hintBand = if (com.overclocked.launcher.ui.theme.isGlassTheme(riftTheme)) {
-                                com.overclocked.launcher.ui.components.riftNavHintBandHeight(dockSize)
-                            } else dockSize.barHeight
-                            Box(Modifier.height(hintBand), contentAlignment = Alignment.Center) {
-                                com.overclocked.launcher.ui.components.ControllerHintBar(
-                                    com.overclocked.launcher.ui.components.tabHints(
-                                        tabIndex, controllerType,
-                                        gameFocused = tabIndex == 0 && focusedHomeItem?.gameId != null && homeContentHasFocus && !dockHasFocus
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-                val ccCfg by remember { com.overclocked.launcher.controlcenter.CcRepository(context).config }
-                    .collectAsState(initial = null)
-                // v0.4.0: the grip folds away while the control center is open.
-                val ccOpen by com.overclocked.launcher.controlcenter.CcPanelState.open.collectAsState()
-                ccCfg?.let { cfg ->
-                    // R2 Bug 13 (Dec 20): the grip folds away
-                    // during home edit mode too — edit drags
-                    // near the edge kept sliding the Control
-                    // Center in over the grid. Normal outside
-                    // edit mode.
-                    if (tabIndex >= 0 && !ccOpen && !homeEditing && !(cfg.edgeHandle && android.provider.Settings.canDrawOverlays(context))) {
-                        val right = cfg.panelSide == com.overclocked.launcher.controlcenter.PanelSide.RIGHT
-                        com.overclocked.launcher.ui.components.ControlCenterGrip(
-                            onOpen = { context.startActivity(android.content.Intent(context, com.overclocked.launcher.controlcenter.ControlCenterActivity::class.java)) },
-                            rightSide = right,
-                            modifier = Modifier.align(if (right) Alignment.CenterEnd else Alignment.CenterStart)
-                        )
-                    }
-                }
-
-                // Edit-mode chrome. Fix round (Dec 19, 2026,
-                // Note 2): ONE compact bottom row — Done /
-                // Layout & pages / + Add widget with slim
-                // hints. Bug 6 (Dec 20 retest): the bar sits
-                // at the very bottom OVERLAYING the dock zone
-                // (the dock hides while editing; B/Done exits
-                // and the dock returns) instead of floating
-                // above it covering tile rows. Up returns
-                // focus to the last tile frame.
-                if (homeEditing && screen == Screen.HOME) {
-                    // R2 Bug 16 (Dec 20): shrink-wrapped bar.
-                    // ModalHints' fillMaxWidth stretched the
-                    // row across the whole bottom with dead
-                    // space over the last tile row; the hints
-                    // now render inline at content width, the
-                    // pills run small, and the bar is only as
-                    // wide as Done / Layout & pages / + Add
-                    // widget / hints. Dock-overlay position
-                    // and B-dismiss unchanged (both passed).
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 10.dp)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
-                            .background(androidx.compose.ui.graphics.Color(0xF5141318))
-                            .border(
-                                1.dp,
-                                androidx.compose.ui.graphics.Color.White.copy(alpha = 0.11f),
-                                androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
-                            )
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            // Bug 17: the chrome is a focus group
-                            // so its requester reliably delegates
-                            // to the first pill; the claim result
-                            // is logged (it was silent before).
-                            .focusRequester(editChromeFocus)
-                            .focusGroup()
-                            .onPreviewKeyEvent { e ->
-                                if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
-                                    e.key == androidx.compose.ui.input.key.Key.DirectionUp
-                                ) {
-                                    val direct = lastEditFrameFocus?.let {
-                                        runCatching { it.requestFocus() }.isSuccess
-                                    } ?: false
-                                    val fallbackPage = if (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT) 0 else currentHomePage
-                                    val landed = direct ||
-                                        (homeEditFallbacks[fallbackPage]?.invoke() == true) ||
-                                        (homeEditFallbacks[0]?.invoke() == true)
-                                    RiftEditFocus.log("edit chrome up -> frame req=$landed")
-                                    true
-                                } else false
-                            },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        com.overclocked.launcher.ui.components.PillButton("Done", onClick = { exitHomeEdit() }, labelColor = accent, small = true)
-                        com.overclocked.launcher.ui.components.PillButton("Layout & pages", onClick = { overlayUi.homeLayoutMenuOpen = true }, small = true)
-                        com.overclocked.launcher.ui.components.PillButton("+ Add widget", onClick = {
-                            // On the ghost page there is no page to add to yet.
-                            if (currentHomePage >= homePages.size) overlayUi.addPageDialogOpen = true
-                            else addWidgetPickerOpen = true
-                        }, primary = true, small = true)
-                        // R2 Bug 16: content-width hints (same
-                        // glyphs as ModalHints, no fillMaxWidth
-                        // stretch). X reads Resize in edit mode
-                        // (R2 Bug 12's controller grab).
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(start = 4.dp)
-                        ) {
-                            listOf(
-                                com.overclocked.launcher.ui.components.ControllerHint(
-                                    "A", "Pick up/drop",
-                                    com.overclocked.launcher.ui.components.MenuSheetColors.Green
-                                ),
-                                com.overclocked.launcher.ui.components.ControllerHint(
-                                    "X", "Resize",
-                                    androidx.compose.ui.graphics.Color(0xFF5AA0E8)
-                                ),
-                                com.overclocked.launcher.ui.components.ControllerHint(
-                                    "Y", "Remove",
-                                    com.overclocked.launcher.ui.theme.OverclockedColors.Bad
-                                ),
-                                com.overclocked.launcher.ui.components.ControllerHint(
-                                    "B", "Done",
-                                    com.overclocked.launcher.ui.theme.OverclockedColors.Bad
-                                )
-                            ).forEach { h ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    com.overclocked.launcher.ui.components.HintGlyph(h.key, h.color)
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(h.label.uppercase(), style = com.overclocked.launcher.controlcenter.mono(9.5f, 600, com.overclocked.launcher.controlcenter.Cc.Muted, 0.1f))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Quick-settings panel (v0.1.5, item 22): opened from the
-                // quick-settings home widget or with the R2 trigger.
-                // Overlays everything, including the dock.
-                // v0.3.0: R2 opens the Notifications panel only; every
-                // other quick setting lives in the control center.
-                if (overlayUi.quickSettingsOpen || overlayUi.notificationsShown) {
-                    LaunchedEffect(overlayUi.quickSettingsOpen) { onNotificationsOpenChanged(overlayUi.quickSettingsOpen) }
-                    // Notifications use the 1920 canvas scale already applied by
-                    // the activity density, including the UI size setting.
-                    run {
-                        com.overclocked.launcher.ui.components.NotificationsPanel(
-                            accent = accent,
-                            onClose = {
-                                overlayUi.quickSettingsOpen = false
-                                onNotificationsOpenChanged(false)
-                            },
-                            visible = overlayUi.quickSettingsOpen,
-                            onClosed = {
-                                overlayUi.notificationsShown = false
-                                onNotificationsOpenChanged(false)
-                            },
-                            use24Hour = clock24Hour,
-                            batteryDisplay = batteryDisplay,
-                            // Chris, Dec 12: the scrape-progress
-                            // item lands back on the SteamGridDB
-                            // artwork screen (the panel closes
-                            // itself right after this).
-                            onOpenScraper = {
-                                if (screen != Screen.ARTWORK) artworkReturnTo = screen
-                                screen = Screen.ARTWORK
-                            },
-                            onOpenDownloads = {
-                                settingsInitialPage = "DOWNLOADS"
-                                updatePageRequest += 1
-                                screen = Screen.SETTINGS
-                            },
-                        )
-                    }
-                    // B62: the overlay copy of the status pill is gone —
-                    // the Notifications panel is a Dialog now, and a
-                    // main-window pill can never draw above a dialog
-                    // window (it would sit dimmed behind the scrim and
-                    // double-render against the copy inside the dialog).
-                    // The pill is drawn inside the dialog instead
-                    // (NotificationsPanel), at the same anchor corner,
-                    // and it covers the open AND close animations
-                    // because the dialog stays mounted until onClosed.
-                }
-
-                com.overclocked.launcher.ui.components.GamerCardHost(accent)
-
-                // Full-screen update prompt: pops when an update
-                // check finds a newer build. Dialog window, so it
-                // sits above everything including the panels.
-                overlayUi.updatePrompt?.let { (promptTag, promptVersionCode) ->
-                    val dm = context.resources.displayMetrics
-                    androidx.compose.runtime.CompositionLocalProvider(
-                        LocalDensity provides Density(maxOf(dm.widthPixels, dm.heightPixels) / 1920f * 1.2f, 1f)
-                    ) {
-                        com.overclocked.launcher.ui.components.UpdatePrompt(
-                            repository = repository,
-                            tag = promptTag,
-                            versionCode = promptVersionCode,
-                            onLater = {
-                                overlayUi.updatePrompt = null
-                                scope.launch {
-                                    repository.recordUpdatePromptDismissal(
-                                        promptTag,
-                                        promptVersionCode,
-                                        System.currentTimeMillis() +
-                                            java.util.concurrent.TimeUnit.HOURS.toMillis(24)
-                                    )
-                                }
-                            },
-                            onInstallStarted = { overlayUi.updatePrompt = null }
-                        )
-                    }
-                }
-
-                // Signature toast (0.5.6, Blade First): one
-                // bottom-middle toast for every source — Discord
-                // DMs enqueue here; RA unlocks, milestones,
-                // downloads, update alerts and the app-update
-                // heads-up enqueue from their own call sites into
-                // RiftToastBus. A DM that arrives while the social
-                // panel is open (or stale) never enqueues. The
-                // toast never takes controller focus; A/B act on
-                // it through the root interceptor above, only in
-                // its hold phase.
-                val dmToast by DiscordSocial.incomingDmToast.collectAsState()
-                LaunchedEffect(dmToast?.messageId) {
-                    val toast = dmToast ?: return@LaunchedEffect
-                    if (!socialPanelOpen &&
-                        System.currentTimeMillis() - toast.receivedMs < 10_000
-                    ) {
-                        RiftToastBus.enqueue(
-                            kind = RiftToastKind.DISCORD,
-                            kicker = "DISCORD · NEW MESSAGE",
-                            title = toast.friendName,
-                            body = toast.preview,
-                            target = RiftToastTarget.Discord(toast.friendId),
-                            dedupeKey = "discord:${toast.messageId}",
-                        )
-                    }
-                    kotlinx.coroutines.delay(6_000)
-                    if (DiscordSocial.incomingDmToast.value?.messageId == toast.messageId) {
-                        DiscordSocial.dismissIncomingDmToast()
-                    }
-                }
-                // Swap screens: while the map / art is on the bottom display, its Blade toast goes there too.
-                val toastOnBottom = com.overclocked.launcher.data.DualScreenBus.active.collectAsState().value &&
-                    (com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState().value ||
-                        com.overclocked.launcher.data.DualScreenBus.simulating.collectAsState().value) &&
-                    com.overclocked.launcher.data.DualScreenBus.scene.collectAsState().value != com.overclocked.launcher.data.DualScene.Idle
-                if (!toastOnBottom) RiftToastHost(
-                    holdAppUpdate = overlayUi.updatePrompt != null,
-                    onOpen = { event -> openToastTarget(event) },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 92.dp),
-                )
-                // 0.6.0: bottom-screen Presentation (off unless the Displays toggle is on and a second display exists).
-                com.overclocked.launcher.ui.dual.DualScreenHost(accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current)
-                // Testing aid: single-screen preview of the dual-screen layouts.
-                com.overclocked.launcher.ui.dual.DualSimOverlay(Modifier.matchParentSize())
-                // Dual screen: top-screen focus marker, tap-to-focus, hero mirror when Home is on the bottom.
-                val dualScope = androidx.compose.runtime.rememberCoroutineScope()
-                val dualLaunch: (String) -> Unit = androidx.compose.runtime.remember {
-                    { id: String ->
-                        dualScope.launch {
-                            repository.scannedGames.first().firstOrNull { it.id == id }?.let { launchGame(it) }
-                        }
-                        Unit
-                    }
-                }
-                com.overclocked.launcher.ui.dual.DualFocusFrame(isBottom = false, modifier = Modifier.matchParentSize(), observeTouches = false) {
-                    com.overclocked.launcher.ui.dual.DualMainLayer(onLaunch = dualLaunch, modifier = Modifier.matchParentSize())
-                }
-                com.overclocked.launcher.ui.components.CompatReportHost(
-                    onPickDriverFolder = { pickCompatFolder("drivers") },
-                    onPickConfigFolder = { pickCompatFolder(it) },
-                    onOpenNexusSignIn = { screen = Screen.SETTINGS },
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp),
-                )
-
-                // (The Through the Tear overlay moved out of
-                // this scaled layer — see below the Box.)
-
-                // SteamGridDB artwork browser (v0.1.8, item 7): a full
-                // overlay — browse the images for a game or console
-                // and pick one directly. The chosen image downloads
-                // to the same place a scrape would put it.
-                overlayUi.artworkBrowserTarget?.let { target ->
-                    ArtworkBrowserScreen(
-                        title = target.title,
-                        initialQuery = target.initialQuery,
-                        targetKey = target.targetKey,
-                        apiKey = steamGridDbKey,
-                        region = scrapeRegion,
-                        metadataCreds = metadataCreds,
-                        // Big PR: per-game Browse gets a Metadata
-                        // category (ScreenScraper-primary fetch).
-                        currentMetadata = target.gameId?.let { gameMetadata[it] },
-                        onFetchMetadata = target.gameId?.let { gid ->
-                            {
-                                scannedGames.firstOrNull { it.id == gid }?.let { g ->
-                                    scope.launch { scrapeSpineFor(g) }
-                                }
-                                Unit
-                            }
-                        },
-                        isGame = target.gameId != null,
-                        gameSystem = target.gameId?.let { id -> scannedGames.firstOrNull { it.id == id }?.system },
-                        dataFolderUri = dataFolderUri,
-                        onArtworkChosen = { path ->
-                            scope.launch {
-                                if (target.isConsole && target.system != null) {
-                                    repository.setConsoleArtwork(target.system, path)
-                                } else if (target.appPackage != null) {
-                                    repository.setAppArtwork(target.appPackage, path)
-                                } else if (target.gameId != null) {
-                                    repository.setGameArtwork(target.gameId, path)
-                                    // 0.6.0 Cover Artist: a browsed pick is manual art.
-                                    repository.recordManualArt(target.gameId)
-                                }
-                            }
-                            overlayUi.artworkBrowserTarget = null
-                            Toast.makeText(context, "Artwork set", Toast.LENGTH_SHORT).show()
-                        },
-                        onOpenSettings = {
-                            overlayUi.artworkBrowserTarget = null
-                            screen = Screen.SETTINGS
-                        },
-                        onClose = { overlayUi.artworkBrowserTarget = null },
-                        // v0.2.0, item 7: the mockup footer's Scrape /
-                        // Upload buttons, wired to the same actions
-                        // the Artwork screen offers. The browser
-                        // closes first, so the scrape progress / the
-                        // picked image lands on the screen underneath.
-                        onScrapeArtwork = if (target.appPackage != null) null else ({
-                            overlayUi.artworkBrowserTarget = null
-                            if (target.isConsole && target.system != null) {
-                                scrapeConsole(target.system)
-                            } else {
-                                scannedGames.firstOrNull { it.id == target.gameId }
-                                    ?.let(::scrapeGame)
-                            }
-                        }),
-                        onUploadImage = if (target.appPackage != null) null else ({
-                            overlayUi.artworkBrowserTarget = null
-                            if (target.isConsole && target.system != null) {
-                                pickConsoleArtwork(target.system)
-                            } else {
-                                scannedGames.firstOrNull { it.id == target.gameId }
-                                    ?.let(::pickGameArtwork)
-                            }
-                        }),
-                        // v0.2.2, bug 32: start the preview on the
-                        // artwork currently set on the target, and
-                        // wire the preview's Delete button to remove it.
-                        currentArtworkPath = if (target.appPackage != null) {
-                            appArtwork[target.appPackage]
-                        } else if (target.isConsole && target.system != null) {
-                            consoleArtwork[target.system.name]
-                        } else {
-                            target.gameId?.let { gameArtwork[it] }
-                        },
-                        onRemoveArtwork = {
-                            scope.launch {
-                                if (target.isConsole && target.system != null) {
-                                    repository.setConsoleArtwork(target.system, null)
-                                } else if (target.appPackage != null) {
-                                    repository.setAppArtwork(target.appPackage, null)
-                                } else if (target.gameId != null) {
-                                    repository.setGameArtwork(target.gameId, null)
-                                }
-                            }
-                            overlayUi.artworkBrowserTarget = null
-                            Toast.makeText(context, "Artwork removed", Toast.LENGTH_SHORT).show()
-                        },
-                        // v0.2.3, bug 41: three separate slots — each
-                        // tab assigns its own; a pick stays in the
-                        // browser (no close, no toast).
-                        currentSlotArtworkPaths = if (target.isConsole && target.system != null) {
-                            val k = target.system.name
-                            mapOf(
-                                com.overclocked.launcher.data.ArtworkSlot.ICON to consoleArtwork[k],
-                                com.overclocked.launcher.data.ArtworkSlot.HERO to consoleHeroArtwork[k],
-                                com.overclocked.launcher.data.ArtworkSlot.LOGO to consoleLogoArtwork[k]
-                            )
-                        } else if (target.appPackage != null) {
-                            val k = target.appPackage
-                            mapOf(
-                                com.overclocked.launcher.data.ArtworkSlot.ICON to appArtwork[k],
-                                com.overclocked.launcher.data.ArtworkSlot.HERO to appHeroArtwork[k],
-                                com.overclocked.launcher.data.ArtworkSlot.LOGO to appLogoArtwork[k]
-                            )
-                        } else {
-                            val k = target.gameId
-                            mapOf(
-                                // B76: Box art is the cover; Icon is its own slot and never the cover.
-                                com.overclocked.launcher.data.ArtworkSlot.BOX to k?.let { gameArtwork[it] },
-                                com.overclocked.launcher.data.ArtworkSlot.ICON to k?.let { gameIconArtwork[it] },
-                                com.overclocked.launcher.data.ArtworkSlot.HERO to k?.let { gameHeroArtwork[it] },
-                                com.overclocked.launcher.data.ArtworkSlot.LOGO to k?.let { gameLogoArtwork[it] },
-                                com.overclocked.launcher.data.ArtworkSlot.SPINE to k?.let { gameSpineArtwork[it] }
-                            )
-                        },
-                        onArtworkChosenForSlot = { slot, path ->
-                            scope.launch {
-                                if (target.isConsole && target.system != null) {
-                                    repository.setConsoleArtworkSlot(target.system, slot, path)
-                                } else if (target.appPackage != null) {
-                                    repository.setAppArtworkSlot(target.appPackage, slot, path)
-                                    Toast.makeText(context, "${slot.label} saved", Toast.LENGTH_SHORT).show()
-                                } else if (target.gameId != null) {
-                                    repository.setGameArtworkSlot(target.gameId, slot, path)
-                                    // 0.6.0 Cover Artist: a browsed slot pick is manual art.
-                                    repository.recordManualArt(target.gameId)
-                                }
-                            }
-                        },
-                        onRemoveSlotArtwork = { slot ->
-                            scope.launch {
-                                if (target.isConsole && target.system != null) {
-                                    repository.setConsoleArtworkSlot(target.system, slot, null)
-                                } else if (target.appPackage != null) {
-                                    repository.setAppArtworkSlot(target.appPackage, slot, null)
-                                } else if (target.gameId != null) {
-                                    repository.setGameArtworkSlot(target.gameId, slot, null)
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                // Hero widget retarget (v0.1.8, item 12a): pick which
-                // game the hero card shows.
-                overlayUi.retargetHeroWidget?.let { widget ->
-                    AlertDialog(
-                        onDismissRequest = { overlayUi.retargetHeroWidget = null },
-                        title = {
-                            Text(
-                                "Hero game",
-                                style = OverclockedTypography.titleLarge,
-                                color = OverclockedColors.TextPrimary
-                            )
-                        },
-                        text = {
-                            Column(modifier = Modifier.heightIn(max = 400.dp)) {
-                                Text(
-                                    "Which game should this hero card show?",
-                                    style = OverclockedTypography.bodyMedium,
-                                    color = OverclockedColors.TextMuted
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                LazyColumn {
-                                    items(visibleGames, key = { it.id }) { game ->
-                                        Text(
-                                            game.title,
-                                            style = OverclockedTypography.bodyLarge,
-                                            color = if (game.id == widget.target) accent
-                                            else OverclockedColors.TextPrimary,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    scope.launch {
-                                                        repository.retargetHomeWidget(
-                                                            widget.id, game.id, game.title
-                                                        )
-                                                    }
-                                                    overlayUi.retargetHeroWidget = null
-                                                }
-                                                .padding(vertical = 8.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = { overlayUi.retargetHeroWidget = null }) {
-                                Text("Cancel", color = OverclockedColors.TextMuted)
-                            }
-                        },
-                        containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp
-                    )
-                }
-
-                // Per-tile artwork fit editor (v0.1.8, item 12b).
-                overlayUi.fitEditorTarget?.let { target ->
-                    ArtworkFitSheet(
-                        title = target.title,
-                        artPath = target.artPath,
-                        currentFit = target.currentFit,
-                        onSave = { fit ->
-                            scope.launch {
-                                if (target.isConsole && target.system != null) {
-                                    repository.setConsoleArtworkFit(target.system, fit)
-                                } else if (target.gameId != null) {
-                                    repository.setGameArtworkFit(target.gameId, fit)
-                                }
-                            }
-                        },
-                        onDismiss = { overlayUi.fitEditorTarget = null }
-                    )
-                }
+    fun bindLauncherUi1() {
+    bindLauncherStates1(launcherUi, customizationState, reduceEffectsState, emulatorChoicesState, consoleDefaultEmulatorsState, gameMetadataState, enhancedEnabledState, gameDriveModesState, consoleDriveModesState, gameFanModesState, accentArgbState, appGameOverridesState, resumeOptOutsState, riftThemeState, homeBackgroundState, scrapeTypesOffState, steamGridDbKeyState, scrapePlatformsState, scrapeRegionState, dataFolderUriState, gameArtworkFitState, consoleArtworkState, consoleArtworkFitState, tileOpacityState, gameHomeLookState, gameHeroArtworkState, gameLogoArtworkState, focusedHomeItemState, xMenuWidgetIdState, appHomeLookState, appHeroArtworkState, appLogoArtworkState, homeViewportWidthDpState, uiScaleState, homeViewportHeightDpState, statsStripVisibleState, statSizesState, hiddenStatsState, statOrderState, driveModeVisibleState, driveModeAtTopState)
     }
-
-
-                AnimatedContent(
-                    targetState = screen,
-                    transitionSpec = {
-                        val style = customization.transition
-                        val instant = reduceEffects || style == com.overclocked.launcher.data.TransitionStyle.INSTANT
-                        val enterMs = com.overclocked.launcher.data.RiftCustomizationStore.motionDurationMs(300, reduceEffects)
-                        val fadeMs = com.overclocked.launcher.data.RiftCustomizationStore.motionDurationMs(250, reduceEffects)
-                        if (instant || enterMs == 0) {
-                            fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
-                        } else {
-                            val forward = targetState.ordinal > initialState.ordinal
-                            when (style) {
-                                com.overclocked.launcher.data.TransitionStyle.FADE ->
-                                    fadeIn(animationSpec = tween(fadeMs)) togetherWith fadeOut(animationSpec = tween(fadeMs))
-                                com.overclocked.launcher.data.TransitionStyle.SLIDE -> {
-                                    val enter = slideInHorizontally(
-                                        animationSpec = tween(enterMs, easing = FastOutSlowInEasing),
-                                        initialOffsetX = { if (forward) it / 3 else -it / 3 }
-                                    )
-                                    val exit = slideOutHorizontally(
-                                        animationSpec = tween(enterMs, easing = FastOutSlowInEasing),
-                                        targetOffsetX = { if (forward) -it / 3 else it / 3 }
-                                    )
-                                    enter togetherWith exit
-                                }
-                                else -> {
-                                    val enter = slideInHorizontally(
-                                        animationSpec = tween(enterMs, easing = FastOutSlowInEasing),
-                                        initialOffsetX = { if (forward) it / 3 else -it / 3 }
-                                    ) + fadeIn(animationSpec = tween(fadeMs))
-                                    val exit = slideOutHorizontally(
-                                        animationSpec = tween(enterMs, easing = FastOutSlowInEasing),
-                                        targetOffsetX = { if (forward) -it / 3 else it / 3 }
-                                    ) + fadeOut(animationSpec = tween(com.overclocked.launcher.data.RiftCustomizationStore.motionDurationMs(200, reduceEffects)))
-                                    enter togetherWith exit
-                                }
-                            }
-                        }
-                    },
-                    label = "tab-switch"
-                ) { targetScreen ->
-                    val chromeInsets = com.overclocked.launcher.ui.theme.themeChromeInsets(
-                        pack = riftTheme,
-                        showStatus = true,
-                        fullLayout = themeFullLayout,
-                    )
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .padding(
-                                start = chromeInsets.start,
-                                end = if (fullLayoutShell) 0.dp else chromeInsets.end,
-                                bottom = if (fullLayoutShell) 0.dp else chromeInsets.bottom,
-                            )
-                    ) {
-                        // Settings background travels with the Settings page.
-                        // Drawing it outside AnimatedContent swapped it in as soon
-                        // as the tab changed, so All Apps slid away over the
-                        // Settings background before Settings itself arrived.
-                        if (targetScreen == Screen.SETTINGS || targetScreen == Screen.ARTWORK || targetScreen == Screen.PLATFORMS) {
-                            com.overclocked.launcher.ui.components.SettingsBackground(Modifier.fillMaxSize())
-                        }
-                        Box(
-                            Modifier.fillMaxSize().graphicsLayer {
-                                if (targetScreen == Screen.HOME) {
-                                    val s = 1f - 0.025f * xyRecede
-                                    scaleX = s
-                                    scaleY = s
-                                    translationX = -xyRecedeShift * xyRecede
-                                }
-                            },
-                        ) {
-                            LauncherTabScreens(targetScreen)
-                        }
-                    }
-                }
-
-                // Floating dock — a compact content-width pill overlaid on
-                // the screens, aligned left / center / right from Settings.
-                // Order (v0.1.5, item 2): exactly four items — Home /
-                // Games / Apps / Settings. The pinned-app slot from v0.1.4
-                // is gone, and Apps is a plain item with no accent circle.
-                // Auto-hide (item 1): slides away after the idle time and
-                // reappears on interaction or tab change.
-                // Dock auto-hide (v0.1.6, Cocoon-style): when the timer
-                // fires the dock slides down and disappears, leaving just
-                // a thin strip at the very bottom — part of the launcher,
-                // not the system gesture bar. Moving down to the strip
-                // (tap, hover, or stick-down focus onto it) pops the dock
-                // back up with a smooth slide. v0.2.0, item 23: the
-                // dock is a true overlay now — content scrolls
-                // underneath it and the bottom clearance is a
-                // constant 8dp, so hiding the dock reveals no extra
-                // space and the layout never shifts.
-                AnimatedVisibility(
-                    // Bug 6: the dock steps aside while editing —
-                    // the edit bar overlays its zone, and B/Done
-                    // (exitHomeEdit) brings the dock back.
-                    visible = dockVisible && !homeEditing && !themeFullLayout,
-                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-                    modifier = if (com.overclocked.launcher.ui.theme.isGlassTheme(riftTheme)) {
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    } else {
-                        Modifier.align(
-                            when (dockPosition) {
-                                DockPosition.LEFT -> Alignment.BottomStart
-                                DockPosition.CENTER -> Alignment.BottomCenter
-                                DockPosition.RIGHT -> Alignment.BottomEnd
-                            }
-                        )
-                    }
-                ) {
-                    val selectedTab = when (screen) { Screen.HOME -> 0; Screen.LIBRARY -> 1; Screen.APPS -> 2; Screen.SETTINGS -> 3; else -> -1 }
-                    val dockFocusMod = Modifier.onFocusChanged {
-                        dockHasFocus = it.hasFocus
-                        if (it.hasFocus) focusedHomeItem = null // v0.2.3, bug 48
-                    }
-                    if (com.overclocked.launcher.ui.theme.isGlassTheme(riftTheme)) {
-                        com.overclocked.launcher.ui.components.RiftNavDock(
-                            selectedTab = selectedTab,
-                            dockSize = dockSize,
-                            dockPosition = dockPosition,
-                            showShoulders = showControllerHints,
-                            homeFocusRequester = homeFocusRequester,
-                            modifier = dockFocusMod,
-                            onHome = { goHome() },
-                            onApps = { screen = Screen.APPS },
-                            onGames = { screen = Screen.LIBRARY },
-                            onSettings = { screen = Screen.SETTINGS },
-                            onPrev = { cycleTab(-1) },
-                            onNext = { cycleTab(+1) },
-                        )
-                    } else {
-                        com.overclocked.launcher.ui.components.LauncherDock(
-                            selectedTab = selectedTab,
-                            dockSize = dockSize,
-                            opacity = dockOpacity,
-                            showLabels = dockShowLabels,
-                            homeFocusRequester = homeFocusRequester,
-                            modifier = dockFocusMod,
-                            onHome = { goHome() },
-                            onApps = { screen = Screen.APPS },
-                            onGames = { screen = Screen.LIBRARY },
-                            onSettings = { screen = Screen.SETTINGS }
-                        )
-                    }
-                }
-                AnimatedVisibility(
-                    // Bug 6: no dock strip during editing either —
-                    // the edit bar owns the bottom zone.
-                    visible = !dockVisible && dockAutoHide != DockAutoHide.OFF && !homeEditing && !themeFullLayout,
-                    enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
-                    exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(bottom = 4.dp)
-                            .size(width = 120.dp, height = 6.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (stripFocused) LocalAccentColor.current
-                                else OverclockedColors.Card.copy(alpha = dockOpacity)
-                            )
-                            .clickable { pokeDock() }
-                            .focusOutline()
-                            // The strip is the last focus stop (v0.1.7,
-                            // item 6): reaching it by stick-down restores
-                            // the dock. It flashes the accent while
-                            // focused, as the dock slides back up.
-                            .focusRequester(stripFocusRequester)
-                            .onFocusChanged { state ->
-                                stripFocused = state.isFocused
-                                if (state.isFocused) {
-                                    // v0.1.8, items 1 & 3: the strip can
-                                    // gain focus by plain traversal as
-                                    // well as via the DPAD_DOWN
-                                    // interceptor below — and in the
-                                    // plain-traversal path the
-                                    // interceptor's flag was never set,
-                                    // so when the dock slid back up
-                                    // focus stayed on the exiting strip
-                                    // and died with it: stick-up then
-                                    // had no origin at all, and the
-                                    // home screen was stuck on the dock
-                                    // (on Games the Down search fails,
-                                    // so the interceptor path ran and
-                                    // focus landed on a dock item).
-                                    // Setting the flag here routes focus
-                                    // onto the Home dock item in both
-                                    // paths, so the dock pops up the
-                                    // moment focus lands on the strip
-                                    // and focus always has somewhere
-                                    // to go back up from.
-                                    restoreDockFocusHome = true
-                                    pokeDock()
-                                }
-                            }
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        if (event.type == PointerEventType.Enter) pokeDock()
-                                    }
-                                }
-                            }
-                    )
-                }
-
-                // Fixed top bar (v0.1.11): the status bar (battery % /
-                // Wi-Fi / time) is PINNED at the top and NEVER slides
-                // with the tab switch — the tab content slides
-                // underneath it. v0.2.0, item 14: the "Hello, [name]"
-                // greeting is back IN this bar (left side, Home only —
-                // on Games/Apps the bar is status items only, as the
-                // mockup shows); it used to live in the scrolling
-                // home content below the bar. The bar shows the
-                // status only, right-aligned. It renders
-                // on Home, Games and Apps, and NOT at all on
-                // Settings / Artwork / Platforms (the hazed-out bar
-                // there was unnecessary and glitchy). The fade in /
-                // out is the only animation — the bar never slides.
-                // The bar is never a focus stop (StatusBarContent
-                // has no focus node) and the launcher stays
-                // true-fullscreen (no Android status bar). The
-                // translucent bar keeps the text readable over tiles
-                // scrolling behind it.
-                // Dual screen: the status bar lives on exactly one physical screen (Settings > System > Displays > Status bar).
-                val dualStatusActive = com.overclocked.launcher.data.DualScreenBus.active.collectAsState().value
-                val dualStatusBottom = com.overclocked.launcher.data.DualScreenPrefs.statusBarOnBottom.collectAsState().value
-                val dualSimShowing = com.overclocked.launcher.data.DualScreenBus.simulating.collectAsState().value
-                // Single-screen preview covers this window: hide the bar only when the simulated bottom view is showing and the bar belongs there.
-                val dualHideTopStatus = dualStatusActive && dualStatusBottom &&
-                    (!dualSimShowing || com.overclocked.launcher.data.DualScreenPrefs.previewBottom.collectAsState().value)
-                DrawLauncherChrome(
-                    dualHideTopStatus = dualHideTopStatus,
-                    theme = riftTheme,
-                    fullLayout = themeFullLayout,
-                    showShell = fullLayoutShell,
-                    pane = when (screen) {
-                        Screen.LIBRARY -> if (fullLayoutPane == com.overclocked.launcher.ui.screens.FullLayoutPane.CONSOLES) fullLayoutPane else com.overclocked.launcher.ui.screens.FullLayoutPane.GAMES
-                        Screen.APPS -> com.overclocked.launcher.ui.screens.FullLayoutPane.APPS
-                        Screen.SETTINGS -> com.overclocked.launcher.ui.screens.FullLayoutPane.SETTINGS
-                        else -> fullLayoutPane
-                    },
-                    games = visibleGames,
-                    playtime = playtime,
-                    gameArtwork = gameArtwork,
-                    jumpBackInGame = jumpBackInGame,
-                    jumpBackInRanked = jumpBackInRanked,
-                    favoriteCount = favoriteGameIds.size,
-                    clock24Hour = clock24Hour,
-                    apps = installedApps,
-                    userName = userName,
-                    homeScreen = screen == Screen.HOME,
-                    libraryScreen = screen == Screen.LIBRARY,
-                    settingsScreen = screen == Screen.SETTINGS,
-                    coverDetailOpen = libraryCoverDetailOpen,
-                    batteryDisplay = batteryDisplay,
-                    chromeVisible = screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS || screen == Screen.SETTINGS || screen == Screen.PLATFORMS || screen == Screen.SOCIAL,
-                    onPane = { pane ->
-                        fullLayoutPane = pane
-                        screen = when (pane) {
-                            com.overclocked.launcher.ui.screens.FullLayoutPane.HOME -> Screen.HOME
-                            com.overclocked.launcher.ui.screens.FullLayoutPane.GAMES,
-                            com.overclocked.launcher.ui.screens.FullLayoutPane.CONSOLES -> Screen.LIBRARY
-                            com.overclocked.launcher.ui.screens.FullLayoutPane.APPS -> Screen.APPS
-                            com.overclocked.launcher.ui.screens.FullLayoutPane.SETTINGS -> Screen.SETTINGS
-                        }
-                    },
-                    onLaunchGame = ::launchGame,
-                    onOpenGameDetails = { game ->
-                        val cyberFull = themeFullLayout && (riftTheme.baseId == "cyber" || riftTheme.id == "cyber")
-                        if (cyberFull) {
-                            fullLayoutDetailGame = game
-                        } else {
-                            homeDetailRequest = game
-                            fullLayoutOverlay = true
-                            screen = Screen.LIBRARY
-                        }
-                    },
-                    onOpenConsole = { system ->
-                        val cyberFull = themeFullLayout && (riftTheme.baseId == "cyber" || riftTheme.id == "cyber")
-                        if (!cyberFull) {
-                            fullLayoutConsole = system
-                            fullLayoutOverlay = true
-                            screen = Screen.LIBRARY
-                        }
-                    },
-                    onLaunchApp = { app -> launchPackage(app.packageName) },
-                    onOpenSettingsSection = {
-                        val themedFull = themeFullLayout && (
-                            riftTheme.baseId == "cyber" || riftTheme.id == "cyber" ||
-                                riftTheme.baseId == "aero" || riftTheme.id == "aero"
-                            )
-                        if (!themedFull) {
-                            fullLayoutSettingsDeep = true
-                            screen = Screen.SETTINGS
-                        }
-                    },
-                    onOpenQuickSettings = {
-                        context.startActivity(android.content.Intent(context, com.overclocked.launcher.controlcenter.ControlCenterActivity::class.java))
-                    },
-                    onLongPressGreeting = { addWidgetPickerOpen = true },
-                    settingsHost = { page ->
-                        androidx.compose.runtime.key(page) {
-                            androidx.compose.runtime.CompositionLocalProvider(
-                            com.overclocked.launcher.ui.components.LocalOpenDownloadsForConsole provides { system ->
-                                downloadsConsole = system
-                                settingsInitialPage = "DOWNLOADS"
-                                updatePageRequest++
-                            },
-                        ) { com.overclocked.launcher.ui.screens.SettingsScreen(
-                            onRegisterEntryClaim = { claim ->
-                                if (claim == null) screenEntryClaims.remove(Screen.SETTINGS)
-                                else screenEntryClaims[Screen.SETTINGS] = claim
-                            },
-                            restoreEntryOnReturn = settingsReturnFromSubScreen,
-                            onRestoreEntryConsumed = { settingsReturnFromSubScreen = false },
-                            // v0.1.12: no home-style picker — the
-                            // styles are widgets now.
-                            userName = userName,
-                            onUserNameChanged = { name -> scope.launch { repository.setUserName(name) } },
-                            uiScale = uiScale,
-                            onUiScaleChanged = { scale -> scope.launch { repository.setUiScale(scale) } },
-                            accentArgb = accentArgb,
-                            onAccentChanged = { argb -> scope.launch { repository.setAccentArgb(argb) } },
-                            dockSize = dockSize,
-                            onDockSizeSelected = { size -> scope.launch { repository.setDockSize(size) } },
-                            dockPosition = dockPosition,
-                            onDockPositionSelected = { position ->
-                                scope.launch { repository.setDockPosition(position) }
-                            },
-                            homeLayoutMode = homeLayoutMode,
-                            onHomeLayoutModeSelected = { mode ->
-                                scope.launch { repository.setHomeLayoutMode(mode) }
-                            },
-                            // v0.2.0, item 9: labels under the dock
-                            // icons, on every dock size.
-                            dockShowLabels = dockShowLabels,
-                            onDockShowLabelsChanged = { show ->
-                                scope.launch { repository.setDockShowLabels(show) }
-                            },
-                            // v0.2.0, item 8: battery display in the
-                            // status bar.
-                            batteryDisplay = batteryDisplay,
-                            onBatteryDisplaySelected = { mode ->
-                                scope.launch { repository.setBatteryDisplay(mode) }
-                            },
-                            dockAutoHide = dockAutoHide,
-                            onDockAutoHideSelected = { value ->
-                                scope.launch { repository.setDockAutoHide(value) }
-                            },
-                            clock24Hour = clock24Hour,
-                            onClock24HourChanged = { enabled ->
-                                scope.launch { repository.setClock24Hour(enabled) }
-                            },
-                            consoleDefaultEmulators = consoleDefaultEmulators,
-                            onConsoleDefaultEmulatorSelected = { system, emulator ->
-                                scope.launch { repository.setConsoleDefaultEmulator(system, emulator) }
-                            },
-                            onSwitch2DefaultEmulatorSelected = { emulator ->
-                                scope.launch {
-                                    repository.setConsoleDefaultEmulatorKey(
-                                        com.overclocked.launcher.data.Switch2Support.DEFAULT_KEY,
-                                        emulator,
-                                    )
-                                }
-                            },
-                            onSwitchBothDefaultEmulatorSelected = { emulator ->
-                                scope.launch {
-                                    repository.setConsoleDefaultEmulatorKey(
-                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
-                                        emulator,
-                                    )
-                                }
-                            },
-                            onSwitchBothDefaultEmulatorCleared = {
-                                scope.launch {
-                                    repository.clearConsoleDefaultEmulatorKey(
-                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
-                                    )
-                                }
-                            },
-                            consoleDriveModes = consoleDriveModes,
-                            onConsoleDriveModeSelected = { system, mode ->
-                                scope.launch { repository.setConsoleDriveMode(system, mode) }
-                            },
-                            consoleArtwork = consoleArtwork,
-                            onChangeConsoleArtwork = ::pickConsoleArtwork,
-                            onScrapeConsoleArtwork = ::scrapeConsole,
-                            onRemoveConsoleArtwork = { system ->
-                                scope.launch { repository.setConsoleArtwork(system, null) }
-                            },
-                            gridColumns = gamesGridColumns,
-                            onGridColumnsSelected = { columns ->
-                                scope.launch { repository.setGamesGridColumns(columns) }
-                            },
-                            consoleLabelPosition = consoleLabelPosition,
-                            onConsoleLabelPositionSelected = { position ->
-                                scope.launch { repository.setConsoleLabelPosition(position) }
-                            },
-                            showGameCounts = showGameCounts,
-                            onShowGameCountsChanged = { shown ->
-                                scope.launch { repository.setShowGameCounts(shown) }
-                            },
-                            homeBackground = homeBackground,
-                            lockBackground = lockBackground,
-                            onBuiltInBackgroundSelected = { bg ->
-                                scope.launch { repository.setBuiltInBackground(bg) }
-                            },
-                            onPickBackgroundImage = ::pickBackgroundImage,
-                            onRemoveCustomBackground = {
-                                scope.launch { repository.clearCustomBackgroundImage() }
-                            },
-                            onPickBackgroundGif = ::pickBackgroundGif,
-                            onRemoveBackgroundGif = {
-                                scope.launch { repository.clearBackgroundGif() }
-                            },
-                            onStockBackgroundSelected = { assetUri, target ->
-                                scope.launch { repository.setStockBackgroundGif(assetUri, target) }
-                            },
-                            quickSettingsToggles = quickSettingsToggles,
-                            onQuickSettingsTogglesChanged = { toggles ->
-                                scope.launch { repository.setQuickSettingsToggles(toggles) }
-                            },
-                            focusOutlineArgb = focusOutlineArgb,
-                            onFocusOutlineColorChanged = { argb ->
-                                scope.launch { repository.setFocusOutlineArgb(argb) }
-                            },
-                            installedApps = installedApps,
-                            appGameOverrides = appGameOverrides,
-                            onSetAppGame = { pkg, isGame ->
-                                scope.launch { repository.setAppGameOverride(pkg, isGame) }
-                            },
-                            gamesWidgetStyle = gamesWidgetStyle,
-                            onGamesWidgetStyleChanged = { st ->
-                                scope.launch { repository.setGamesWidgetStyle(st) }
-                            },
-                            focusOutlineStyle = focusOutlineStyle,
-                            onFocusOutlineStyleChanged = { style ->
-                                scope.launch { repository.setFocusOutlineStyle(style) }
-                            },
-                            focusOutlineThickness = focusOutlineThickness,
-                            onFocusOutlineThicknessChanged = { thickness ->
-                                scope.launch { repository.setFocusOutlineThickness(thickness) }
-                            },
-                            dataFolderUri = dataFolderUri,
-                            onDataFolderPicked = ::onDataFolderPicked,
-                            steamGridDbKey = steamGridDbKey,
-                            onSteamGridDbKeyChanged = ::onSteamGridDbKeyChanged,
-                            keyValid = steamGridDbKeyValid,
-                            onTestApiKey = ::testApiKey,
-                            // B72 (Wave 2): the six metadata sources'
-                            // optional logins/keys + metadata-only
-                            // scrape-all (no SteamGridDB key needed).
-                            metadataCreds = metadataCreds,
-                            onMetadataCredsChanged = { creds ->
-                                scope.launch { repository.setMetadataCredentials(creds) }
-                            },
-                            metadataScrapeStatus = metadataScrapeStatus,
-                            metadataScraping = metadataScraping,
-                            onScrapeAllMetadata = ::scrapeAllMetadata,
-                            // v0.4.5/B48: token login — the QR lives in
-                            // the L2 Steam tab and in the Settings Steam
-                            // row's own dialog; the tab/dialog report
-                            // the id + name, and sign-out clears the
-                            // encrypted tokens plus the saved id/name.
-                            steamId64 = steamId64,
-                            // v0.4.5: show the Steam persona name, never the raw id.
-                            steamDisplayName = steamDisplayName,
-                            onSteamSignedIn = { id ->
-                                scope.launch { repository.setSteamId64(id) }
-                            },
-                            onSteamSelfName = { name ->
-                                scope.launch { repository.setSteamDisplayName(name) }
-                            },
-                            onSteamSignOut = {
-                                com.overclocked.launcher.data.SteamAuth.clearTokens(context)
-                                scope.launch {
-                                    repository.setSteamId64("")
-                                    repository.setSteamDisplayName("")
-                                }
-                            },
-                            discordClientId = discordClientId,
-                            onDiscordClientIdChanged = ::onDiscordClientIdChanged,
-                            onOpenSetup = { overlayUi.setupOpen = true },
-                            onOpenArtwork = {
-                                artworkReturnTo = Screen.SETTINGS
-                                screen = Screen.ARTWORK
-                            },
-                            lockScreenEnabled = lockScreenEnabled,
-                            onLockScreenChanged = onLockScreenChanged,
-                            toastOverlayEnabled = toastOverlayEnabled,
-                            onToastOverlayChanged = onToastOverlayChanged,
-                            lockScreenWidgets = lockScreenWidgets,
-                            onLockScreenWidgetsChanged = { widgets ->
-                                scope.launch { repository.setLockScreenWidgets(widgets) }
-                            },
-                            overlayGranted = overlayGranted,
-                            notificationAccessGranted = notificationAccessGranted,
-                            onOpenOverlaySettings = {
-                                context.startActivity(
-                                    Permissions.overlayPermissionIntent(context)
-                                )
-                            },
-                            onOpenNotificationAccessSettings = {
-                                context.startActivity(Permissions.notificationAccessIntent())
-                            },
-                            onOpenPlatforms = {
-                                platformsReturnTo = Screen.SETTINGS
-                                screen = Screen.PLATFORMS
-                            },
-                            dockOpacity = dockOpacity,
-                            onDockOpacityChanged = { value ->
-                                scope.launch { repository.setDockOpacity(value) }
-                            },
-                            tileOpacity = tileOpacity,
-                            solidTiles = solidTiles,
-                            onSolidTilesChanged = { scope.launch { repository.setSolidTiles(it) } },
-                            reduceEffects = reduceEffects,
-                            onReduceEffectsChanged = { scope.launch { repository.setReduceEffects(it) } },
-                            showControllerHints = showControllerHints,
-                            onShowControllerHintsChanged = { scope.launch { repository.setShowControllerHints(it) } },
-                            onTileOpacityChanged = { value ->
-                                scope.launch { repository.setTileOpacity(value) }
-                            },
-                            romFolders = romFolders,
-                            parentRomFolder = parentRomFolder,
-                            parentMatchedSystems = parentMatchedSystems,
-                            games = visibleGames,
-                            controllerType = controllerType,
-                            onControllerTypeSelected = { type ->
-                                scope.launch { repository.setControllerType(type) }
-                            },
-                            onPickFolder = ::pickFolder,
-                            onUnlinkFolder = { system, uri ->
-                                scope.launch {
-                                    repository.removeRomFolder(system, uri)
-                                    doRescan()
-                                }
-                            },
-                            onPickParentFolder = { parentFolderPicker.launch(null) },
-                            droidDeckFolder = droidDeckFolder,
-                            droidDeckGameCount = importedPcGames.size,
-                            onPickDroidDeckFolder = { droidDeckFolderPicker.launch(null) },
-                            onUnlinkParentFolder = {
-                                scope.launch {
-                                    repository.removeParentRomFolder()
-                                    doRescan()
-                                }
-                            },
-                            onRescan = ::doRescan,
-                            scanning = scanning,
-                            bottomClearance = 0.dp,
-                            repository = repository,
-                            initialPage = page,
-                            downloadsConsole = downloadsConsole,
-                            requestedPage = page,
-                            pageRequestCount = 1,
-                            updateAutoDownload = updateAutoDownload,
-                            onUpdateAutoDownloadConsumed = { updateAutoDownload = false },
-                            onUpdateAvailable = { tag, versionCode ->
-                                overlayUi.updatePrompt = tag to versionCode
-                            }
-                        ,
-                            cyberdeckHosted = riftTheme.baseId == "cyber" || riftTheme.id == "cyber",
-                            y2kHosted = riftTheme.baseId == "aero" || riftTheme.id == "aero",
-                        ) }
-                        }
-                    },
-                )
-
-                fullLayoutDetailGame?.let { game ->
-                    com.overclocked.launcher.ui.components.GameDetailScreen(
-                        game = game,
-                        metadata = gameMetadata[game.id],
-                        emulatorLabel = emulatorForGame(game),
-                        playtime = playtime["game:${game.id}"],
-                        artworkPath = gameArtwork[game.id],
-                        heroArtworkPath = gameHeroArtwork[game.id],
-                        onPlay = { fullLayoutDetailGame = null; launchGame(game) },
-                        onFetchMetadata = { fetchMetadataFor(game, force = true) },
-                        onSaveMetadata = { metadata ->
-                            scope.launch { repository.setGameMetadata(game.id, metadata.copy(userEdited = true)) }
-                        },
-                        onDismiss = { fullLayoutDetailGame = null },
-                    )
-                }
-
-                LauncherThemedOverlays()
-            }
-
-            ResumeDiveOverlay(resumeUi)
-            }
-
-
+    bindLauncherUi1()
     @Composable
-    fun LauncherAfterBoxOverlays() {
-
-            // Add-widgets picker (v0.1.3, item 3): the way back for
-            // anything removed from the home screen. Opened from the
-            // edit-mode bar, the "Add widget" card, or the controller's
-            // top button (Y / Triangle / X, per the controller setting).
-            // v0.2.3, bug 48: Y context menu over a focused item.
-            // Round 2: the Home Y menu as the approved wide sheet.
-            // One sheet for both Y entry points: over a focused
-            // game/app the band carries that item's rows; over the
-            // home itself it carries the focused widget's rows (or
-            // nothing). Build / Layout / Pages sit below either way.
-            val homeSheetTileCounts = homePages.indices.map { index ->
-                homeWidgets.count { it.page == index } + pinnedItems.count { it.page == index }
-            }
-            val homeSheetSelectPage: (Int) -> Unit = { index ->
-                if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN && index > 0) {
-                    scope.launch { repository.setHomeLayoutMode(HomeLayoutMode.PAGES) }
-                }
-                RiftEditFocus.log("pages write sheetSelect->$index")
-                currentHomePage = index
-            }
-            val homeSheetLayout: (HomeLayoutMode) -> Unit = { mode ->
-                scope.launch { repository.setHomeLayoutMode(mode) }
-                if (mode == HomeLayoutMode.SCROLL_DOWN) currentHomePage = 0
-            }
-            val homeSheetAddWidget: () -> Unit = {
-                if (currentHomePage >= homePages.size) overlayUi.addPageDialogOpen = true
-                else addWidgetPickerOpen = true
-            }
-            overlayUi.xMenuTarget?.let { target ->
-                when (target) {
-                    is XMenuTarget.Game -> GameXPanel(
-                        game = target.game,
-                        panelWidgetId = xMenuWidgetId,
-                        homeWidgets = homeWidgets,
-                        hiddenGameIds = hiddenGameIds,
-                        favoriteGameIds = favoriteGameIds,
-                        beatenGameIds = beatenGameIds,
-                        playlists = playlists,
-                        gameHomeLook = gameHomeLook,
-                        gameArtwork = gameArtwork,
-                        gameHeroArtwork = gameHeroArtwork,
-                        gameLogoArtwork = gameLogoArtwork,
-                        repository = repository,
-                        homeLayoutMode = homeLayoutMode,
-                        homeSheetLayout = homeSheetLayout,
-                        homePages = homePages,
-                        currentHomePage = currentHomePage,
-                        homeSheetTileCounts = homeSheetTileCounts,
-                        homeSheetSelectPage = homeSheetSelectPage,
-                        homeSheetAddWidget = homeSheetAddWidget,
-                        onLaunchGame = { launchGame(it) },
-                        onOpenGameDetails = { game ->
-                            homeDetailRequest = game
-                            screen = Screen.LIBRARY
-                        },
-                        onEditArtwork = { overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forGame(it) },
-                        onAddToPlaylist = { overlayUi.playlistPickerGame = it },
-                        onRetargetHero = { overlayUi.retargetHeroWidget = it },
-                        onDeletePage = { deleteHomePage(it) },
-                        onAddPage = { addHomePage(it) },
-                        onPagesOverview = { overlayUi.pagesOverviewOpen = true },
-                        onEditHome = { homeEditing = true },
-                        onDismiss = { overlayUi.xMenuTarget = null; xMenuWidgetId = null },
-                        onPickUpWidget = { pickUpWidget(it) },
-                        onRemoveWidget = { onRemoveWidget(it) },
-                        onCurrentPageChange = { currentHomePage = it }
-                    )
-                    is XMenuTarget.App -> AppXPanel(
-                        packageName = target.packageName,
-                        panelWidgetId = xMenuWidgetId,
-                        installedApps = installedApps,
-                        appGameOverrides = appGameOverrides,
-                        favoriteAppPackages = favoriteAppPackages,
-                        homeWidgets = homeWidgets,
-                        pinnedItems = pinnedItems,
-                        appHomeLook = appHomeLook,
-                        appArtwork = appArtwork,
-                        appHeroArtwork = appHeroArtwork,
-                        appLogoArtwork = appLogoArtwork,
-                        repository = repository,
-                        homeLayoutMode = homeLayoutMode,
-                        homeSheetLayout = homeSheetLayout,
-                        homePages = homePages,
-                        currentHomePage = currentHomePage,
-                        homeSheetTileCounts = homeSheetTileCounts,
-                        homeSheetSelectPage = homeSheetSelectPage,
-                        homeSheetAddWidget = homeSheetAddWidget,
-                        onLaunchApp = { launchPackage(it) },
-                        onChangeIcon = { label, pkg ->
-                            overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forApp(label, pkg)
-                        },
-                        onDeletePage = { deleteHomePage(it) },
-                        onAddPage = { addHomePage(it) },
-                        onPagesOverview = { overlayUi.pagesOverviewOpen = true },
-                        onEditHome = { homeEditing = true },
-                        onDismiss = { overlayUi.xMenuTarget = null; xMenuWidgetId = null },
-                        onPickUpWidget = { pickUpWidget(it) },
-                        onPickUpPinned = { pickUpPinned(it) },
-                        onRemoveWidget = { onRemoveWidget(it) },
-                        onRemovePinned = { onRemovePinned(it) },
-                        onCurrentPageChange = { currentHomePage = it }
-                    )
-                }
-            }
-            // Fix round (Note 12): the X panels for tiles that
-            // are not flow widgets — a strip stat and the
-            // Cluster Tune section card — in the same Home
-            // Options glass pattern as the widget/game panels.
-            overlayUi.xStatKey?.let { statKey ->
-                StatXPanel(
-                    statKey = statKey,
-                    statSizes = statSizes,
-                    repository = repository,
-                    onOpenStatDetail = { overlayUi.statDetail = it },
-                    onPickUpStat = { pickUpStat(it) },
-                    onRemoveStat = { onRemoveStat(it) },
-                    onDismiss = { overlayUi.xStatKey = null }
-                )
-            }
-            if (overlayUi.xDriveModeOpen) {
-                DriveModeXPanel(
-                    driveModeCompact = driveModeCompact,
-                    driveModeAtTop = driveModeAtTop,
-                    repository = repository,
-                    onRemoveDriveMode = { onRemoveDriveMode() },
-                    onDismiss = { overlayUi.xDriveModeOpen = false }
-                )
-            }
-            // v0.2.4: swipe in from the right edge opens the control center.
-            // Note 19: while editing home, tile drags/resizes own the
-            // right edge — the CC pull stands down (see EdgeZone).
-            Box(Modifier.fillMaxSize()) { ControlCenterEdgeZone(gestureBlocked = homeEditing) }
-            // Home layout & pages (Y over nothing, Y menu row, or the
-            // edit-mode pill): layout mode, add a page, manage/delete
-            // pages — from home, where Chris looks for it. Settings >
-            // Customization keeps the same layout-mode control.
-            HomeOptionsSheets(
-                homeLayoutMenuOpen = overlayUi.homeLayoutMenuOpen,
-                xWidgetPanelOpen = overlayUi.xWidgetPanelOpen,
-                homeWidgets = homeWidgets,
-                focusedHomeItem = focusedHomeItem,
-                widgetFocusedItem = xWidgetPanelItem ?: focusedHomeItem,
-                visibleGames = visibleGames,
-                playtime = playtime,
-                repository = repository,
-                homeLayoutMode = homeLayoutMode,
-                homeSheetLayout = homeSheetLayout,
-                homePages = homePages,
-                currentHomePage = currentHomePage,
-                homeSheetTileCounts = homeSheetTileCounts,
-                homeSheetSelectPage = homeSheetSelectPage,
-                homeSheetAddWidget = homeSheetAddWidget,
-                homeBackground = homeBackground,
-                solidTiles = solidTiles,
-                tileOpacity = tileOpacity,
-                onRetargetAchievement = { retargetAchievementWidget = it },
-                onEditUpNext = { editUpNextWidget = it },
-                onQuickTogglesPicker = { quickTogglesPickerTick++ },
-                onDeletePage = { deleteHomePage(it) },
-                onAddPage = { addHomePage(it) },
-                onPagesOverview = { overlayUi.pagesOverviewOpen = true },
-                onEditHome = { homeEditing = true },
-                onDismissHome = { overlayUi.homeLayoutMenuOpen = false },
-                onDismissWidget = { overlayUi.xWidgetPanelOpen = false; xWidgetPanelItem = null },
-                onPickUpWidget = { pickUpWidget(it) },
-                onRemoveWidget = { onRemoveWidget(it) },
-                onAddWidgetPicker = { addWidgetPickerOpen = true },
-                onPickPhoto = { pickPhoto() },
-                onCurrentPageChange = { currentHomePage = it },
-                onRetargetHero = { overlayUi.retargetHeroWidget = it },
-                onChangePhoto = { changePhoto(it) },
-                onOpenStatDetail = { overlayUi.statDetail = it },
-                onCheckUpdates = { checkUpdatesFromWidget() },
-                onLaunchGame = { launchGame(it) },
-                onOpenGameDetails = { game ->
-                    homeDetailRequest = game
-                    screen = Screen.LIBRARY
-                },
-                onEditGameArtwork = { overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forGame(it) },
-                onLaunchApp = { launchPackage(it) },
-                favoriteGameIds = favoriteGameIds,
-                hiddenGameIds = hiddenGameIds,
-                favoriteAppPackages = favoriteAppPackages,
-                driveModeCompact = driveModeCompact,
-                gamesWidgetStyle = gamesWidgetStyle,
-                installedApps = installedApps,
-                gameArtwork = gameArtwork,
-                driveModeUi = driveModeUi,
-                jumpBackInGame = jumpBackInGame,
-                jumpBackInRanked = jumpBackInRanked,
-            )
-            // Home refresh (Dec 19): A-on-widget detail panel +
-            // add-to-playlist picker. Extracted to
-            // HomeDetailAndPlaylistSheets below: LauncherApp's
-            // invoke method hit the JVM 64KB limit with these
-            // sheets inline (preflight compile, Dec 19, 2026).
-            HomeDetailAndPlaylistSheets(
-                detailWidgetId = overlayUi.detailWidgetId,
-                homeWidgets = homeWidgets,
-                games = visibleGames,
-                apps = installedApps,
-                playtime = playtime,
-                batterySamples = batterySamples,
-                updateState = updateState,
-                milestoneStates = milestoneStates,
-                onDismissDetail = { overlayUi.detailWidgetId = null },
-                onOpenLibrary = { screen = Screen.LIBRARY },
-                onOpenStatDetail = { key ->
-                    if (key == "games" || key == "battery") {
-                        overlayUi.statDetailFromWidget = overlayUi.detailWidgetId != null
-                        overlayUi.detailReturnId = overlayUi.detailWidgetId
-                    }
-                    overlayUi.statDetail = key
-                },
-                onOpenGamesLibrary = { nav ->
-                    overlayUi.libraryNav = nav.copy(fromDetail = true)
-                    overlayUi.statDetailFromWidget = overlayUi.detailWidgetId != null
-                    overlayUi.detailReturnId = overlayUi.detailWidgetId
-                    overlayUi.statDetail = "games"
-                },
-                gameArtwork = gameArtwork,
-                gameHeroArtwork = gameHeroArtwork,
-                wallpaperPath = homeBackground.customImageUri ?: homeBackground.gifUri,
-                gameSessions = overlayUi.finishedPlaySessions,
-                hideDetail = overlayUi.statDetail != null,
-                onCheckUpdates = { checkUpdatesFromWidget() },
-                onOpenAchievements = { openAchievementsFromWidget(null) },
-                onRequestMediaPermission = { requestMediaPermission() },
-                onEditUpNext = { editUpNextWidget = it },
-                onWidgetOptions = { widget ->
-                    overlayUi.detailWidgetId = null
-                    val item = com.overclocked.launcher.ui.components
-                        .FocusedHomeItem(
-                            widgetId = widget.id,
-                            gameId = if (widget.type == HomeWidgetType.JUMP_BACK_IN) {
-                                jumpBackInGame?.id
-                            } else null
-                        )
-                    focusedHomeItem = item
-                    xWidgetPanelItem = item
-                    overlayUi.xWidgetPanelOpen = true
-                },
-                playlistPickerGame = overlayUi.playlistPickerGame,
-                playlists = playlists,
-                onPickPlaylist = { playlist ->
-                    overlayUi.playlistPickerGame?.let { game ->
-                        scope.launch {
-                            repository.addGameToPlaylist(playlist.id, game.id)
-                        }
-                        Toast.makeText(
-                            context,
-                            "Added to ${playlist.name}",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    overlayUi.playlistPickerGame = null
-                },
-                onCreatePlaylist = { name ->
-                    overlayUi.playlistPickerGame?.let { game ->
-                        scope.launch {
-                            val created = repository.addPlaylist(name)
-                            repository.addGameToPlaylist(created.id, game.id)
-                        }
-                        Toast.makeText(
-                            context,
-                            "Added to $name",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    overlayUi.playlistPickerGame = null
-                },
-                onDismissPlaylist = { overlayUi.playlistPickerGame = null }
-            )
-            if (overlayUi.addPageDialogOpen) {
-                AddPageTemplateDialog(
-                    onAddPage = { kind -> addHomePage(kind) },
-                    onDismiss = { overlayUi.addPageDialogOpen = false }
-                )
-            }
-            overlayUi.deletePageConfirm?.let { index ->
-                val page = homePages.getOrNull(index)
-                val tiles = homeWidgets.count { it.page == index } +
-                    pinnedItems.count { it.page == index }
-                if (page == null || index <= 0 || homePages.size <= 1) {
-                    LaunchedEffect(index) { overlayUi.deletePageConfirm = null }
-                } else if (tiles == 0) {
-                    // Empty page: no confirm needed.
-                    LaunchedEffect(index) {
-                        deleteHomePage(index)
-                        overlayUi.deletePageConfirm = null
-                    }
-                } else {
-                    com.overclocked.launcher.ui.components.YContextMenu(
-                        title = "Delete ${page.name}? $tiles tiles go too",
-                        rows = listOf(
-                            com.overclocked.launcher.ui.components.YMenuRow(
-                                "Delete page", androidx.compose.material.icons.Icons.Filled.Close
-                            ) { deleteHomePage(index) },
-                            com.overclocked.launcher.ui.components.YMenuRow(
-                                "Cancel", androidx.compose.material.icons.Icons.Filled.Edit
-                            ) { }
-                        ),
-                        onDismiss = { overlayUi.deletePageConfirm = null }
-                    )
-                }
-            }
-            if (overlayUi.pagesOverviewOpen) {
-                PagesOverviewDialog(
-                    pages = homePages,
-                    currentPage = currentHomePage,
-                    tileCells = homePages.indices.map { index ->
-                        homeWidgets.filter { it.page == index }
-                            .map { it.gridCol to it.gridRow } +
-                            pinnedItems.filter { it.page == index }
-                                .map { it.gridCol to it.gridRow }
-                    },
-                    onSelectPage = { index ->
-                        if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN && index > 0) {
-                            scope.launch { repository.setHomeLayoutMode(HomeLayoutMode.PAGES) }
-                        }
-                        RiftEditFocus.log("pages write overview->$index")
-                        currentHomePage = index
-                    },
-                    onDeletePage = { index -> overlayUi.deletePageConfirm = index },
-                    onAddPage = { overlayUi.addPageDialogOpen = true },
-                    onDismiss = { overlayUi.pagesOverviewOpen = false }
-                )
-            }
-            // Re-pick which game an achievements widget shows (Y on
-            // the tile -> Home -> Change achievements game).
-            retargetAchievementWidget?.let { widget ->
-                AchievementRetargetDialogHost(
-                    widget = widget,
-                    visibleGames = visibleGames,
-                    repository = repository,
-                    onDismiss = { retargetAchievementWidget = null }
-                )
-            }
-            // Edit the up next queue (Y on the tile -> Home ->
-            // Edit queue): toggle up to UP_NEXT_MAX_GAMES games,
-            // Done saves the queue to the widget target. Same
-            // dialog shape as the achievements re-pick above.
-            editUpNextWidget?.let { widget ->
-                UpNextEditDialogHost(
-                    widget = widget,
-                    visibleGames = visibleGames,
-                    repository = repository,
-                    onDismiss = { editUpNextWidget = null }
-                )
-            }
-            if (addWidgetPickerOpen) {
-                // Bug 8 (Dec 20): the picker targets the page
-                // Chris opened it FROM, captured at open time.
-                // Even if currentHomePage drifts while the
-                // picker is up, placement lands on the captured
-                // page — the round-trip can never retarget to
-                // page 1.
-                val pickerPage = remember(addWidgetPickerOpen) {
-                    currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
-                }
-                RiftEditFocus.log("picker open: captured page=$pickerPage current=$currentHomePage")
-                val pickerConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
-                val pickerMetrics = homeGridMetrics(
-                    viewportWidthDp = if (homeViewportWidthDp > 0f) homeViewportWidthDp
-                        else pickerConfiguration.screenWidthDp.toFloat() / uiScale.coerceAtLeast(0.1f),
-                    viewportHeightDp = if (homeViewportHeightDp > 0f) homeViewportHeightDp
-                        else pickerConfiguration.screenHeightDp.toFloat() / uiScale.coerceAtLeast(0.1f),
-                    statsStripVisible = statsStripVisible &&
-                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || pickerPage == 0),
-                    statSizes = statSizes,
-                    hiddenStats = hiddenStats,
-                    statOrder = statOrder,
-                    driveModeVisible = driveModeVisible &&
-                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || pickerPage == 0),
-                    driveModeAtTop = driveModeAtTop,
-                    driveModeSize = driveModeSize,
-                    bottomClearanceDp = dockClearance.value,
-                    dockHidden = !dockVisible,
-                    // Bug 12: preview cell = placed cell.
-                    fixedHeight = homeLayoutMode != HomeLayoutMode.SCROLL_DOWN
-                )
-                AddWidgetPickerSheet(
-                    games = visibleGames,
-                    apps = installedApps,
-                    // Placement preview shows the page being edited
-                    // (0.5.5 pages): its tiles only, strip/drive card
-                    // only where they actually render (page 1). The
-                    // add-a-page ghost index clamps to the last real
-                    // page so the preview never edits a phantom page.
-                    // Scroll right: the picker previews the whole
-                    // continuous canvas (global columns), not one
-                    // page slice.
-                    widgets = if (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT) {
-                        homeWidgets.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
-                    } else homeWidgets.filter {
-                        it.page == pickerPage
-                    },
-                    pinnedItems = if (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT) {
-                        pinnedItems.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
-                    } else pinnedItems.filter {
-                        it.page == pickerPage
-                    },
-                    layoutMode = homeLayoutMode,
-                    pageIndex = pickerPage,
-                    pageCount = homePages.size.coerceAtLeast(1),
-                    pageName = homePages.getOrNull(pickerPage)?.name ?: "Home",
-                    statsStripVisible = statsStripVisible &&
-                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || pickerPage == 0),
-                    pageRowCapacity = pickerMetrics.rowCapacity,
-                    homeGridMetrics = pickerMetrics,
-                    hiddenStats = hiddenStats,
-                    statOrder = statOrder,
-                    driveModeVisible = driveModeVisible &&
-                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || pickerPage == 0),
-                    controllerType = controllerType,
-                    playtime = playtime,
-                    jumpBackInGame = jumpBackInGame,
-                    driveModeUi = driveModeUi,
-                    driveModeCompact = driveModeCompact,
-                    gameArtwork = gameArtwork,
-                    gameHeroArtwork = gameHeroArtwork,
-                    batterySamples = batterySamples,
-                    updateState = updateState,
-                    // Phase 6: the shared milestone evaluation,
-                    // so the dual-source previews (Rift points,
-                    // milestones Next unlock) show real numbers.
-                    milestoneStates = milestoneStates,
-                    homeBackground = homeBackground,
-                    onBuiltInBackgroundSelected = { bg ->
-                        scope.launch { repository.setBuiltInBackground(bg) }
-                    },
-                    onStockBackgroundSelected = { assetUri, target ->
-                        scope.launch { repository.setStockBackgroundGif(assetUri, target) }
-                    },
-                    onAddClock = ::addClockWidget,
-                    onPickPhoto = ::pickPhoto,
-                    onAddGame = ::addGameWidget,
-                    onAddHero = ::addHeroWidget,
-                    onAddJumpBackIn = ::addJumpBackInWidget,
-                    onAddFavorites = ::addFavoritesWidget,
-                    onAddApp = ::addAppWidget,
-                    onAddPlaytime = ::addPlaytimeWidget,
-                    onAddQuickSettings = ::addQuickSettingsWidget,
-                    // v0.3.1: stats and ClusterTune come back as free widgets
-                    // at the bottom of the grid, not in a fixed top section.
-                    // Round 2: the bundled Stats strip entry is
-                    // retired; the rolling Games card adds on its
-                    // own. The repository's flow dedup is per
-                    // page, and the strip no longer blocks it.
-                    onAddGames = { size, placement ->
-                        scope.launch {
-                            repository.addStatWidget(
-                                "games", size,
-                                placement.page.takeIf { it >= 0 } ?: currentHomePage,
-                                placement
-                            )
-                        }
-                    },
-                    onAddStorageStat = { size, placement ->
-                        scope.launch {
-                            repository.addStatWidget(
-                                "storage", size,
-                                placement.page.takeIf { it >= 0 } ?: currentHomePage,
-                                placement
-                            )
-                        }
-                    },
-                    onAddDriveModes = ::addDriveModesWidget,
-                    onAddAchievementPoints = ::addAchievementPointsWidget,
-                    onAddAchievementGame = ::addAchievementGameWidget,
-                    onAddStorage = ::addStorageWidget,
-                    onAddUpdates = ::addUpdatesWidget,
-                    onAddBatteryForecast = ::addBatteryForecastWidget,
-                    onAddTodaySession = ::addTodaySessionWidget,
-                    onAddThermals = ::addThermalsWidget,
-                    onAddQuickToggles = ::addQuickTogglesWidget,
-                    onAddRecentCaptures = ::addRecentCapturesWidget,
-                    onAddRaNextUnlock = ::addRaNextUnlockWidget,
-                    onAddUpNext = ::addUpNextWidget,
-                    onAddPickForMe = ::addPickForMeWidget,
-                    onAddFreeThisWeek = ::addFreeThisWeekWidget,
-                    onDismiss = { addWidgetPickerOpen = false }
-                )
-            }
-
-            // First-run setup flow (v0.1.6): the guided permission
-            // checklist. Overlays everything until Done — skipping an
-            // item never blocks the launcher, it just stays not granted.
-            if (overlayUi.setupOpen) {
-                SetupScreen(
-                    isFirstRun = !setupCompleted,
-                    onDone = {
-                        overlayUi.setupOpen = false
-                        scope.launch {
-                            // First-run completion counts as seeing Nexus
-                            // in the wizard, so the update popup stays off.
-                            if (!setupCompleted) repository.setNexusOnboardingShown()
-                            repository.setSetupCompleted(true)
-                        }
-                    },
-                    onRequestBluetoothPermission = ::requestBluetoothPermission,
-                    onRequestHomeRole = ::requestHomeRole,
-                    languageCode = languageCode,
-                    onLanguageSelected = { code ->
-                        scope.launch { repository.setLanguageCode(code) }
-                    },
-                    userName = userName,
-                    onProfileNameChanged = { name ->
-                        scope.launch { repository.setUserName(name) }
-                    },
-                    parentRomFolder = parentRomFolder,
-                    parentMatchedSystems = parentMatchedSystems,
-                    onPickParentFolder = { parentFolderPicker.launch(null) },
-                    dataFolderUri = dataFolderUri,
-                    onDataFolderPicked = ::onDataFolderPicked,
-                    steamGridDbKey = steamGridDbKey,
-                    onSteamGridDbKeyChanged = ::onSteamGridDbKeyChanged,
-                    onTestApiKey = ::testApiKey,
-                    // Scrapers step: same metadata credentials state
-                    // Settings edits, so keys entered in setup are
-                    // the keys Settings shows (and vice versa).
-                    metadataCreds = metadataCreds,
-                    onMetadataCredsChanged = { creds ->
-                        scope.launch { repository.setMetadataCredentials(creds) }
-                    },
-                    scrapingArtwork = scrapingArtwork,
-                    scrapeProgress = scrapeProgress,
-                    onScrapeAll = ::scrapeAllArtwork,
-                    // v0.2.0, items 10 + 11: overlay grant + lock
-                    // screen toggle live in the setup permissions
-                    // step now, with the PIN/fingerprint note.
-                    overlayGranted = overlayGranted,
-                    onOpenOverlaySettings = {
-                        context.startActivity(
-                            Permissions.overlayPermissionIntent(context)
-                        )
-                    },
-                    lockScreenEnabled = lockScreenEnabled,
-                    onLockScreenChanged = onLockScreenChanged
-                )
-            }
-
-            // Removal confirmation (v0.1.3, item 6): the minus badge
-            // never removes on tap alone — this dialog asks first.
-            overlayUi.pendingRemoval?.let { removal ->
-                AlertDialog(
-                    onDismissRequest = { overlayUi.pendingRemoval = null },
-                    title = {
-                        Text(
-                            "Remove ${removal.title}?",
-                            style = OverclockedTypography.titleLarge,
-                            color = OverclockedColors.TextPrimary
-                        )
-                    },
-                    text = {
-                        Text(
-                            "Are you sure you want to remove?",
-                            style = OverclockedTypography.bodyMedium,
-                            color = OverclockedColors.TextMuted
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            overlayUi.pendingRemoval = null
-                            removal.onConfirm()
-                        }) {
-                            Text("Remove", color = accent)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { overlayUi.pendingRemoval = null }) {
-                            Text("Cancel", color = OverclockedColors.TextMuted)
-                        }
-                    },
-                    containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp
-                )
-            }
-
-            // SteamGridDB key prompt (v0.1.5, item 19): scraping with no
-            // key set asks the user to add one in Settings instead of
-            // failing silently.
-            if (overlayUi.needsApiKeyPrompt) {
-                AlertDialog(
-                    onDismissRequest = { overlayUi.needsApiKeyPrompt = false },
-                    title = {
-                        Text(
-                            "SteamGridDB API key needed",
-                            style = OverclockedTypography.titleLarge,
-                            color = OverclockedColors.TextPrimary
-                        )
-                    },
-                    text = {
-                        Text(
-                            "Add your free SteamGridDB API key in Settings to scrape game artwork.",
-                            style = OverclockedTypography.bodyMedium,
-                            color = OverclockedColors.TextMuted
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            overlayUi.needsApiKeyPrompt = false
-                            screen = Screen.SETTINGS
-                        }) {
-                            Text("Open Settings", color = accent)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { overlayUi.needsApiKeyPrompt = false }) {
-                            Text("Cancel", color = OverclockedColors.TextMuted)
-                        }
-                    },
-                    containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp
-                )
-            }
-
-            // Stat detail popups (v0.1.4): tapping a home-screen stat
-            // tile opens its detail sheet — battery, storage, or the
-            // flat all-games list. Back closes the popup first.
-            BackHandler(enabled = overlayUi.statDetail != null) {
-                val restore = overlayUi.detailReturnId
-                overlayUi.statDetail = null
-                overlayUi.libraryNav = com.overclocked.launcher.ui.components.LibraryNav()
-                if (overlayUi.statDetailFromWidget && restore != null) {
-                    overlayUi.detailWidgetId = restore
-                }
-                overlayUi.statDetailFromWidget = false
-                overlayUi.detailReturnId = null
-            }
-            when (overlayUi.statDetail) {
-                "battery" -> BatteryDetailSheet(
-                    samples = batterySamples,
-                    sessions = overlayUi.finishedPlaySessions,
-                    onClose = {
-                        val restore = overlayUi.detailReturnId
-                        overlayUi.statDetail = null
-                        if (overlayUi.statDetailFromWidget && restore != null) overlayUi.detailWidgetId = restore
-                        overlayUi.statDetailFromWidget = false
-                        overlayUi.detailReturnId = null
-                    },
-                    onOpenBatterySettings = {
-                        openSystemSettings(
-                            // There is no ACTION_BATTERY_SETTINGS in the
-                            // SDK — the battery screen is the power-usage
-                            // summary action on Intent.
-                            Intent.ACTION_POWER_USAGE_SUMMARY,
-                            "Battery settings"
-                        )
-                    },
-                    onOpenBatterySaverSettings = {
-                        openSystemSettings(
-                            android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS,
-                            "Battery Saver settings"
-                        )
-                    }
-                )
-                "storage" -> StorageDetailSheet(
-                    onClose = { overlayUi.statDetail = null },
-                    onOpenStorageSettings = {
-                        openSystemSettings(
-                            android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS,
-                            "Storage settings"
-                        )
-                    }
-                )
-                "games" -> GamesDetailSheet(
-                    games = visibleGames,
-                    playtime = playtime,
-                    emulatorLabelFor = ::emulatorForGame,
-                    initialNav = overlayUi.libraryNav,
-                    initialView = if (overlayUi.allGamesLibraryView == "list") {
-                        com.overclocked.launcher.ui.components.LibraryViewMode.LIST
-                    } else {
-                        com.overclocked.launcher.ui.components.LibraryViewMode.GRID
-                    },
-                    onViewChanged = { mode ->
-                        scope.launch {
-                            repository.setAllGamesLibraryView(
-                                if (mode == com.overclocked.launcher.ui.components.LibraryViewMode.LIST) "list" else "grid"
-                            )
-                        }
-                    },
-                    onClose = {
-                        val restore = overlayUi.detailReturnId
-                        overlayUi.statDetail = null
-                        overlayUi.libraryNav = com.overclocked.launcher.ui.components.LibraryNav()
-                        if (overlayUi.statDetailFromWidget && restore != null) overlayUi.detailWidgetId = restore
-                        overlayUi.statDetailFromWidget = false
-                        overlayUi.detailReturnId = null
-                    },
-                    onLaunchGame = ::launchGame,
-                    onChangeEmulator = { game -> overlayUi.emulatorPickerGame = game },
-                    onPinGame = ::addGameWidget,
-                    onHideGame = { game ->
-                        scope.launch { repository.setGameHidden(game.id, true) }
-                    },
-                    onOpenEmulatorInfo = ::openEmulatorInfo,
-                    onOpenFileLocation = ::openGameFile,
-                    onReportCompat = { game ->
-                        com.overclocked.launcher.data.CompatReports.openManual(
-                            context,
-                            com.overclocked.launcher.data.CompatReports.Draft(
-                                gameId = game.id,
-                                game = game.title,
-                                platform = game.system.label,
-                                emulatorLabel = emulatorForGame(game),
-                                packageName = null,
-                                fileUri = game.fileUri,
-                                sessionMinutes = 0,
-                                fps = com.overclocked.launcher.data.SessionFpsRecorder.last(),
-                                manual = true,
-                            ),
-                            com.overclocked.launcher.data.Ochq.state.value.linked,
-                        )
-                    },
-                    gameArtwork = gameArtwork,
-                    onChangeGameArtwork = ::pickGameArtwork,
-                    onScrapeGameArtwork = ::scrapeGame,
-                    onBrowseGameArtwork = { game ->
-                        overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forGame(game)
-                    },
-                    onOpenGameArtworkFit = { game ->
-                        overlayUi.fitEditorTarget = ArtworkFitTarget.forGame(
-                            game, gameArtwork[game.id],
-                            gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT
-                        )
-                    },
-                    gameArtworkFit = gameArtworkFit,
-                    gameHeroArtwork = gameHeroArtwork,
-                    onSaveGameArtworkFit = { game, fit ->
-                        scope.launch { repository.setGameArtworkFit(game.id, fit) }
-                    },
-                )
-            }
-
-            // Per-game emulator picker (v0.1.4): the "Change emulator"
-            // step from a game's long-press menu. Tapping an emulator
-            // makes it that game's remembered override; "Console
-            // default" clears the override. The old tap → launch sheet
-            // is gone — tapping a game launches it immediately.
-            if (overlayUi.addPcGameOpen) {
-                com.overclocked.launcher.ui.components.AddPcGameDialog(
-                    frontEnd = consoleDefaultEmulators[GameSystem.PC.name] ?: GameSystem.PC.defaultEmulator,
-                    onAdd = { title, appId -> scope.launch { repository.addManualPcGame(title, appId) } },
-                    onDismiss = { overlayUi.addPcGameOpen = false }
-                )
-            }
-
-            overlayUi.emulatorPickerGame?.let { game ->
-                EmulatorPickerSheet(
-                    game = game,
-                    rememberedEmulator = emulatorChoices[game.id],
-                    consoleDefaultEmulator = emulatorForGame(game.copy()).let { chosen ->
-                        emulatorChoices[game.id] ?: chosen
-                    },
-                    gameDriveMode = gameDriveModes[game.id],
-                    onEmulatorChosen = { emulator ->
-                        scope.launch { repository.setEmulatorForGame(game.id, emulator) }
-                    },
-                    onUseConsoleDefault = {
-                        scope.launch { repository.clearEmulatorForGame(game.id) }
-                    },
-                    onDriveModeChosen = { mode ->
-                        scope.launch { repository.setGameDriveMode(game.id, mode) }
-                    },
-                    metadata = gameMetadata[game.id],
-                    onFetchMetadata = { fetchMetadataFor(game, force = true) },
-                    onDismiss = { overlayUi.emulatorPickerGame = null },
-                    installedApps = installedApps,
-                    onOpenDownloads = {
-                        downloadsConsole = game.system
-                        settingsInitialPage = "DOWNLOADS"
-                        updatePageRequest++
-                        screen = Screen.SETTINGS
-                    },
-                )
-            }
+    fun bindLauncherUi2() {
+    bindLauncherStates2(launcherUi, driveModeSizeState, dockClearanceState, updateStateState, driveModeCompactState, installedAppsState, batterySamplesState, milestoneComebackGamesState, statGridColsState, ctModeState, capturesCountState, gameIconArtworkState, quickSettingsTogglesState, dockPositionState, quickTogglesPickerTickState, lastHomeTileIdState, homeDetailRequestState, lastEditFrameFocusState, pendingPhotoRetargetIdState, pendingPhotoPlacementState, favoriteAppPackagesState, favoriteGameIdsState, beatenGameIdsState, milestoneTrackingStartMsState, romFoldersState, parentRomFolderState, romStorageWaitingState, parentMatchedSystemsState, gamesGridColumnsState, gameSpineArtworkState, droidDeckFolderState, consoleLabelPositionState, showGameCountsState, consoleTileSpansState, consoleGamesLayoutState, libraryViewModeState, consoleGamesArtSizeState, playlistsState, gameFirstSeenState, userNameState, pendingFolderSystemState)
     }
-
-            LauncherAfterBoxOverlays()
-        }
+    bindLauncherUi2()
+    @Composable
+    fun bindLauncherUi3() {
+    bindLauncherStates3(launcherUi, rescanRetryJobState, scanningState, downloadsConsoleState, pendingArtworkGameState, needsApiKeyPromptState, scrapeOutcomesState, pendingArtworkSystemState, libraryCoverDetailOpenState, librarySubTabState, libraryPlaylistsViewState, drawerLayoutState, controllerTypeState, settingsReturnFromSubScreenState, dockSizeState, dockShowLabelsState, batteryDisplayState, clock24HourState, lockBackgroundState, focusOutlineArgbState, gamesWidgetStyleState, focusOutlineThicknessState, steamGridDbKeyValidState, metadataCredsState, metadataScrapeStatusState, metadataScrapingState, steamId64State, steamDisplayNameState, discordClientIdState, lockScreenEnabledState, toastOverlayEnabledState, lockScreenWidgetsState, dockOpacityState, solidTilesState, showControllerHintsState, importedPcGamesState, updateAutoDownloadState, steamGridDbKeyValidationJobState, metadataScrapeProgressState, consoleHeroArtworkState, consoleLogoArtworkState)
     }
+    bindLauncherUi3()
+    @Composable
+    fun bindLauncherUi4() {
+    bindLauncherStates4(launcherUi, scrapingArtworkState, scrapeProgressState, scrapeStatusState, parentMatchedFoldersState, pendingFolderReplaceState, artworkBrowserTargetState, stripFocusedState, pendingConfigFolderState, appArtworkState, setupCompletedState, hiddenGameIdsState, xWidgetPanelItemState, retargetAchievementWidgetState, editUpNextWidgetState, pendingPhotoSizeState, languageCodeState)
+    }
+    bindLauncherUi4()
+    @Composable
+    fun bindLauncherUi5() {
+    bindLauncherMirrors0(launcherUi, accent, scope, repository, resumeUi, overlayUi, socialPanelOpen, homeDirectionHandlers, homeEntryClaims, screenEntryClaims, context, stripFocusRequester, libraryContentFocusRequester, appsContentFocusRequester, settingsContentFocusRequester, homeContentFocusRequester, homeFocusRequester, coverDetailBackdrop, themeFullLayout, fullLayoutShell, visibleGames)
+    }
+    bindLauncherUi5()
+    @Composable
+    fun bindLauncherUi6() {
+    bindLauncherMirrors1(launcherUi, playtime, gameArtwork, jumpBackInGame, jumpBackInRanked, driveRestore, resumeMotionReduced, scannedGames, gameArtworkPicker, consoleArtworkPicker, folderPicker, droidDeckPackage, driveModeUi, editChromeFocus, onRemoveWidget, onRemovePinned, mediaPermissionLauncher, photoPicker, milestoneStates, onRemoveStat, onRemoveDriveMode)
+    }
+    bindLauncherUi6()
+    @Composable
+    fun bindLauncherUi7() {
+    bindLauncherMirrors2(launcherUi, homeEditFallbacks, yPressRequests, hiddenGames, parentFolderPicker, droidDeckFolderPicker, capturesPermissionLauncher, detailBottomClearance, xPressRequests, backgroundPicker, gifPicker, focusOutlineStyle, onLockScreenChanged, onToastOverlayChanged, overlayGranted, notificationAccessGranted, onNotificationsOpenChanged, compatFolderPicker, bluetoothPermissionLauncher, homeRoleLauncher)
+    }
+    bindLauncherUi7()
+    @Composable
+    fun bindLauncherUi8() {
+    bindLauncherActions0(launcherUi, ::cancelDive, ::closeSocial, ::cancelUncommittedCrossPageCarry, ::exitHomeEdit, ::pickUpWidget, ::pickUpPinned, ::pickUpStat, ::pickUpDriveMode, ::statToWidget, ::widgetEscapeAbove, ::goHome, ::openToastTarget, ::cycleTab, ::pokeDock, ::claimHomeEntry, ::doRescan, ::requestBluetoothPermission, ::requestMediaPermission, ::requestHomeRole, ::pickFolder, ::pickFolderToReplace, ::pickCompatFolder, ::pickPhoto, ::changePhoto, ::pickBackgroundImage, ::pickGameArtwork, ::pickConsoleArtwork, ::pickBackgroundGif, ::openDroidDeck, ::openMachlator)
+    }
+    bindLauncherUi8()
+    @Composable
+    fun bindLauncherUi9() {
+    bindLauncherActions1(launcherUi, ::testApiKey, ::onSteamGridDbKeyChanged, ::onDiscordClientIdChanged, ::fetchMetadataFor, ::scrapeAllMetadata, ::scrapeGame, ::scrapeConsole, ::scrapeAllArtwork, ::clearDownloadedArtwork, ::launchDroidDeckGame, ::frontEndPackage, ::emulatorForGame, ::launchPackage, ::launchGame, ::openAppInfo, ::uninstallApp, ::openGameFile, ::openEmulatorInfo, ::openSystemSettings, ::addClockWidget, ::addGameWidget, ::addAppWidget, ::addPlaytimeWidget, ::addDriveModesWidget, ::addQuickSettingsWidget, ::addHeroWidget, ::addJumpBackInWidget, ::addFavoritesWidget, ::addAchievementPointsWidget, ::addAchievementGameWidget)
+    }
+    bindLauncherUi9()
+    @Composable
+    fun bindLauncherUi10() {
+    bindLauncherActions2(launcherUi, ::addStorageWidget, ::addUpdatesWidget, ::addBatteryForecastWidget, ::addTodaySessionWidget, ::addThermalsWidget, ::addQuickTogglesWidget, ::addRecentCapturesWidget, ::addRaNextUnlockWidget, ::addUpNextWidget, ::addPickForMeWidget, ::addFreeThisWeekWidget, ::openAchievementsFromWidget, ::checkUpdatesFromWidget, ::addHomePage, ::deleteHomePage, ::onDataFolderPicked, ::scrapeSpineFor)
+    }
+    bindLauncherUi10()
+    // Providers and the themed shell live in LauncherAppRoot so this
+    // setup method stays under the JVM method-size limit. New screens
+    // belong in their own section file, not here.
+    LauncherAppRoot(
+        ui = launcherUi,
+        scaledDensity = scaledDensity,
+        rootHomeCellDp = rootHomeCellDp,
+        rippleConfig = rippleConfig,
+        focusIndication = focusIndication,
+        resolvedFocusArgb = resolvedFocusArgb,
+        focusOutlineStyleChoice = focusOutlineStyleChoice,
+        statusPillAnchor = statusPillAnchor,
+    )
 
 }
 
 
 @Composable
-private fun DrawLauncherChrome(
+internal fun DrawLauncherChrome(
     dualHideTopStatus: Boolean,
     theme: com.overclocked.launcher.data.RiftThemePack,
     fullLayout: Boolean,
@@ -9675,7 +6420,7 @@ private fun DrawLauncherChrome(
  * targeting it even if focus reports change underneath.
  */
 @Composable
-private fun GameXPanel(
+internal fun GameXPanel(
     game: GameEntry,
     panelWidgetId: String?,
     homeWidgets: List<HomeWidget>,
@@ -9994,7 +6739,7 @@ private fun GameXPanel(
  * is the APP widget snapshotted when the panel opened.
  */
 @Composable
-private fun AppXPanel(
+internal fun AppXPanel(
     packageName: String,
     panelWidgetId: String?,
     installedApps: List<InstalledApp>,
@@ -10260,7 +7005,7 @@ private fun AppXPanel(
  * outside LauncherApp (64KB invoke limit).
  */
 @Composable
-private fun StatXPanel(
+internal fun StatXPanel(
     statKey: String,
     statSizes: Map<String, TileSize>,
     repository: LauncherRepository,
@@ -10324,7 +7069,7 @@ private fun StatXPanel(
  * invoke limit).
  */
 @Composable
-private fun DriveModeXPanel(
+internal fun DriveModeXPanel(
     driveModeCompact: Boolean,
     driveModeAtTop: Boolean,
     repository: LauncherRepository,
@@ -10374,7 +7119,7 @@ private fun DriveModeXPanel(
  * limit; the shared arguments are passed once here.
  */
 @Composable
-private fun HomeOptionsSheets(
+internal fun HomeOptionsSheets(
     homeLayoutMenuOpen: Boolean,
     xWidgetPanelOpen: Boolean,
     homeWidgets: List<HomeWidget>,
@@ -10534,7 +7279,7 @@ private fun HomeOptionsSheets(
  * Home Options (Build / Layout / Pages, never item rows).
  */
 @Composable
-private fun HomeLayoutMenuSheetHost(
+internal fun HomeLayoutMenuSheetHost(
     homeWidgets: List<HomeWidget>,
     focusedHomeItem: com.overclocked.launcher.ui.components.FocusedHomeItem?,
     visibleGames: List<GameEntry>,
@@ -11622,7 +8367,7 @@ private fun HomeLayoutMenuSheetHost(
  * hosted outside LauncherApp (64KB invoke limit).
  */
 @Composable
-private fun AchievementRetargetDialogHost(
+internal fun AchievementRetargetDialogHost(
     widget: HomeWidget,
     visibleGames: List<GameEntry>,
     repository: LauncherRepository,
@@ -11712,7 +8457,7 @@ private fun AchievementRetargetDialogHost(
  * invoke limit). Done saves the queue to the widget target.
  */
 @Composable
-private fun UpNextEditDialogHost(
+internal fun UpNextEditDialogHost(
     widget: HomeWidget,
     visibleGames: List<GameEntry>,
     repository: LauncherRepository,
@@ -11817,7 +8562,7 @@ private fun UpNextEditDialogHost(
  * to the widget options sheet (via [onWidgetOptions]).
  */
 @Composable
-private fun HomeDetailAndPlaylistSheets(
+internal fun HomeDetailAndPlaylistSheets(
     detailWidgetId: String?,
     homeWidgets: List<HomeWidget>,
     games: List<GameEntry>,
@@ -12006,7 +8751,7 @@ internal fun appLookMenuRows(
     return looks + change + resets
 }
 
-private data class CrossPageCarry(
+internal data class CrossPageCarry(
     val widgetId: String? = null,
     val pinnedPackage: String? = null,
     val originPage: Int,
