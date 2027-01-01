@@ -2564,7 +2564,7 @@ private fun EditableWidgetFrame(
     } else 0f
     Box(
         modifier = Modifier
-            .zIndex(if (pickedUp || resizeMode) 10f else 0f)
+            .zIndex(if (pickedUp || resizeMode) 10f else if (frameHasFocus) 1f else 0f) // crack spill + ring paint over neighbors when focused (Dec 31)
             // Absolute grid position (v0.1.10, item 4): the tile
             // sits at its grid cell, never packed into a list.
             .offset { IntOffset((originXPx + gridLeftPx).roundToInt(), originYPx.roundToInt()) }
@@ -3197,7 +3197,6 @@ private fun HomeWidgetCard(
                     }
                 }
             }
-            overlay()
         }
         if (clickable && !editing) {
             Box(
@@ -3209,6 +3208,18 @@ private fun HomeWidgetCard(
                     }
                     .focusOutline(20.dp, focused = ringOn)
             )
+        }
+        // Crack overlay last (Dec 31): ring halo was painting over
+        // the Resume crack on same perimeter. Same lift as card.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = if (lifted) -liftPx else 0f
+                    clip = false
+                }
+        ) {
+            overlay()
         }
     }
 }
@@ -3535,6 +3546,8 @@ private fun JumpBackInHeroCard(
                         } else {
                             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(accent.copy(alpha = 0.28f), Color(0xFF1A1920)))))
                         }
+                        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(0f to Color(0xCC121116), 0.45f to Color(0x80121116), 1f to Color(0xE6121116))))
+                        // Indicator after scrim (Dec 31) so gradient does not dim crack.
                         if (resumeIndicator && resumeUi != null) {
                             RunningIndicator(
                                 modifier = Modifier.fillMaxSize(),
@@ -3545,7 +3558,6 @@ private fun JumpBackInHeroCard(
                                 targetKey = resumeKey,
                             )
                         }
-                        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(0f to Color(0xCC121116), 0.45f to Color(0x80121116), 1f to Color(0xE6121116))))
                         if (resumeRunning && !compactHero) {
                             Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp).clip(RoundedCornerShape(999.dp)).background(accent).padding(horizontal = 9.dp, vertical = 4.dp)) {
                                 Text("RESUME", style = sans(9.5f, 800, accent.readableOn()), maxLines = 1)
