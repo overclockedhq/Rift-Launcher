@@ -32,7 +32,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -62,7 +61,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -81,7 +79,6 @@ import com.overclocked.launcher.data.RiftRadio
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
-import kotlinx.coroutines.launch
 
 /**
  * Rift Radio UI (0.6.0 track): the status-pill segment (equalizer +
@@ -245,131 +242,10 @@ fun RadioMarqueeText(text: String, style: TextStyle, scrolling: Boolean, modifie
     RadioMarquee(text = text, style = style, scrolling = scrolling, modifier = modifier)
 }
 
-@Composable
-fun RadioSheet() {
-    val state by RiftRadio.state.collectAsState()
-    val context = LocalContext.current
-    val shuffle by RiftRadio.shuffleFlow(context).collectAsState(initial = true)
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val ready = state as? RiftRadio.State.Ready
-    val tracks = remember(state) { radioSheetTracks(state) }
-
-    MenuSheet(
-        onDismiss = { RiftRadio.closeSheet() },
-        maxWidth = 760.dp,
-        footerRight = "Music by Rios · Rift Radio",
-        header = {
-            Column {
-                Text("Rift Radio", style = sans(20f, 800, MenuSheetColors.Text))
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    when (state) {
-                        is RiftRadio.State.Downloading -> "Downloading the station…"
-                        is RiftRadio.State.Failed -> "The download didn't finish, retry below."
-                        is RiftRadio.State.Ready -> ready?.current?.let { RadioDisplay.line(it) } ?: "Pick a track to start."
-                        is RiftRadio.State.Off -> "Turn Rift Radio on in Settings → Appearance."
-                    },
-                    style = sans(12.5f, 600, MenuSheetColors.Muted),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        },
-    ) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-            when (state) {
-                is RiftRadio.State.Downloading -> {
-                    val downloading = state as RiftRadio.State.Downloading
-                    Text(
-                        "Downloading… ${downloading.percent}%",
-                        style = sans(13f, 700, MenuSheetColors.Text),
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(MenuSheetColors.Track)
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(downloading.percent / 100f)
-                                .height(6.dp)
-                                .background(LocalAccentColor.current)
-                        )
-                    }
-                }
-                is RiftRadio.State.Failed -> {
-                    SheetButton(
-                        label = "Retry download",
-                        icon = Icons.Filled.PlayArrow,
-                        primary = true,
-                        onClick = { RiftRadio.retryDownload() },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                is RiftRadio.State.Ready -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SheetButton(
-                            label = if (ready?.playing == true) "Pause" else "Play",
-                            icon = Icons.Filled.PlayArrow,
-                            primary = true,
-                            onClick = { RiftRadio.togglePlayPause() },
-                            modifier = Modifier.weight(1f),
-                        )
-                        SheetButton(
-                            label = "Next",
-                            icon = null,
-                            onClick = { RiftRadio.next() },
-                            modifier = Modifier.weight(1f),
-                        )
-                        SheetButton(
-                            label = if (shuffle) "Shuffle: On" else "Shuffle: Off",
-                            icon = null,
-                            onClick = { scope.launch { RiftRadio.setShuffle(context, !shuffle) } },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Text("STATION", style = sans(11f, 800, MenuSheetColors.Faint))
-                    Spacer(Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        tracks.forEach { track ->
-                            val downloaded = ready?.downloadedIds?.contains(track.id) == true
-                            MenuActionRow(
-                                icon = if (ready?.current?.id == track.id) Icons.Filled.PlayArrow else Icons.Filled.List,
-                                label = RadioDisplay.line(track),
-                                sublabel = when {
-                                    ready?.current?.id == track.id && ready?.playing == true -> "Playing now"
-                                    ready?.current?.id == track.id -> "Paused"
-                                    downloaded -> "Downloaded"
-                                    else -> "Tap to download"
-                                },
-                                badge = track.bpm?.let { "$it BPM" },
-                                selected = ready?.current?.id == track.id,
-                                enabled = true,
-                                onClick = { RiftRadio.playTrackById(track.id) },
-                            )
-                        }
-                    }
-                }
-                is RiftRadio.State.Off -> {
-                    SheetButton(
-                        label = "Turn on Rift Radio",
-                        icon = Icons.Filled.PlayArrow,
-                        primary = true,
-                        onClick = { scope.launch { RiftRadio.setEnabled(context, true) } },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** Tracks for the sheet list: the current source pool, in manifest order. */
-private fun radioSheetTracks(state: RiftRadio.State): List<RadioTrack> = RiftRadio.sourceTracks()
+/**
+ * The old radio sheet was replaced Dec 31, 2026 by Sally's
+ * dropdown panel (RadioPanel.kt). Settings rows below remain.
+ */
 
 // ---- Settings track row ----
 

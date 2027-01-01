@@ -255,12 +255,11 @@ import androidx.compose.runtime.setValue
 @Composable
 internal fun LauncherUi.LauncherThemedOverlays(box: androidx.compose.foundation.layout.BoxScope) {
     with(box) {
-                // Rift Radio sheet (0.6.0 track): opened from the
-                // status-pill segment or Settings → Rift Radio.
-                val radioSheetOpen by com.overclocked.launcher.data.RiftRadio.sheetOpen.collectAsState()
-                if (radioSheetOpen) {
-                    com.overclocked.launcher.ui.components.RadioSheet()
-                }
+                // Rift Radio dropdown panel (Sally spec, Dec 31):
+                // always composed so the close slide + retained
+                // list state work; opened from the status-bar
+                // equalizer or Settings → Rift Radio.
+                com.overclocked.launcher.ui.components.RadioPanelHost()
 
                 // v0.3.0 shared frame: controller hint bar (opposite the
                 // dock; hidden with a centered dock or in edit mode) and the
