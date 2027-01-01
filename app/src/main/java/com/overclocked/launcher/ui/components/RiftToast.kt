@@ -2,6 +2,7 @@ package com.overclocked.launcher.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -41,21 +42,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Matrix
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.controlcenter.Cc
 import com.overclocked.launcher.controlcenter.mono
@@ -72,32 +67,34 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Blade First (0.5.6, approved by Chris Dec 13): Rift's signature
- * toast, copied from the approved rift-toast-mockups 07 Blade First
- * design. A compact blade shard (122 dp seed clip, glowing slash,
- * diamond icon) pops up bottom-center, holds the beat while the
- * slash charges, squeezes, then extends sideways into the full
- * 500 dp parallelogram — settled by ~1,300 ms — holds, then
- * collapses back to the little blade and drops away on exit.
+ * Edge Light Blade (Chris, Jan 1 2027; replaces Blade First):
+ * Rift's signature toast, copied from the approved Edge Light
+ * mockup variant, positioned top-right under the status bar
+ * (call sites align it; never bottom-middle, clear of the dock
+ * and Jump Back In). A glowing per-type edge-light sliver
+ * unsheathes along the top edge (seed), holds the beat, then
+ * the sheet rolls out beneath it and settles by ~900 ms. The
+ * sliver doubles as the countdown timer: across the ~3.5 s
+ * hold it retracts toward the right edge and fades linearly,
+ * reaching zero as the sheet rolls back in and dismisses.
+ * A opens the target and B dismisses, but only once settled
+ * into the hold phase (see [RiftToastBus.actionable]) so a
+ * press aimed at the UI underneath is never stolen
+ * mid-arrival; hint glyphs follow the button-style setting
+ * via [ButtonGlyph]. Tap opens too. No pause/reset on
+ * interaction: A/tap/B end the countdown immediately, and the
+ * next queued event starts its own. Events queue in
+ * [RiftToastBus] and never overlap. Layering: drawn after the
+ * Radio panel host in-app, so the transient Blade sits above
+ * the flush-under-status-bar Radio panel; later modal
+ * overlays still win.
  *
- * Mockup geometry carried over exactly: 26 dp parallelogram slant,
- * 84 dp tall (the app-update toast runs smaller at 410 x 70 dp),
- * 40/34 dp side padding, a 54 dp diamond orb (44 dp small) rotated
- * 45 degrees at 0.88 scale with the per-type gradient, the slash at
- * the leading edge, copy fading in at 800 ms and the action hint at
- * 940 ms. A opens the target and B dismisses, but only once the
- * toast has settled into its hold phase (see
- * [RiftToastBus.actionable]) so a press aimed at the UI underneath
- * is never stolen mid-arrival; the hint glyph follows the
- * button-style setting via [ButtonGlyph]. Tap opens too. Events
- * queue in [RiftToastBus] and never overlap.
- *
- * All seven per-type icons are locked by Chris: Discord chat
- * bubble on blurple, RA unlock badge art (the achievement's own
- * badge) on gold, Milestone shield-and-star on lavender, download
+ * All per-type icons and accents are locked by Chris: Discord
+ * chat bubble on blurple, RA unlock badge art on gold,
+ * Milestone shield-and-star on lavender, download
  * check-over-tray on green, driver chip-with-bolt on pink,
- * emulator handheld on cyan, and the app-update C Upgrade spark
- * (sharp four-point spark + small diamond) on bright pink.
+ * emulator handheld on cyan, app-update spark on bright pink,
+ * Radio equalizer on coral #E05A4E.
  */
 
 private data class ToastAccent(val accent: Color, val deep: Color)
@@ -113,21 +110,6 @@ private fun accentFor(kind: RiftToastKind): ToastAccent = when (kind) {
     RiftToastKind.TESTER_REPORT -> ToastAccent(Color(0xFF34D399), Color(0xFF0F766E))
     // Radio: coral blade, green-star language (packs mockup).
     RiftToastKind.RADIO -> ToastAccent(Color(0xFFE05A4E), Color(0xFF8A3B46))
-}
-
-/** The blade parallelogram: 26 dp slant, top edge shifted right. */
-private val BladeShape = object : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val slant = (26f * density.density).coerceAtMost(size.width / 2f)
-        val path = Path().apply {
-            moveTo(slant, 0f)
-            lineTo(size.width, 0f)
-            lineTo(size.width - slant, size.height)
-            lineTo(0f, size.height)
-            close()
-        }
-        return Outline.Generic(path)
-    }
 }
 
 private enum class BladePhase { SEED_IN, BEAT, EXTEND, HOLD, EXIT }
@@ -199,12 +181,20 @@ private fun BladeToast(
     interactive: Boolean = true,
 ) {
     val colors = accentFor(event.kind)
-    val seedWidthDp = 122f
     val fullWidthDp = if (event.small) 410f else 500f
     val heightDp = if (event.small) 70.dp else 84.dp
+    // Hold: ~3.5 s in-app (Chris's approved shorter toast). The
+    // display-only overlay holds a little longer since nothing
+    // can dismiss it over another app.
+    val holdMs = if (interactive) 3_500 else 4_500
 
     val enter = remember(event.id) { Animatable(0f) }
     val exit = remember(event.id) { Animatable(0f) }
+    // Countdown: 1 -> 0 linearly across the hold. The edge-light
+    // sliver's length and opacity map straight onto this, so it
+    // retracts/fades back in as dismissal approaches and reaches
+    // zero exactly when the roll-back exit starts.
+    val holdProgress = remember(event.id) { Animatable(1f) }
     var phase by remember(event.id) { mutableStateOf(BladePhase.SEED_IN) }
     val dismissRequest by RiftToastBus.dismissRequestId.collectAsState()
     val context = LocalContext.current
@@ -215,46 +205,45 @@ private fun BladeToast(
         phase = BladePhase.EXIT
         RiftToastBus.setActionable(null)
         enter.stop()
-        // Collapse back to the little blade, lift once, drop away
-        // (mockup orbBladeOut, 780 ms).
-        exit.animateTo(1f, tween(780, easing = CubicBezierEasing(0.55f, 0f, 0.85f, 0.36f)))
+        holdProgress.stop()
+        // Roll back in: the sheet folds up into the sliver line
+        // and fades, mirroring the roll-out arrival.
+        exit.animateTo(1f, tween(420, easing = CubicBezierEasing(0.55f, 0f, 0.85f, 0.36f)))
         RiftToastBus.remove(event.id)
     }
 
     LaunchedEffect(event.id) {
-        // The Blade shink lands with the shard's pop. ToastSound
-        // dedupes by event id, so the in-app/overlay host handoff
-        // recomposing this toast never replays it.
+        // The Blade shink lands with the sliver's arrival.
+        // ToastSound dedupes by event id, so the in-app/overlay
+        // host handoff recomposing this toast never replays it.
         ToastSound.playForToast(context, event.id)
-        // Seed-in: the shard pops up bottom-center and settles by
-        // 442 ms; the beat holds to 650 ms while the slash charges;
-        // a squeeze at 728 ms, then the extend lands at 1,092 ms
-        // and the toast is settled by 1,300 ms (mockup orbBladeIn).
+        // Seed: the edge-light sliver unsheathes along the top
+        // edge (0-270 ms), holds the beat, then the sheet rolls
+        // out beneath it and settles by ~900 ms.
         phase = BladePhase.SEED_IN
         launch {
-            enter.animateTo(1f, tween(1_300, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)))
+            enter.animateTo(1f, tween(900, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)))
         }
-        delay(442)
+        delay(300)
         if (phase == BladePhase.EXIT) return@LaunchedEffect
         phase = BladePhase.BEAT
-        delay(286)
+        delay(180)
         if (phase == BladePhase.EXIT) return@LaunchedEffect
         phase = BladePhase.EXTEND
-        delay(572)
+        delay(420)
         if (phase == BladePhase.EXIT) return@LaunchedEffect
-        // Settled (~1,300 ms in): A/B go live for the hold.
+        // Settled (~900 ms in): A/B go live for the hold.
         // Display-only (overlay) toasts never open the A/B
-        // window — the foreground app keeps its input — and
-        // hold a little longer since nothing can dismiss them.
+        // window — the foreground app keeps its input.
+        // No pause/reset on interaction: A/tap opens and leaves,
+        // B dismisses; either ends the countdown immediately.
+        // The next queued event starts its own full countdown.
         phase = BladePhase.HOLD
         if (interactive) RiftToastBus.setActionable(event)
-        delay(
-            when {
-                !interactive -> 6_500
-                event.small -> 4_200
-                else -> 5_200
-            }
-        )
+        launch {
+            holdProgress.animateTo(0f, tween(holdMs, easing = LinearEasing))
+        }
+        delay(holdMs.toLong())
         runExit()
     }
 
@@ -277,60 +266,44 @@ private fun BladeToast(
     val e = exit.value
     val exiting = phase == BladePhase.EXIT || e > 0f
 
-    val widthDp = if (exiting) {
-        keyframed(e, 0f to fullWidthDp, 0.42f to seedWidthDp, 1f to seedWidthDp)
-    } else {
-        keyframed(p, 0f to seedWidthDp, 0.56f to seedWidthDp, 0.84f to fullWidthDp, 1f to fullWidthDp)
+    // Sliver fraction: grows out during the seed, full through
+    // the beat/roll-out, then retracts linearly with the hold
+    // countdown. Anchored to the right (screen-edge) end.
+    val sliverFraction = when {
+        exiting -> 0f
+        phase == BladePhase.HOLD -> holdProgress.value
+        else -> keyframed(p, 0f to 0f, 0.3f to 1f, 1f to 1f)
     }
-    val riseDp = if (exiting) {
-        keyframed(e, 0f to 0f, 0.42f to 0f, 0.58f to -7f, 1f to 82f)
+    val sliverAlpha = 0.35f + 0.65f * sliverFraction
+    // Sheet roll-out / roll-back: height unfolds beneath the
+    // sliver after the beat; on exit it folds back up into it.
+    val unfold = if (exiting) {
+        keyframed(e, 0f to 1f, 1f to 0f)
     } else {
-        keyframed(p, 0f to 78f, 0.22f to -9f, 0.34f to 0f, 0.84f to -4f, 1f to 0f)
+        keyframed(p, 0f to 0f, 0.53f to 0f, 1f to 1f)
     }
-    val scaleX = if (exiting) {
-        keyframed(e, 0f to 1f, 0.42f to 1f, 0.58f to 1.06f, 1f to 0.75f)
+    val sheetAlpha = if (exiting) {
+        keyframed(e, 0f to 1f, 0.55f to 1f, 1f to 0f)
     } else {
-        keyframed(p, 0f to 0.78f, 0.22f to 1.07f, 0.34f to 1f, 0.5f to 1f, 0.56f to 0.97f, 0.84f to 1.01f, 1f to 1f)
+        keyframed(p, 0f to 0f, 0.53f to 0f, 0.72f to 1f, 1f to 1f)
     }
-    val scaleY = if (exiting) {
-        keyframed(e, 0f to 1f, 0.42f to 1f, 0.58f to 1.06f, 1f to 0.75f)
-    } else {
-        keyframed(p, 0f to 0.78f, 0.22f to 1.07f, 0.34f to 1f, 0.5f to 1f, 0.56f to 1.03f, 0.84f to 1.01f, 1f to 1f)
-    }
-    val alpha = if (exiting) {
-        keyframed(e, 0f to 1f, 0.58f to 1f, 1f to 0f)
-    } else {
-        keyframed(p, 0f to 0f, 0.22f to 1f, 1f to 1f)
-    }
-    // Animated blade lean (mockup skewX): the shard pops in leaned
-    // -4 degrees, counter-leans +1.5 degrees through the extend,
-    // and is straight for the whole hold, so the copy never sits
-    // sheared while it is being read. Values are tan(angle):
-    // -4 deg -> -0.0699, 1.5 deg -> 0.0262. graphicsLayer has no
-    // skew, so the shear rides a Matrix in drawWithContent below
-    // (draw phase only — layout, hit testing, and the A/B window
-    // are untouched).
-    val skewTan = if (exiting) {
-        keyframed(e, 0f to 0f, 0.42f to -0.0699f, 1f to -0.0699f)
-    } else {
-        keyframed(p, 0f to -0.0699f, 0.34f to -0.0699f, 0.56f to 0.0262f, 0.84f to 0.0262f, 1f to 0f)
-    }
-    // Slash charge: base glow, peaking through the beat (mockup
-    // slashCharge keyframes), settling as the blade extends.
-    val chargePeak = keyframed(p, 0f to 0f, 0.34f to 0f, 0.52f to 1f, 0.74f to 0.45f, 1f to 0.12f)
-    // Copy fades in at 800 ms, the hint at 940 ms (mockup delays).
-    val textAlpha = ((p - 0.615f) / 0.423f).coerceIn(0f, 1f)
-    val hintAlpha = ((p - 0.723f) / 0.423f).coerceIn(0f, 1f)
+    val textAlpha = if (exiting) sheetAlpha else ((p - 0.62f) / 0.38f).coerceIn(0f, 1f)
+    val hintAlpha = if (exiting) sheetAlpha else ((p - 0.74f) / 0.26f).coerceIn(0f, 1f)
 
     val themePack = com.overclocked.launcher.data.RiftThemeLive.pack
-    val toastShape = if (themePack.slots.blade == com.overclocked.launcher.data.ThemeBladeStyle.PARALLELOGRAM) BladeShape
-        else themedBladeShape(themePack)
+    // Default pack: the Edge Light sheet. Other theme packs keep
+    // their Blade shape; sliver, countdown and roll apply to all.
+    val toastShape = if (themePack.slots.blade == com.overclocked.launcher.data.ThemeBladeStyle.PARALLELOGRAM) {
+        RoundedCornerShape(18.dp)
+    } else {
+        themedBladeShape(themePack)
+    }
 
     val displayBody = event.points?.let { pts ->
         if (event.body.isBlank()) "+$pts Rift points" else "${event.body} · +$pts Rift points"
     } ?: event.body
     val actionLabel = when {
-        // Blade-first: A installs the finished emulator APK.
+        // A installs the finished emulator APK.
         event.target is RiftToastTarget.InstallApk -> "Install"
         event.kind == RiftToastKind.TESTER_REPORT -> "Discord"
         event.kind == RiftToastKind.DISCORD || event.kind == RiftToastKind.RA_UNLOCK ||
@@ -338,194 +311,166 @@ private fun BladeToast(
         else -> "Open"
     }
 
-    Box(
-        modifier = modifier
-            .width(widthDp.dp)
-            .height(heightDp)
-            .graphicsLayer {
-                this.alpha = alpha
-                translationY = riseDp.dp.toPx()
-                this.scaleX = scaleX
-                this.scaleY = scaleY
-            }
-            // The animated lean shears everything after it in the
-            // chain — shadow, clip, background, and copy lean
-            // together like the mockup's CSS transform.
-            .drawWithContent {
-                val pivotX = size.width / 2f
-                val pivotY = size.height / 2f
-                // drawContent() lives on ContentDrawScope, but
-                // withTransform's draw block runs on a plain DrawScope
-                // and the DrawScope DSL marker hides the outer
-                // receiver — capture it and call it explicitly. Same
-                // canvas, so the shear still leans the content.
-                val contentScope = this
-                withTransform({
-                    translate(pivotX, pivotY)
-                    transform(Matrix().apply { values[Matrix.SkewX] = skewTan })
-                    translate(-pivotX, -pivotY)
-                }) { contentScope.drawContent() }
-            }
-            .shadow(18.dp, toastShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.55f), spotColor = Color.Black.copy(alpha = 0.55f))
-            .clip(toastShape)
-            .background(
-                Brush.linearGradient(
-                    colorStops = arrayOf(
-                        0f to Color(0xFA2C273A),
-                        0.62f to Color(0xFA18161F),
-                        1f to Color(0xFA18161F),
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(900f, 160f),
-                ),
-                toastShape,
-            )
-            .then(
-                if (interactive) {
-                    Modifier.clickable(
-                        interactionSource = tapInteraction,
-                        indication = null,
-                    ) {
-                        onOpen(event)
-                        RiftToastBus.requestDismiss(event.id)
-                    }
-                } else {
+    Column(modifier = modifier.width(fullWidthDp.dp)) {
+        // The edge light: a glowing per-type sliver along the top
+        // edge (coral #E05A4E for Radio; per-type accent else).
+        // It unsheathes on arrival, then doubles as the countdown
+        // timer, retracting and fading across the hold.
+        Box(Modifier.fillMaxWidth().height(4.dp)) {
+            if (sliverFraction > 0f) {
+                Box(
                     Modifier
-                }
-            ),
-    ) {
-        // The glowing slash at the leading edge (charging through
-        // the beat) and the faint hairline at the trailing edge.
-        Canvas(Modifier.fillMaxSize()) {
-            val canvasSize = size
-            val h = canvasSize.height
-            val w = canvasSize.width
-            // Trailing hairline, 34 dp from the right edge.
-            val hairTop = Offset(w - 34.dp.toPx(), 0f)
-            val hairBottom = Offset(w - 51.dp.toPx(), h)
-            drawLine(
-                Brush.verticalGradient(
-                    listOf(Color.Transparent, Color.White.copy(alpha = 0.22f), Color.Transparent),
-                ),
-                hairTop, hairBottom, strokeWidth = 1.dp.toPx(),
-            )
-            // The slash: a 7 dp skewed strip, white -> accent -> deep.
-            val slash = Path().apply {
-                moveTo(30.dp.toPx(), -6.dp.toPx())
-                lineTo(37.dp.toPx(), -6.dp.toPx())
-                lineTo(20.dp.toPx(), h + 6.dp.toPx())
-                lineTo(13.dp.toPx(), h + 6.dp.toPx())
-                close()
+                        .align(Alignment.CenterEnd)
+                        .width((fullWidthDp * sliverFraction).dp)
+                        .height(4.dp)
+                        .shadow(
+                            10.dp,
+                            RoundedCornerShape(999.dp),
+                            clip = false,
+                            ambientColor = colors.accent.copy(alpha = 0.65f * sliverAlpha),
+                            spotColor = colors.accent.copy(alpha = 0.65f * sliverAlpha),
+                        )
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    colors.deep.copy(alpha = sliverAlpha),
+                                    colors.accent.copy(alpha = sliverAlpha),
+                                    Color.White.copy(alpha = sliverAlpha),
+                                )
+                            ),
+                            RoundedCornerShape(999.dp),
+                        )
+                )
             }
-            drawPath(
-                slash,
-                colors.accent.copy(alpha = 0.30f + 0.35f * chargePeak),
-                style = Stroke(width = (9f + 16f * chargePeak).dp.toPx()),
-            )
-            drawPath(
-                slash,
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0f to Color.White,
-                        0.35f to colors.accent,
-                        1f to colors.deep,
-                    ),
-                ),
-            )
         }
-
-        Row(
+        Spacer(Modifier.height(6.dp))
+        // The sheet: rolls out beneath the sliver, rolls back in
+        // on fade/dismiss.
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 40.dp, end = 34.dp, top = 15.dp, bottom = 15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // The diamond orb: per-type icon in the seed position.
-            Box(
-                modifier = Modifier
-                    .size(if (event.small) 44.dp else 54.dp)
-                    .graphicsLayer {
-                        rotationZ = 45f
-                        this.scaleX = 0.88f
-                        this.scaleY = 0.88f
-                    }
-                    .shadow(6.dp, RoundedCornerShape(14.dp), clip = false)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(colors.accent, colors.deep),
-                            start = Offset(0f, 0f),
-                            end = Offset(140f, 140f),
-                        ),
-                        RoundedCornerShape(14.dp),
-                    )
-                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val canvasSize = size
-                    drawCircle(
-                        Brush.radialGradient(
-                            listOf(Color.White.copy(alpha = 0.55f), Color.Transparent),
-                            center = Offset(canvasSize.width * 0.32f, canvasSize.height * 0.28f),
-                            radius = canvasSize.width * 0.46f,
-                        ),
-                        radius = canvasSize.width * 0.46f,
-                        center = Offset(canvasSize.width * 0.32f, canvasSize.height * 0.28f),
-                    )
+                .fillMaxWidth()
+                .height(heightDp * unfold)
+                .graphicsLayer {
+                    alpha = sheetAlpha
+                    translationY = (1f - unfold) * (-8).dp.toPx()
                 }
-                Box(Modifier.graphicsLayer { rotationZ = -45f }) {
+                .shadow(18.dp, toastShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.55f), spotColor = Color.Black.copy(alpha = 0.55f))
+                .clip(toastShape)
+                .background(
+                    Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0f to Color(0xFA2C273A),
+                            0.62f to Color(0xFA18161F),
+                            1f to Color(0xFA18161F),
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(900f, 160f),
+                    ),
+                    toastShape,
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.10f), toastShape)
+                .then(
+                    if (interactive) {
+                        Modifier.clickable(
+                            interactionSource = tapInteraction,
+                            indication = null,
+                        ) {
+                            onOpen(event)
+                            RiftToastBus.requestDismiss(event.id)
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 20.dp, end = 18.dp, top = 13.dp, bottom = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Per-type icon tile (Edge Light: rounded square,
+                // replacing the old diamond orb).
+                Box(
+                    modifier = Modifier
+                        .size(if (event.small) 44.dp else 52.dp)
+                        .shadow(6.dp, RoundedCornerShape(14.dp), clip = false)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(colors.accent, colors.deep),
+                                start = Offset(0f, 0f),
+                                end = Offset(140f, 140f),
+                            ),
+                            RoundedCornerShape(14.dp),
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
                     ToastTypeIcon(event)
                 }
-            }
-            Spacer(Modifier.width(15.dp))
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .graphicsLayer {
-                        this.alpha = textAlpha
-                        translationY = (1f - textAlpha) * 9.dp.toPx()
-                    },
-            ) {
-                Text(
-                    event.kicker.uppercase(),
-                    style = mono(10.5f, 600, colors.accent, spacingEm = 0.14f),
-                    maxLines = 1,
-                )
-                Text(
-                    event.title,
-                    style = sans(if (event.small) 15.5f else 17f, 700, Cc.Ink),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    displayBody,
-                    style = sans(13.5f, 500, Color(0xFFB6B0C6), lineHeight = 1.35f),
-                    maxLines = if (event.small) 1 else 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            // The mockup's single action hint pill; the glyph
-            // follows the button-style setting. B dismisses too
-            // (hold phase), it just carries no separate pill.
-            if (interactive && event.target != RiftToastTarget.None && hintAlpha > 0f) {
                 Spacer(Modifier.width(15.dp))
-                Row(
+                Column(
                     modifier = Modifier
+                        .weight(1f)
                         .graphicsLayer {
-                            this.alpha = hintAlpha
-                            translationY = (1f - hintAlpha) * 9.dp.toPx()
-                        }
-                        .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(999.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                        .padding(start = 7.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                            alpha = textAlpha
+                            translationY = (1f - textAlpha) * 9.dp.toPx()
+                        },
                 ) {
-                    ButtonGlyph("A", Color(0xFFF4F2F8), size = 21.dp, fontSp = 11.5f)
-                    Spacer(Modifier.width(7.dp))
-                    Text(actionLabel, style = sans(12.5f, 600, Color(0xFFCFC9DD)), maxLines = 1)
+                    Text(
+                        event.kicker.uppercase(),
+                        style = mono(10.5f, 600, colors.accent, spacingEm = 0.14f),
+                        maxLines = 1,
+                    )
+                    Text(
+                        event.title,
+                        style = sans(if (event.small) 15.5f else 17f, 700, Cc.Ink),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        displayBody,
+                        style = sans(13.5f, 500, Color(0xFFB6B0C6), lineHeight = 1.35f),
+                        maxLines = if (event.small) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                // A/B hint pills; glyphs follow the button-style
+                // setting via [ButtonGlyph]. B dismisses in the
+                // hold phase whether or not A has a target.
+                if (interactive && hintAlpha > 0f) {
+                    Spacer(Modifier.width(12.dp))
+                    Row(
+                        modifier = Modifier.graphicsLayer {
+                            alpha = hintAlpha
+                            translationY = (1f - hintAlpha) * 9.dp.toPx()
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (event.target != RiftToastTarget.None) {
+                            HintPill("A", actionLabel)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        HintPill("B", "Dismiss")
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HintPill(letter: String, label: String) {
+    Row(
+        modifier = Modifier
+            .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(999.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+            .padding(start = 7.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ButtonGlyph(letter, Color(0xFFF4F2F8), size = 21.dp, fontSp = 11.5f)
+        Spacer(Modifier.width(7.dp))
+        Text(label, style = sans(12.5f, 600, Color(0xFFCFC9DD)), maxLines = 1)
     }
 }
 

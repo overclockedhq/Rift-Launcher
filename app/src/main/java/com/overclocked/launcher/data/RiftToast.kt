@@ -5,8 +5,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Rift's signature toast (0.5.6, Chris): ONE bottom-middle toast —
- * the Blade First design — serving every event source Rift raises
+ * Rift's signature toast (0.5.6, Chris): ONE top-right toast —
+ * the Edge Light design (Jan 1) — serving every event source Rift raises
  * in-app. This file is the queue and the event model; the Blade
  * First rendering lives in ui/components/RiftToast.kt.
  *

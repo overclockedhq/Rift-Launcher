@@ -53,8 +53,14 @@ import kotlinx.serialization.json.Json
  *
  * A changed tag vs last-seen raises: the Blade First toast, a
  * Notification Center entry, and the Downloads badge (unseen
- * count, cleared when Downloads opens). Checks run daily in the
- * background ([UpdateAlertsWorker], at the user's chosen time
+ * count, cleared when Downloads opens). Emulator alerts raise
+ * only for emulators actually installed on this device (Chris,
+ * Jan 1 2027: no Xbox emulator downloaded, no Xbox update Blade);
+ * the catalog poll, Downloads listing, and last-seen bookkeeping
+ * still cover every emulator, so installing one later starts
+ * from the then-current tag instead of a backlog. Driver alerts
+ * are unchanged (drivers are files, not installed packages).
+ * Checks run daily in the background ([UpdateAlertsWorker], at the user's chosen time
  * when set — see [UpdateSchedule]), on launch, and when
  * Downloads opens. The first run seeds last-seen silently — no
  * toast storm for everything already current — and a catalog key
@@ -246,12 +252,27 @@ object UpdateAlerts {
 
             val raised = mutableListOf<AlertEntry>()
             val nextSeen = lastSeen.toMutableMap()
+            // Installed-only emulator Blades (Chris, Jan 1 2027):
+            // resolve the catalog once so each changed emulator
+            // can be checked against the packages on this device.
+            val catalogById = DownloadsHub.currentEmulatorCatalog(context)
+                .associateBy { it.id }
             for ((key, current) in currents) {
                 val previous = lastSeen[key]
                 nextSeen[key] = current.tag
                 // First run, or a catalog key that is new to us:
                 // seed silently. Only a CHANGED tag alerts.
                 if (!seeded || previous == null || previous == current.tag) continue
+                // An emulator the user has not downloaded never
+                // raises a Blade, Notification Center entry, or
+                // badge. nextSeen above still advances, so a
+                // later install does not replay old releases.
+                if (current.kind == "emulator" &&
+                    !emulatorInstalled(context, catalogById[key.removePrefix("emu:")])
+                ) {
+                    Log.i(TAG, "Update alert skipped, emulator not installed: $key@${current.tag}")
+                    continue
+                }
                 raised += AlertEntry(
                     id = "$key@${current.tag}",
                     key = key,
@@ -286,6 +307,24 @@ object UpdateAlerts {
             }
             PollOutcome(raised, poll.rateLimitedResetAtMs)
         }
+
+    /**
+     * True when any package id Rift knows for [entry] (catalog
+     * package/altPackage, hub packages, and the built-in
+     * [EmulatorPackages] map, via [knownPackages]) is installed
+     * on this device. A null entry or an entry with no known
+     * package id counts as NOT installed: no Blade rather than a
+     * Blade for something Rift cannot prove is on the device.
+     * The Downloads listing still shows the emulator either way.
+     */
+    private fun emulatorInstalled(context: Context, entry: EmulatorEntry?): Boolean {
+        val packages = entry?.knownPackages().orEmpty()
+        if (packages.isEmpty()) return false
+        val pm = context.packageManager
+        return packages.any { pkg ->
+            runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess
+        }
+    }
 
     private data class Current(val kind: String, val name: String, val tag: String)
 

@@ -53,27 +53,31 @@ object WhisperHome {
     val edgeInset = 22.dp
 }
 
-/** Control Center mockup sizes from the 1920-wide B1 Whisper EQ canvas. */
+/** Control Center mockup sizes from the 1920-wide B1 Whisper EQ canvas.
+ * Chris Jan 1 (PR #275 verified good on Odin): the CC strip runs a
+ * little bigger overall for glance readability — same homepage
+ * icons/design, ~20% scale boost on clock, icons, EQ and battery.
+ * Homepage (WhisperHome) sizes are untouched. */
 object WhisperCc {
-    val clusterGap = 13.dp
-    val icon = 21.dp
-    val clockSp = 17f
-    val eqHeight = 17.dp
-    val eqGap = 3.dp
-    val eqBar = 3.5.dp
-    val batteryInsideW = 38.dp
-    val batteryInsideH = 21.dp
-    val batteryInsideR = 6.dp
-    val batteryBesideW = 30.dp
-    val batteryBesideH = 16.dp
-    val batteryBesideR = 4.5.dp
-    val batteryBorder = 1.7.dp
-    val batteryNubW = 3.dp
-    val batteryNubH = 8.dp
-    val batteryNubHBeside = 6.dp
-    val batteryInsideSp = 12f
-    val batteryPctSp = 16f
-    val batteryPctGap = 7.dp
+    val clusterGap = 15.dp
+    val icon = 25.dp
+    val clockSp = 20f
+    val eqHeight = 20.dp
+    val eqGap = 3.5.dp
+    val eqBar = 4.dp
+    val batteryInsideW = 44.dp
+    val batteryInsideH = 24.dp
+    val batteryInsideR = 7.dp
+    val batteryBesideW = 35.dp
+    val batteryBesideH = 19.dp
+    val batteryBesideR = 5.dp
+    val batteryBorder = 1.9.dp
+    val batteryNubW = 3.5.dp
+    val batteryNubH = 9.dp
+    val batteryNubHBeside = 7.dp
+    val batteryInsideSp = 14f
+    val batteryPctSp = 19f
+    val batteryPctGap = 8.dp
 }
 
 val WhisperInk = Color(0xFFF4F2F6)

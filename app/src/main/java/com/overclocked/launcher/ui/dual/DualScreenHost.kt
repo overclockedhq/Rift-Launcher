@@ -255,8 +255,8 @@ private class RiftBottomPresentation(
                             if (sc != com.overclocked.launcher.data.DualScene.Idle) {
                                 DualStageToast(
                                     androidx.compose.ui.Modifier
-                                        .align(androidx.compose.ui.Alignment.BottomCenter)
-                                        .padding(bottom = 40.dp)
+                                        .align(androidx.compose.ui.Alignment.TopEnd)
+                                        .padding(top = 16.dp, end = 16.dp)
                                 )
                             }
                         }

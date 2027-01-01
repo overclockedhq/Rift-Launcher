@@ -331,19 +331,20 @@ fun AppDrawerTab(
             }
         }
 
-        // Dec 31 fix: xPressRequests is a session counter, so on entry it
-        // still holds presses from before All Apps opened. Seeding the
-        // handled count with the entry value stops the effect replaying a
-        // stale press as a jump-to-"A" with the letter bubble showing.
+        // Jan 1 (Chris): X does nothing in All Apps. It used to jump
+        // focus to the A-Z rail and highlight the current letter,
+        // which opened nothing and didn't enable scrolling from
+        // there — just a weird highlight. The rail stays reachable
+        // intentionally via D-pad Left from the first grid column.
+        // xPressRequests is a session counter (MainActivity bumps it
+        // on every physical X press; Home uses it for its X menu),
+        // so keep advancing the handled count and swallow presses
+        // here instead of acting on them. Dec 31 stale-press seeding
+        // is preserved by the entry-value initial count.
         var handledXPressRequests by remember { mutableIntStateOf(xPressRequests) }
         androidx.compose.runtime.LaunchedEffect(xPressRequests) {
             if (xPressRequests > handledXPressRequests) {
                 handledXPressRequests = xPressRequests
-            if (filtered.isNotEmpty() && menuApp == null) {
-                val letter = scrubLetter ?: letterOf(focusedApp ?: filtered.getOrNull(focusedIndex))
-                jumpToLetter(letter, keepAlpha = true, showBubble = true)
-                scrubbing = true
-            }
             }
         }
 
@@ -457,6 +458,14 @@ fun AppDrawerTab(
                                 true
                             } else false
                         }
+                        // X is a no-op in All Apps (Chris, Jan 1): consume
+                        // it if it ever reaches Compose so it can't fall
+                        // through to focus search / the A-Z rail. Physical
+                        // X is normally swallowed earlier by MainActivity's
+                        // counter; the options sheet (menuApp != null)
+                        // returns false above, so its X handling is kept.
+                        // Keyboard letter keys (incl. "X") still jump below.
+                        Key.ButtonX -> true
                         Key.LeftBracket -> { if (repeat == 0) cycleFilter(-1); true }
                         Key.RightBracket -> { if (repeat == 0) cycleFilter(1); true }
                         else -> {
