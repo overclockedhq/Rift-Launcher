@@ -847,8 +847,8 @@ private fun BatteryFullBody(
     val live = rememberBatteryUiModel(samples, sessions, active = previewModel == null)
     val model = previewModel ?: live
     val accent = LocalAccentColor.current
-    val reduce = widgetReduceMotion(settled)
-    val enter = remember { Animatable(if (reduce && previewExit == null) 1f else 0f) }
+    val reduce = widgetReduceMotion(settled) && previewExit == null
+    val enter = remember { Animatable(if (reduce) 1f else 0f) }
     val leave = remember { Animatable(previewExit ?: 1f) }
     var leaving by remember { mutableStateOf(previewExit != null) }
     val enterShift = canvasPxValue(36f)
@@ -944,7 +944,7 @@ private fun BatteryFullBody(
             Text(
                 "Close  ×",
                 style = sans(canvasSp(20f), 600, WidgetText),
-                modifier = Modifier.widgetRowFocus(req["close"]!!, { focused = "close" }, onClose),
+                modifier = Modifier.widgetRowFocus(req["close"]!!, { focused = "close" }, { requestClose() }),
             )
         }
         Row(

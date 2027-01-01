@@ -227,6 +227,7 @@ private fun ConsoleGameOptionsBody(
     var closing by remember { mutableStateOf(previewCloseMs != null) }
     var clock by remember { mutableFloatStateOf(previewTimeMs ?: previewCloseMs ?: if (settled) 2000f else 0f) }
     var pressed by remember { mutableStateOf(false) }
+    var pressTick by remember { mutableIntStateOf(0) }
     val bounds = remember { mutableStateMapOf<String, Rect>() }
     val itemCoords = remember { mutableStateMapOf<String, LayoutCoordinates>() }
     var bodyCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -272,6 +273,12 @@ private fun ConsoleGameOptionsBody(
             delay(1800)
             savedNote = null
         }
+    }
+    LaunchedEffect(pressTick) {
+        if (pressTick == 0) return@LaunchedEffect
+        pressed = true
+        delay(120)
+        pressed = false
     }
     LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
 
@@ -324,7 +331,7 @@ private fun ConsoleGameOptionsBody(
     fun activate() {
         when (focusId) {
             "play" -> {
-                pressed = true
+                pressTick++
                 onPlay()
             }
             "fill" -> applyFit(ArtworkFitMode.FILL)
@@ -684,7 +691,7 @@ private fun ConsoleGameOptionsBody(
                         ) {
                             PlayButton(emulatorLabel, focusId == "play", pressed, pc, reduce) {
                                 focusId = "play"
-                                pressed = true
+                                pressTick++
                                 onPlay()
                             }
                             Spacer(Modifier.height(dp(40f)))

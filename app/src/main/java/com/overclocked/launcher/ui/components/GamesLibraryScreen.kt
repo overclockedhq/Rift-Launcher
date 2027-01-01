@@ -125,7 +125,8 @@ private fun GamesLibraryBody(
     previewSortT: Float? = null,
 ) {
     val accent = LocalAccentColor.current
-    val reduce = widgetReduceMotion(settled)
+    val previewMotion = previewMorph != null || previewExit != null || previewSortT != null
+    val reduce = widgetReduceMotion(settled) && !previewMotion
     var view by remember { mutableStateOf(initialView) }
     var sort by remember { mutableStateOf(LibrarySort.AZ) }
     var system by remember { mutableStateOf(initialNav.system) }

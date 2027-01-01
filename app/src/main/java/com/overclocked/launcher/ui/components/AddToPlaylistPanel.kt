@@ -926,6 +926,10 @@ private fun MembershipBlock(
 ) {
     fun dp(px: Float) = (px * scale).dp
     val known = remember { mutableStateOf(members.map { it.id }.toSet()) }
+    androidx.compose.runtime.SideEffect {
+        val ids = members.map { it.id }.toSet()
+        if (known.value.any { it !in ids }) known.value = known.value.intersect(ids)
+    }
     Column(
         modifier.enter(openT, 200f, reduce, settled, scale),
     ) {

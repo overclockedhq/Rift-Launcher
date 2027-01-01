@@ -199,7 +199,9 @@ internal fun BoxScope.LockScreenRedesign(
     var arrivePkg by remember { mutableStateOf<String?>(if (previewArriveMs >= 0f) notifications.firstOrNull()?.packageName else null) }
     var arriveElapsed by remember { mutableFloatStateOf(if (previewArriveMs >= 0f) previewArriveMs else -1f) }
     var knownKeys by remember { mutableStateOf(notifications.map { noteKey(it) }.toSet()) }
-    val displayNotes = if (dismissingKeys.isEmpty()) notifications else heldNotes
+    var arrivalPrimed by remember { mutableStateOf(false) }
+    var remainFade by remember { mutableFloatStateOf(1f) }
+    val displayNotes = if (dismissingKeys.isEmpty() && remainFade >= 1f) notifications else heldNotes
     val groups = remember(displayNotes) { groupLockNotifications(displayNotes) }
     val visible = remember(groups, expandedPackage, showAll, policyHide) {
         visibleLockNotifications(groups, expandedPackage, showAll, policyHide)
@@ -207,7 +209,7 @@ internal fun BoxScope.LockScreenRedesign(
     LaunchedEffect(notifications) {
         val keys = notifications.map { noteKey(it) }.toSet()
         val added = keys - knownKeys
-        if (previewArriveMs < 0f && knownKeys.isNotEmpty() && added.isNotEmpty() && dismissingKeys.isEmpty()) {
+        if (previewArriveMs < 0f && arrivalPrimed && added.isNotEmpty() && dismissingKeys.isEmpty()) {
             arrivePkg = notifications.firstOrNull { noteKey(it) in added }?.packageName
             arriveElapsed = 0f
             val start = android.os.SystemClock.uptimeMillis()
@@ -221,6 +223,7 @@ internal fun BoxScope.LockScreenRedesign(
         }
         if (dismissingKeys.isEmpty()) heldNotes = notifications
         knownKeys = keys
+        arrivalPrimed = true
     }
     fun startDismiss(keys: Set<String>, after: () -> Unit) {
         if (keys.isEmpty() || dismissingKeys.isNotEmpty()) return
@@ -235,9 +238,18 @@ internal fun BoxScope.LockScreenRedesign(
                 delay(16)
                 dismissElapsed = (android.os.SystemClock.uptimeMillis() - start).toFloat()
             }
-            after()
+            heldNotes = heldNotes.filter { noteKey(it) !in keys }
             dismissingKeys = emptySet()
             dismissElapsed = -1f
+            remainFade = 0f
+            val fadeStart = android.os.SystemClock.uptimeMillis()
+            val fadeLimit = if (reducedMotion) 160f else 320f
+            while (remainFade < 1f) {
+                delay(16)
+                remainFade = LockEase.transform(((android.os.SystemClock.uptimeMillis() - fadeStart) / fadeLimit).coerceIn(0f, 1f))
+            }
+            remainFade = 1f
+            after()
         }
     }
     LaunchedEffect(hideRequest, clearRequest) {
@@ -483,6 +495,7 @@ internal fun BoxScope.LockScreenRedesign(
                     dismissKeys = dismissingKeys,
                     dismissElapsed = dismissElapsed,
                     previewExpandMs = previewExpandMs,
+                    remainFade = remainFade,
                     onToggleAll = onToggleAll,
                     onToggleGroup = onToggleGroup,
                     onTab = onTab,
@@ -1000,6 +1013,7 @@ private fun LockNotificationCenter(
     dismissKeys: Set<String> = emptySet(),
     dismissElapsed: Float = -1f,
     previewExpandMs: Float = -1f,
+    remainFade: Float = 1f,
 ) {
     val total = if (notificationsOn) groups.sumOf { it.notes.size } else 0
     var lastTotal by remember { mutableIntStateOf(total) }
@@ -1136,15 +1150,17 @@ private fun LockNotificationCenter(
                 reducedMotion = reducedMotion,
             )
         } else if (total == 0) {
-            LockEmptyState(
-                title = "You're all caught up",
-                body = "New notifications will appear here.",
-                check = true,
-                accent = accent,
-                reducedMotion = reducedMotion,
-            )
+            Box(Modifier.graphicsLayer { alpha = remainFade }) {
+                LockEmptyState(
+                    title = "You're all caught up",
+                    body = "New notifications will appear here.",
+                    check = true,
+                    accent = accent,
+                    reducedMotion = reducedMotion,
+                )
+            }
         } else {
-            LazyColumn(Modifier.weight(1f, fill = false), state = listState) {
+            LazyColumn(Modifier.weight(1f, fill = false).graphicsLayer { alpha = remainFade }, state = listState) {
                 items(visible.groups, key = { it.group.packageName }) { item ->
                     val index = visible.groups.indexOf(item)
                     val appear = stage(wakeT, 240 + index * 75, 420, reducedMotion)
@@ -1152,10 +1168,13 @@ private fun LockNotificationCenter(
                     val arriveT = if (!arriving) 1f else if (reducedMotion) {
                         (arriveElapsed / 160f).coerceIn(0f, 1f)
                     } else LockEase.transform((arriveElapsed / 900f).coerceIn(0f, 1f))
-                    val groupKeys = item.group.notes.map { noteKey(it) }.toSet()
-                    val dismissing = dismissElapsed >= 0f && groupKeys.any { it in dismissKeys }
+                    val groupKeys = item.shown.map { noteKey(it) }.toSet()
+                    val wholeDismiss = dismissElapsed >= 0f && groupKeys.isNotEmpty() && groupKeys.all { it in dismissKeys }
                     val dismissDelay = (index.coerceAtMost(5) * 35f)
-                    val dismissT = if (!dismissing) 0f else if (reducedMotion) {
+                    val dismissT = if (!wholeDismiss) 0f else if (reducedMotion) {
+                        (dismissElapsed / 160f).coerceIn(0f, 1f)
+                    } else LockDismissEase.transform(((dismissElapsed - dismissDelay) / 220f).coerceIn(0f, 1f))
+                    val rowDismissT = if (dismissElapsed < 0f || wholeDismiss) 0f else if (reducedMotion) {
                         (dismissElapsed / 160f).coerceIn(0f, 1f)
                     } else LockDismissEase.transform(((dismissElapsed - dismissDelay) / 220f).coerceIn(0f, 1f))
                     Box(
@@ -1180,6 +1199,8 @@ private fun LockNotificationCenter(
                             arriveT = arriveT,
                             arriving = arriving,
                             dismissT = dismissT,
+                            dismissKeys = dismissKeys,
+                            rowDismissT = rowDismissT,
                             previewExpandMs = previewExpandMs,
                             onFocus = onFocus,
                             onOpenNotification = onOpenNotification,
@@ -1238,6 +1259,8 @@ private fun LockGroupBlock(
     arriveT: Float,
     arriving: Boolean,
     dismissT: Float,
+    dismissKeys: Set<String>,
+    rowDismissT: Float,
     previewExpandMs: Float,
     onFocus: (LockFocus) -> Unit,
     onOpenNotification: (PostedNotification) -> Unit,
@@ -1348,12 +1371,14 @@ private fun LockGroupBlock(
             val reveal = if (index == 0 || !expanded) 1f else if (reducedMotion) 1f else {
                 LockEase.transform(((expandElapsed - index * 35f) / 260f).coerceIn(0f, 1f))
             }
+            val rowDismiss = if (key in dismissKeys) rowDismissT else 0f
             Row(
                 Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
-                        alpha = (if (groupFocused && !active) 0.78f else 1f) * reveal
+                        alpha = (if (groupFocused && !active) 0.78f else 1f) * reveal * (1f - rowDismiss)
                         translationY = if (reducedMotion) 0f else (1f - reveal) * 8f * density
+                        translationX = rowDismiss * 80f * density
                     }
                     .clickable {
                         onFocus(LockFocus(LockFocusKind.NOTE, noteKey = key))
