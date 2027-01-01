@@ -1051,12 +1051,12 @@ private fun LockNotificationCenter(
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text(
                         "Notifications",
-                        style = titleStyle(42f, 500, LockText).copy(letterSpacing = (-1.47f).sp, lineHeight = 48.sp),
-                        modifier = Modifier.height(48.dp),
+                        style = titleStyle(50f, 500, LockText).copy(letterSpacing = (-1.47f).sp, lineHeight = 57.sp),
+                        modifier = Modifier.height(57.dp),
                     )
                     Text(
                         "$total",
-                        style = monoStyle(18f, 500, accent),
+                        style = monoStyle(21f, 500, accent),
                         modifier = Modifier
                             .padding(bottom = 6.dp)
                             .graphicsLayer {
@@ -1070,7 +1070,7 @@ private fun LockNotificationCenter(
                     Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                         Text(
                             "Notifications",
-                            style = sansStyle(19f, 500, if (!tabWidgets) LockText else LockSoft),
+                            style = sansStyle(22f, 500, if (!tabWidgets) LockText else LockSoft),
                             modifier = Modifier
                                 .clickable {
                                     onFocus(LockFocus(LockFocusKind.TAB_NOTES))
@@ -1083,7 +1083,7 @@ private fun LockNotificationCenter(
                         )
                         Text(
                             "Widgets",
-                            style = sansStyle(19f, 500, if (tabWidgets) LockText else LockSoft),
+                            style = sansStyle(22f, 500, if (tabWidgets) LockText else LockSoft),
                             modifier = Modifier
                                 .clickable {
                                     onFocus(LockFocus(LockFocusKind.TAB_WIDGETS))
@@ -1100,7 +1100,7 @@ private fun LockNotificationCenter(
             if (total > 0 && !tabWidgets) {
                 Text(
                     "Clear all",
-                    style = sansStyle(21f, 600, accent),
+                    style = sansStyle(25f, 600, accent),
                     modifier = Modifier
                         .clickable {
                             onFocus(LockFocus(LockFocusKind.CLEAR))
@@ -1121,11 +1121,11 @@ private fun LockNotificationCenter(
                 privacy -> "PRIVATE VIEW"
                 else -> "${groups.size} ${if (groups.size == 1) "APP" else "APPS"} · NEWEST FIRST"
             }
-            Text(summary, style = monoStyle(13f, 500, Color(0xFFB4B1BF), 0.09f))
+            Text(summary, style = monoStyle(15f, 500, Color(0xFFB4B1BF), 0.09f))
             if (privacy && total > 0 && !tabWidgets) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LockStrokeIcon(LockIcon.LOCK, 16.dp, LockText)
-                    Text("Content hidden while locked", style = sansStyle(16f, 500, LockText))
+                    Text("Content hidden while locked", style = sansStyle(19f, 500, LockText))
                 }
             }
         }
@@ -1228,10 +1228,10 @@ private fun LockNotificationCenter(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(if (showAll) "Show fewer" else "+${visible.hiddenCount} more", style = sansStyle(19f, 600, accent))
+                    Text(if (showAll) "Show fewer" else "+${visible.hiddenCount} more", style = sansStyle(22f, 600, accent))
                     if (!showAll) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Show all notifications", style = sansStyle(17f, 400, Color(0xFFB4B1BF)))
+                            Text("Show all notifications", style = sansStyle(20f, 400, Color(0xFFB4B1BF)))
                             LockStrokeIcon(LockIcon.DOWN, 20.dp, Color(0xFFB4B1BF))
                         }
                     } else {
@@ -1347,14 +1347,14 @@ private fun LockGroupBlock(
             } else {
                 LockAppFallback(item.group.packageName, accent)
             }
-            Text((meta?.label ?: item.group.packageName).uppercase(), style = monoStyle(14f, 500, Color(0xFFD0CED8), 0.08f).copy(lineHeight = 20.sp))
-            if (multi) Text("${item.group.notes.size}", style = monoStyle(13f, 500, accent).copy(lineHeight = 20.sp))
+            Text((meta?.label ?: item.group.packageName).uppercase(), style = monoStyle(17f, 500, Color(0xFFD0CED8), 0.08f).copy(lineHeight = 24.sp))
+            if (multi) Text("${item.group.notes.size}", style = monoStyle(15f, 500, accent).copy(lineHeight = 24.sp))
             Spacer(Modifier.weight(1f))
             if (multi && !privacy && (expanded || item.shown.size < item.group.notes.size)) {
                 val hidden = item.group.notes.size - item.shown.size
                 Text(
                     if (expanded) "Collapse" else if (hidden > 0) "$hidden more" else "Expand",
-                    style = sansStyle(15f, 500, if (expanded) accent else LockSoft),
+                    style = sansStyle(18f, 500, if (expanded) accent else LockSoft),
                 )
                 LockStrokeIcon(if (expanded) LockIcon.UP else LockIcon.DOWN, 17.dp, if (expanded) accent else LockSoft)
             }
@@ -1391,19 +1391,19 @@ private fun LockGroupBlock(
                     Text(
                         if (privacy) "Notification" else note.title.ifBlank { meta?.label ?: note.packageName },
                         style = titleStyle(if (privacy) 23f else if (compact) 23f else 25f, if (privacy) 400 else 500, if (active) Color.White else if (privacy) Color(0xFFCFCCD7) else LockText)
-                            .copy(letterSpacing = (if (privacy) 0.85f else if (compact) 0.95f else 0.42f).sp, lineHeight = if (compact || privacy) 28.sp else 31.sp),
+                            .copy(letterSpacing = (if (privacy) 0.85f else if (compact) 0.95f else 0.42f).sp, lineHeight = if (compact || privacy) 33.sp else 31.sp),
                     )
                     if (!privacy && note.text.isNotBlank()) {
                         Text(
                             note.text,
-                            style = sansStyle(if (compact) 18f else 19f, 400, Color(0xFFCFCCD7)).copy(lineHeight = if (compact) 23.sp else 26.sp),
+                            style = sansStyle(if (compact) 18f else 19f, 400, Color(0xFFCFCCD7)).copy(lineHeight = if (compact) 27.sp else 31.sp),
                             modifier = Modifier.padding(top = if (compact) 0.dp else 2.dp),
                         )
                     }
                 }
                 Text(
                     lockRelativeTime(note.postedMs, nowMs),
-                    style = monoStyle(14f, 500, Color(0xFFAAA7B4), 0.01f).copy(lineHeight = if (compact) 28.sp else 31.sp),
+                    style = monoStyle(17f, 500, Color(0xFFAAA7B4), 0.01f).copy(lineHeight = if (compact) 33.sp else 37.sp),
                     modifier = Modifier.padding(start = 20.dp),
                 )
             }
@@ -1443,9 +1443,9 @@ private fun LockEmptyState(
             }
         }
         Spacer(Modifier.height(26.dp))
-        Text(title, style = titleStyle(42f, 500, LockText).copy(letterSpacing = (-1.26f).sp, lineHeight = 50.sp))
+        Text(title, style = titleStyle(50f, 500, LockText).copy(letterSpacing = (-1.26f).sp, lineHeight = 59.sp))
         Spacer(Modifier.height(12.dp))
-        Text(body, style = sansStyle(21f, 400, LockSoft).copy(lineHeight = 31.sp), modifier = Modifier.width(560.dp))
+        Text(body, style = sansStyle(25f, 400, LockSoft).copy(lineHeight = 37.sp), modifier = Modifier.width(560.dp))
     }
 }
 

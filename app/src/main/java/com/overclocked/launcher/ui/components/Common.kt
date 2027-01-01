@@ -361,9 +361,8 @@ fun StatusBarContent(
     val dndOn = status.dnd
     val accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current
     val radio by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
-    // Chris Jan 1: while the Radio panel is open the status
-    // indicators (clock/Wi-Fi/Bluetooth/DND/battery) hide;
-    // only the equalizer segment stays. Restored on close.
+    // Chris Jan 1 (clarified): status bar stays normal while
+    // the Radio panel is open; panel sits flush beneath it.
     val radioPanelOpen by com.overclocked.launcher.data.RiftRadio.sheetOpen.collectAsState()
     val gap = if (controlCenter) WhisperCc.clusterGap else WhisperHome.clusterGap
     val icon = if (controlCenter) WhisperCc.icon else WhisperHome.icon
@@ -441,7 +440,6 @@ fun StatusBarContent(
                 }
             }
         }
-        if (!radioPanelOpen) {
         MinuteClockText(
             use24Hour = use24Hour,
             sizeSp = if (controlCenter) WhisperCc.clockSp else WhisperHome.clockSp,
@@ -479,7 +477,6 @@ fun StatusBarContent(
                     batteryPaint?.percent ?: ink,
                 ),
             )
-        }
         }
     }
 }
