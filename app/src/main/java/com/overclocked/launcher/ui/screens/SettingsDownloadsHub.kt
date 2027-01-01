@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -82,6 +81,9 @@ import kotlinx.coroutines.withContext
 internal enum class DownloadsHubTab { EMULATORS, DRIVERS, UPDATES }
 
 internal val SYSTEM_TYPE_FILTERS = listOf("All", "Nintendo", "Sony", "Sega", "Atari", "Arcade", "PC", "Xbox", "Multi-system")
+
+internal fun sortEmulatorsAz(entries: List<EmulatorEntry>): List<EmulatorEntry> =
+    entries.sortedBy { it.name.lowercase() }
 
 internal fun emulatorSystemType(entry: EmulatorEntry): String {
     val systems = entry.systems.lowercase()
@@ -221,7 +223,9 @@ internal fun SettingsDownloadsHubPage(
     val consoleFiltered = if (initialConsole == null) visibleEmus else visibleEmus.filter { entry ->
         com.overclocked.launcher.data.DefaultEmulators.catalogForSystem(initialConsole, listOf(entry)).isNotEmpty()
     }
-    val typedEmus = consoleFiltered.filter { typePick == 0 || emulatorSystemType(it) == SYSTEM_TYPE_FILTERS[typePick] }
+    val typedEmus = consoleFiltered
+        .filter { typePick == 0 || emulatorSystemType(it) == SYSTEM_TYPE_FILTERS[typePick] }
+        .let(::sortEmulatorsAz)
     val installedCount = visibleEmus.count { entry ->
         (entry.packageName != null && entry.packageName in installedPkgs) ||
             (entry.altPackageName != null && entry.altPackageName in installedPkgs)
@@ -255,6 +259,11 @@ internal fun SettingsDownloadsHubPage(
         val alert = updateAlertEntries.filter { it.kind == "emulator" && it.key == "emu:${entry.id}" }.maxByOrNull { it.atMs }
         return emulatorHasUpdate(installed, state, alert?.tag)
     }
+
+    // Same idea as the pre-redesign "Newest updates" group: installed
+    // emulators with a newer version sit above the type filter so they
+    // are not buried in the full grid. Hidden when nothing needs an update.
+    val updatedEmus = sortEmulatorsAz(visibleEmus.filter { emuHasUpdate(it) })
 
     fun installDownloaded(taskId: String, name: String, location: String) {
         when (DownloadsHub.installApk(context, location)) {
@@ -428,6 +437,24 @@ internal fun SettingsDownloadsHubPage(
         ) {
             when (tab) {
                 DownloadsHubTab.EMULATORS -> {
+                    if (updatedEmus.isNotEmpty()) {
+                        Text(
+                            "UPDATES AVAILABLE",
+                            style = settingsMono(12f, 600, SettingsMuted),
+                            modifier = Modifier.padding(top = m.px(18f)),
+                        )
+                        EmulatorTileGrid(
+                            entries = updatedEmus,
+                            emuStates = emuStates,
+                            downloadTasks = downloadTasks,
+                            emuInstalled = ::emuInstalled,
+                            emuVersion = ::emuVersion,
+                            emuHasUpdate = ::emuHasUpdate,
+                            justInstalled = justInstalled,
+                            onFocus = { focusedEmu = it },
+                            onClick = { onEmulatorTap(it) },
+                        )
+                    }
                     Row(
                         Modifier.fillMaxWidth().padding(top = m.px(18f)),
                         verticalAlignment = Alignment.Bottom,
@@ -453,28 +480,17 @@ internal fun SettingsDownloadsHubPage(
                     if (typedEmus.isEmpty()) {
                         Text("No emulators of this type.", style = settingsBody(18f, 500, SettingsMuted), modifier = Modifier.padding(top = m.px(40f)))
                     } else {
-                        typedEmus.chunked(5).forEach { row ->
-                            Row(
-                                Modifier.fillMaxWidth().padding(top = m.px(16f)),
-                                horizontalArrangement = Arrangement.spacedBy(m.px(16f)),
-                            ) {
-                                row.forEach { entry ->
-                                    EmulatorTile(
-                                        entry = entry,
-                                        state = emuStates[entry.id],
-                                        task = downloadTasks[DownloadManager.emulatorTaskId(entry.id)],
-                                        installed = emuInstalled(entry),
-                                        installedVersion = emuVersion(entry),
-                                        updateAvailable = emuHasUpdate(entry),
-                                        justInstalled = justInstalled[entry.id] == true,
-                                        modifier = Modifier.weight(1f),
-                                        onFocus = { focusedEmu = entry },
-                                        onClick = { onEmulatorTap(entry) },
-                                    )
-                                }
-                                repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
+                        EmulatorTileGrid(
+                            entries = typedEmus,
+                            emuStates = emuStates,
+                            downloadTasks = downloadTasks,
+                            emuInstalled = ::emuInstalled,
+                            emuVersion = ::emuVersion,
+                            emuHasUpdate = ::emuHasUpdate,
+                            justInstalled = justInstalled,
+                            onFocus = { focusedEmu = it },
+                            onClick = { onEmulatorTap(it) },
+                        )
                     }
                     Text(
                         "Tap an emulator to download its APK straight from its official source. Up to three download at once and extras queue. Tap a downloading item again to cancel it.",
@@ -504,14 +520,12 @@ internal fun SettingsDownloadsHubPage(
                             val selectedGpu = GpuChip.entries.firstOrNull { it.key == gpuFilterKey }?.let {
                                 if (it == GpuChip.THIS_DEVICE) thisDeviceLabel else it.label
                             } ?: thisDeviceLabel
-                            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                SettingsOpenSegmented(gpuLabels, selectedGpu, { label ->
-                                    val chip = gpuChips.firstOrNull {
-                                        (if (it == GpuChip.THIS_DEVICE) thisDeviceLabel else it.label) == label
-                                    } ?: GpuChip.THIS_DEVICE
-                                    scope.launch { DownloadsHub.setGpuFilter(context, chip.key) }
-                                }, compact = true)
-                            }
+                            SettingsOpenSegmented(gpuLabels, selectedGpu, { label ->
+                                val chip = gpuChips.firstOrNull {
+                                    (if (it == GpuChip.THIS_DEVICE) thisDeviceLabel else it.label) == label
+                                } ?: GpuChip.THIS_DEVICE
+                                scope.launch { DownloadsHub.setGpuFilter(context, chip.key) }
+                            }, compact = true)
                         }
                         RefreshAction(refreshing) {
                             if (!refreshing) scope.launch {
@@ -580,6 +594,43 @@ private fun RefreshAction(refreshing: Boolean, onClick: () -> Unit) {
     ) {
         Icon(Icons.Filled.Refresh, contentDescription = null, tint = accent, modifier = Modifier.size(m.px(18f)))
         Text(if (refreshing) "Checking" else "Refresh", style = settingsBody(17f, 700, accent))
+    }
+}
+
+@Composable
+private fun EmulatorTileGrid(
+    entries: List<EmulatorEntry>,
+    emuStates: Map<String, EmulatorLiveState>,
+    downloadTasks: Map<String, DownloadManager.TaskState>,
+    emuInstalled: (EmulatorEntry) -> Boolean,
+    emuVersion: (EmulatorEntry) -> String?,
+    emuHasUpdate: (EmulatorEntry) -> Boolean,
+    justInstalled: Map<String, Boolean>,
+    onFocus: (EmulatorEntry) -> Unit,
+    onClick: (EmulatorEntry) -> Unit,
+) {
+    val m = LocalSettingsMetrics.current
+    entries.chunked(5).forEach { row ->
+        Row(
+            Modifier.fillMaxWidth().padding(top = m.px(16f)),
+            horizontalArrangement = Arrangement.spacedBy(m.px(16f)),
+        ) {
+            row.forEach { entry ->
+                EmulatorTile(
+                    entry = entry,
+                    state = emuStates[entry.id],
+                    task = downloadTasks[DownloadManager.emulatorTaskId(entry.id)],
+                    installed = emuInstalled(entry),
+                    installedVersion = emuVersion(entry),
+                    updateAvailable = emuHasUpdate(entry),
+                    justInstalled = justInstalled[entry.id] == true,
+                    modifier = Modifier.weight(1f),
+                    onFocus = { onFocus(entry) },
+                    onClick = { onClick(entry) },
+                )
+            }
+            repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
     }
 }
 

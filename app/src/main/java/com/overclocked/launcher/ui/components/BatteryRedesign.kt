@@ -197,7 +197,7 @@ fun BatteryWidgetDetail(
 
 @Composable
 private fun BoxScope.BatteryLivePreview(model: BatteryUiModel, reduce: Boolean) {
-    val accent = LocalAccentColor.current
+    val accent = batteryWidgetColor(model.level, model.charging)
     val fill = remember { Animatable(if (reduce) 1f else 0f) }
     val count = remember { Animatable(if (reduce) model.level.toFloat() else 0f) }
     var wasCharging by remember { mutableStateOf(model.charging) }
@@ -437,7 +437,7 @@ private fun BatteryPanelBody(
     reduce: Boolean,
     previewElapsedMs: Long? = null,
 ) {
-    val accent = LocalAccentColor.current
+    val accent = batteryWidgetColor(model.level, model.charging)
     val count = remember { Animatable(if (reduce) model.level.toFloat() else 0f) }
     LaunchedEffect(model.level) {
         if (reduce) count.snapTo(model.level.toFloat())
@@ -447,7 +447,7 @@ private fun BatteryPanelBody(
         }
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(canvasPx(137f))) {
+        Row(Modifier.fillMaxWidth().height(canvasPx(112f))) {
             WidgetFocusWash(focusedId == "now", Modifier.weight(1f).fillMaxHeight()) {
                 Column(
                     Modifier.fillMaxSize().padding(horizontal = canvasPx(22f)).widgetRowFocus(req["now"]!!, { onFocused("now") }) {},
@@ -458,8 +458,8 @@ private fun BatteryPanelBody(
                         Text("CURRENT", style = mono(canvasSp(13f), 500, WidgetMuted, 0.10f))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${count.value.roundToInt()}", style = riftTitle(canvasSp(88f), 600, accent))
-                        Text("%", style = riftTitle(canvasSp(42f), 600, accent))
+                        Text("${count.value.roundToInt()}", style = riftTitle(canvasSp(72f), 600, accent))
+                        Text("%", style = riftTitle(canvasSp(34f), 600, accent))
                         Spacer(Modifier.width(canvasPx(30f)))
                         Text(model.stateLabel, style = sans(canvasSp(22f), 600, accent))
                     }
@@ -477,7 +477,7 @@ private fun BatteryPanelBody(
                     }
                     Text(
                         model.forecastValue,
-                        style = riftTitle(canvasSp(if (model.forecastKnown) 64f else 34f), 600, accent),
+                        style = riftTitle(canvasSp(if (model.forecastKnown) 52f else 30f), 600, accent),
                         maxLines = 2,
                     )
                     Text(model.forecastShort, style = sans(canvasSp(17f), 400, WidgetMuted), maxLines = 2)
@@ -490,14 +490,14 @@ private fun BatteryPanelBody(
             }
         }
         Row(
-            Modifier.fillMaxWidth().height(canvasPx(97f)).drawBehind {
+            Modifier.fillMaxWidth().height(canvasPx(84f)).drawBehind {
                 drawLine(WidgetLine, Offset(0f, 0f), Offset(size.width, 0f), 1f)
                 drawLine(WidgetLine, Offset(0f, size.height), Offset(size.width, size.height), 1f)
             }
         ) {
-            ReadingCell("power", "Power", model.powerText, if (model.charging) "Charging power · 25W scale" else "Power draw · 25W scale", focusedId, req, onFocused, Modifier.weight(1.2f), bar = model.powerFraction, reduce = reduce)
-            ReadingCell("drain", "Drain rate", model.drainText, "On-battery periods · last 6 hours", focusedId, req, onFocused, Modifier.weight(1f))
-            ReadingCell("charge", "Charge rate", model.chargeText, "Previous charging · last 24 hours", focusedId, req, onFocused, Modifier.weight(1f))
+            ReadingCell("power", "Power", model.powerText, if (model.charging) "Charging power · 25W scale" else "Power draw · 25W scale", focusedId, req, onFocused, Modifier.weight(1.2f), bar = model.powerFraction, reduce = reduce, accent = accent)
+            ReadingCell("drain", "Drain rate", model.drainText, "On-battery periods · last 6 hours", focusedId, req, onFocused, Modifier.weight(1f), accent = accent)
+            ReadingCell("charge", "Charge rate", model.chargeText, "Previous charging · last 24 hours", focusedId, req, onFocused, Modifier.weight(1f), accent = accent)
         }
     }
 }
@@ -514,8 +514,8 @@ private fun ReadingCell(
     modifier: Modifier,
     bar: Float? = null,
     reduce: Boolean = true,
+    accent: Color = LocalAccentColor.current,
 ) {
-    val accent = LocalAccentColor.current
     val grow = remember { Animatable(if (reduce) 1f else 0f) }
     LaunchedEffect(bar) {
         if (!reduce && bar != null) {
@@ -553,7 +553,7 @@ fun BatteryChart(
     modifier: Modifier = Modifier,
     previewElapsedMs: Long? = null,
 ) {
-    val accent = LocalAccentColor.current
+    val accent = batteryWidgetColor(model.level, model.charging)
     fun chartEase(elapsed: Long, start: Long, dur: Long): Float {
         val t = ((elapsed - start).toFloat() / dur).coerceIn(0f, 1f)
         return 1f - (1f - t) * (1f - t) * (1f - t)

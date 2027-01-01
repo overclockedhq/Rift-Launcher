@@ -83,6 +83,7 @@ class WidgetKitRenderTest {
     @Test fun homeRight() = shoot("home-right-832") { HomeKitScene(layout = "Right") }
 
     @Test fun picker() = shoot("widget-picker-832") { PickerScene("picker") }
+    @Test fun pickerNextUnlock() = shoot("widget-picker-next-unlock-832") { PickerScene("picker", "ra-next") }
     @Test fun pickerResize() = shoot("widget-resize-832") { PickerScene("resize") }
     @Test fun pickerWallpaper() = shoot("widget-wallpaper-832") { PickerScene("wallpaper") }
     @Test fun pickerDropped() = shoot("widget-dropped-832") { PickerScene("dropped") }
@@ -152,7 +153,7 @@ private fun HomeKitScene(layout: String) {
 }
 
 @Composable
-private fun PickerScene(screen: String) {
+private fun PickerScene(screen: String, selectedId: String? = null) {
     WidgetPickerRedesign(
         games = Fake.games,
         apps = Fake.apps,
@@ -192,5 +193,6 @@ private fun PickerScene(screen: String) {
         previewScreen = screen,
         previewAnimate = false,
         embedded = true,
+        previewSelectedId = selectedId,
     )
 }

@@ -1946,6 +1946,7 @@ fun HomeWidgetsSection(
                                 onOpenGameDetails = onOpenGameDetails,
                                 onPickUp = { onPickUp(widget) },
                                 onFocusedItem = reportFocusedItem,
+                                apps = apps,
                             )
                         }
                     }
@@ -3363,6 +3364,7 @@ private fun JumpBackInHeroCard(
     onOpenGameDetails: (GameEntry) -> Unit,
     onPickUp: () -> Unit,
     onFocusedItem: (FocusedHomeItem?) -> Unit,
+    apps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
 ) {
     val accent = LocalAccentColor.current
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -3429,16 +3431,21 @@ private fun JumpBackInHeroCard(
                 .distinctBy { it.title.lowercase() }
                 .take(4)
             val recent = recentGames.map { g ->
+                val scraped = rememberArtworkBitmap(context, gameArtwork[g.id] ?: gameHeroArtwork[g.id], maxDim = 240)
+                val fallbackIcon = if (scraped == null && g.id.startsWith("app:")) {
+                    apps.firstOrNull { it.packageName == g.id.removePrefix("app:") }?.icon
+                } else null
                 Triple(
                     g.title,
                     if (g.id.startsWith("app:")) "Android · today" else "${g.system.label} · today",
-                    rememberArtworkBitmap(context, gameArtwork[g.id] ?: gameHeroArtwork[g.id], maxDim = 240),
+                    scraped ?: fallbackIcon,
                 )
             }
             androidx.compose.runtime.SideEffect { innerControlsReporter(true) }
             Box(
                 Modifier
                     .fillMaxSize()
+                    .then(if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier)
                     .focusGroup()
                     .focusProperties {
                         enter = {
@@ -3472,20 +3479,17 @@ private fun JumpBackInHeroCard(
                             onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = recentGame.id))
                         }
                     },
-                    heroModifier = if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier,
-                    heroOverlay = {
-                        if (resumeIndicator && resumeUi != null) {
-                            RunningIndicator(
-                                modifier = Modifier.fillMaxSize(),
-                                sealStartMs = resumeUi.sealStartFor(resumeKey, null),
-                                variant = IndicatorVariant.BANNER,
-                                focused = resumeFocused,
-                                seed = resumeKey ?: "jump",
-                                targetKey = resumeKey,
-                            )
-                        }
-                    },
                 )
+                if (resumeIndicator && resumeUi != null) {
+                    RunningIndicator(
+                        modifier = Modifier.fillMaxSize(),
+                        sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                        variant = IndicatorVariant.BANNER,
+                        focused = resumeFocused,
+                        seed = resumeKey ?: "jump",
+                        targetKey = resumeKey,
+                    )
+                }
             }
             return@HomeWidgetCard
         }
@@ -3524,6 +3528,13 @@ private fun JumpBackInHeroCard(
                 @Composable
                 fun HeroArea(modifier: Modifier, compactHero: Boolean) {
                     Box(modifier.then(if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier)) {
+                        val heroArt = lookArt?.art
+                        if (heroArt != null) {
+                            ArtworkImage(bitmap = heroArt, fit = ArtworkFit.DEFAULT, modifier = Modifier.fillMaxSize())
+                            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+                        } else {
+                            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(accent.copy(alpha = 0.28f), Color(0xFF1A1920)))))
+                        }
                         if (resumeIndicator && resumeUi != null) {
                             RunningIndicator(
                                 modifier = Modifier.fillMaxSize(),
@@ -3533,13 +3544,6 @@ private fun JumpBackInHeroCard(
                                 seed = resumeKey ?: "jump",
                                 targetKey = resumeKey,
                             )
-                        }
-                        val heroArt = lookArt?.art
-                        if (heroArt != null) {
-                            ArtworkImage(bitmap = heroArt, fit = ArtworkFit.DEFAULT, modifier = Modifier.fillMaxSize())
-                            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
-                        } else {
-                            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(accent.copy(alpha = 0.28f), Color(0xFF1A1920)))))
                         }
                         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(0f to Color(0xCC121116), 0.45f to Color(0x80121116), 1f to Color(0xE6121116))))
                         if (resumeRunning && !compactHero) {
@@ -3624,7 +3628,7 @@ private fun JumpBackInHeroCard(
                             railGames.chunked(2).forEach { pair ->
                                 Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     pair.forEach { recent ->
-                                        JumpBackInRailCell(game = recent, playtime = playtime, gameArtwork = gameArtwork, gameHeroArtwork = gameHeroArtwork, editing = editing, onLaunchGame = onLaunchGame, onPickUp = onPickUp, onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = recent.id)) }, modifier = Modifier.weight(1f).fillMaxHeight())
+                                        JumpBackInRailCell(game = recent, playtime = playtime, gameArtwork = gameArtwork, gameHeroArtwork = gameHeroArtwork, editing = editing, onLaunchGame = onLaunchGame, onPickUp = onPickUp, onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = recent.id)) }, modifier = Modifier.weight(1f).fillMaxHeight(), apps = apps)
                                     }
                                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                                 }
@@ -3664,12 +3668,16 @@ private fun JumpBackInRailCell(
     onPickUp: () -> Unit,
     onFocused: () -> Unit,
     modifier: Modifier = Modifier,
+    apps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
 ) {
-    val art = rememberArtworkBitmap(
+    val scraped = rememberArtworkBitmap(
         androidx.compose.ui.platform.LocalContext.current,
         gameArtwork[game.id] ?: gameHeroArtwork[game.id],
         maxDim = 320
     )
+    val art = scraped ?: if (game.id.startsWith("app:")) {
+        apps.firstOrNull { it.packageName == game.id.removePrefix("app:") }?.icon
+    } else null
     val retroshelfStatus by com.overclocked.launcher.data.Retroshelf.statusByTarget.collectAsState()
     val retroshelfLinked by com.overclocked.launcher.data.Retroshelf.state.collectAsState()
     val meta = jumpBackInMeta(game, playtime).let { base ->
@@ -3699,7 +3707,7 @@ private fun JumpBackInRailCell(
             Image(
                 bitmap = art,
                 contentDescription = game.title,
-                contentScale = ContentScale.Crop,
+                contentScale = if (scraped == null) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
         } else {

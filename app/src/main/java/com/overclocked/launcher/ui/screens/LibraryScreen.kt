@@ -595,15 +595,6 @@ fun LibraryScreen(
     // that detail opens its manage layer. Every detailGame
     // route is Shelf Shift now; [detailContextLabel] is the
     // spine label ("SWITCH · EDEN" / "PLAYLIST · RPG NIGHT").
-    // Home refresh: consume an external detail request (home
-    // hero -> Game details) by opening the Shelf Shift detail
-    // for that game, exactly as a console-menu Y press does.
-    LaunchedEffect(externalDetailGame) {
-        if (externalDetailGame != null) {
-            detailGame = externalDetailGame
-            onExternalDetailConsumed()
-        }
-    }
     LaunchedEffect(externalConsole) {
         if (externalConsole != null) {
             overlaySystem = externalConsole
@@ -677,6 +668,15 @@ fun LibraryScreen(
     var consoleOptionsOpen by remember { mutableStateOf(false) }
     var consoleLibraryCoverFlow by remember { mutableStateOf(false) }
     var menuGame by remember { mutableStateOf<GameEntry?>(null) }
+    // Home Game details opens the same Game Options panel as
+    // Y on the Games tab: box art on the left, Game / Emulator
+    // / Artwork on the right.
+    LaunchedEffect(externalDetailGame) {
+        if (externalDetailGame != null) {
+            menuGame = externalDetailGame
+            onExternalDetailConsumed()
+        }
+    }
     var showHidden by remember { mutableStateOf(false) }
     var hiddenToggled by remember { mutableStateOf(false) }
     var unhideFocusPending by remember { mutableStateOf(false) }
