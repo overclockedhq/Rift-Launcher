@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.overclocked.launcher.controlcenter.mono
@@ -81,6 +82,8 @@ fun GamesLibraryScreen(
     onLaunchGame: (GameEntry) -> Unit,
     onOpenOptions: (GameEntry) -> Unit,
     previewSettled: Boolean = false,
+    previewMorph: Float? = null,
+    previewMorphFromList: Boolean = false,
 ) {
     val inspection = LocalInspectionMode.current
     val settled = previewSettled || inspection
@@ -88,6 +91,7 @@ fun GamesLibraryScreen(
         GamesLibraryBody(
             games, playtime, emulatorLabelFor, gameArtwork, gameHeroArtwork,
             initialNav, initialView, onViewChanged, onClose, onLaunchGame, onOpenOptions, settled,
+            previewMorph, previewMorphFromList,
         )
     }
     if (settled) body() else Dialog(
@@ -111,6 +115,8 @@ private fun GamesLibraryBody(
     onLaunchGame: (GameEntry) -> Unit,
     onOpenOptions: (GameEntry) -> Unit,
     settled: Boolean,
+    previewMorph: Float? = null,
+    previewMorphFromList: Boolean = false,
 ) {
     val accent = LocalAccentColor.current
     val reduce = widgetReduceMotion(settled)
@@ -123,8 +129,22 @@ private fun GamesLibraryBody(
     var control by remember { mutableIntStateOf(0) }
     var sortOpen by remember { mutableStateOf(false) }
     var startIndex by remember { mutableIntStateOf(0) }
+    val morph = remember { Animatable(previewMorph ?: 1f) }
+    var morphFromList by remember { mutableStateOf(if (previewMorph != null) previewMorphFromList else initialView == LibraryViewMode.LIST) }
     val root = remember { FocusRequester() }
     val enter = remember { Animatable(if (reduce) 1f else 0f) }
+    var morphArmed by remember { mutableStateOf(false) }
+    LaunchedEffect(view) {
+        if (!morphArmed) {
+            morphArmed = true
+            morph.snapTo(previewMorph ?: 1f)
+            return@LaunchedEffect
+        }
+        if (reduce) morph.snapTo(1f) else {
+            morph.snapTo(0f)
+            morph.animateTo(1f, tween(460, easing = WidgetEase))
+        }
+    }
     val enterShift = canvasPxValue(36f)
     val underlineH = canvasPxValue(3f)
     val rise20 = canvasPxValue(20f)
@@ -249,6 +269,7 @@ private fun GamesLibraryBody(
             Key.ButtonY -> { sortOpen = true; control = sort.ordinal; return true }
             Key.ButtonX -> { selected?.let(onOpenOptions); return true }
             Key.ButtonThumbRight -> {
+                morphFromList = view == LibraryViewMode.LIST
                 view = if (view == LibraryViewMode.GRID) LibraryViewMode.LIST else LibraryViewMode.GRID
                 onViewChanged(view)
                 return true
@@ -428,7 +449,11 @@ private fun GamesLibraryBody(
                     modifier = Modifier
                         .padding(horizontal = canvasPx(10f))
                         .drawBehind { if (on) drawLine(accent, Offset(0f, size.height), Offset(size.width, size.height), underlineH) }
-                        .clickable { view = value; onViewChanged(view) },
+                        .clickable {
+                            morphFromList = view == LibraryViewMode.LIST
+                            view = value
+                            onViewChanged(view)
+                        },
                 )
             }
         }
@@ -527,6 +552,7 @@ private fun GamesLibraryBody(
                                 .padding(top = canvasPx(5f))
                                 .size(canvasPx(176f), canvasPx(264f))
                                 .graphicsLayer {
+                                    alpha = if (morph.value < 0.999f) 0f else 1f
                                     if (focused) {
                                         translationY = -rise1
                                         scaleX = 1.035f; scaleY = 1.035f
@@ -603,6 +629,7 @@ private fun GamesLibraryBody(
                             Modifier
                                 .padding(start = canvasPx(16f))
                                 .size(canvasPx(53f), canvasPx(80f))
+                                .graphicsLayer { alpha = if (morph.value < 0.999f) 0f else 1f }
                                 .clip(RoundedCornerShape(canvasPx(4f)))
                         ) {
                             LibraryCover(game, gameArtwork[game.id] ?: gameHeroArtwork[game.id], compact = true)
@@ -617,6 +644,31 @@ private fun GamesLibraryBody(
                         Text(if (minutes > 0) formatPlaytime(minutes) else "—", style = sans(canvasSp(18f), 500, WidgetText), modifier = Modifier.width(canvasPx(150f)))
                         Text(lastLabel, style = sans(canvasSp(18f), 500, WidgetMuted), modifier = Modifier.width(canvasPx(205f)))
                         Text(if (minutes > 0) "Played" else "Unplayed", style = sans(canvasSp(17f), 500, if (minutes > 0) accent else WidgetMuted))
+                    }
+                }
+            }
+            if (morph.value < 0.999f) {
+                val cell = 1688f / 6f
+                visible.forEachIndexed { j, game ->
+                    val stagger = (j.coerceAtMost(11) * 12f) / 460f
+                    val local = ((morph.value - stagger) / (1f - stagger).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+                    val gridX = (j % 6) * cell + 37f
+                    val gridY = (j / 6) * 356f + 5f
+                    val listX = 16f
+                    val listY = 38f + j * 100f + 10f
+                    val fromList = morphFromList
+                    val toList = view == LibraryViewMode.LIST
+                    val x = lerp(if (fromList) listX else gridX, if (toList) listX else gridX, local)
+                    val y = lerp(if (fromList) listY else gridY, if (toList) listY else gridY, local)
+                    val w = lerp(if (fromList) 53f else 176f, if (toList) 53f else 176f, local)
+                    val h = lerp(if (fromList) 80f else 264f, if (toList) 80f else 264f, local)
+                    Box(
+                        Modifier
+                            .offset(canvasPx(x), canvasPx(y))
+                            .size(canvasPx(w), canvasPx(h))
+                            .clip(RoundedCornerShape(canvasPx(7f))),
+                    ) {
+                        LibraryCover(game, gameArtwork[game.id] ?: gameHeroArtwork[game.id], compact = w < 90f)
                     }
                 }
             }

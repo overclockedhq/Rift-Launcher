@@ -208,6 +208,19 @@ class SallyWidgetDetailRenderTest {
     }
 
     @Test
+    fun libraryMorphMid() = paparazzi.snapshot("library-morph-mid-832") {
+        Frame {
+            GamesLibraryScreen(
+                games = games, playtime = playtime, emulatorLabelFor = { it.system.defaultEmulator },
+                gameArtwork = gameArt, gameHeroArtwork = emptyMap(),
+                initialNav = LibraryNav(played = PlayedFilter.ALL), initialView = LibraryViewMode.GRID,
+                onClose = {}, onLaunchGame = {}, onOpenOptions = {}, previewSettled = true,
+                previewMorph = 0.5f, previewMorphFromList = true,
+            )
+        }
+    }
+
+    @Test
     fun libraryNoArt() = paparazzi.snapshot("library-no-art-832") {
         Frame {
             GamesLibraryScreen(
@@ -266,6 +279,41 @@ class SallyWidgetDetailRenderTest {
                 samples = emptyList(), sessions = emptyList(),
                 onClose = {}, onOpenBatterySettings = {}, onOpenBatterySaverSettings = {},
                 previewSettled = true, previewModel = batteryModel(false),
+            )
+        }
+    }
+
+    @Test
+    fun batteryChartDraw400() = paparazzi.snapshot("battery-chart-draw-400-832") {
+        Frame {
+            BatteryWidgetDetail(
+                widget = batteryWidget, samples = emptyList(), sessions = emptyList(), wallpaperPath = null,
+                onOpenFullView = {}, onWidgetOptions = {}, onDismiss = {},
+                previewSettled = true, previewFocus = "open", previewModel = batteryModel(false),
+                previewElapsedMs = 400,
+            )
+        }
+    }
+
+    @Test
+    fun batteryChartDraw1200() = paparazzi.snapshot("battery-chart-draw-1200-832") {
+        Frame {
+            BatteryWidgetDetail(
+                widget = batteryWidget, samples = emptyList(), sessions = emptyList(), wallpaperPath = null,
+                onOpenFullView = {}, onWidgetOptions = {}, onDismiss = {},
+                previewSettled = true, previewFocus = "open", previewModel = batteryModel(false),
+                previewElapsedMs = 1200,
+            )
+        }
+    }
+
+    @Test
+    fun batteryFullCharging() = paparazzi.snapshot("battery-full-charging-832") {
+        Frame {
+            BatteryFullView(
+                samples = emptyList(), sessions = emptyList(),
+                onClose = {}, onOpenBatterySettings = {}, onOpenBatterySaverSettings = {},
+                previewSettled = true, previewModel = batteryModel(true),
             )
         }
     }
