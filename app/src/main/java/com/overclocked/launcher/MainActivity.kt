@@ -680,7 +680,7 @@ private enum class Screen { HOME, LIBRARY, APPS, SETTINGS, ARTWORK, PLATFORMS, S
  * minus badge never removes on tap alone — it opens a dialog asking
  * "Are you sure you want to remove?" first.
  */
-private data class PendingRemoval(val title: String, val onConfirm: () -> Unit)
+internal data class PendingRemoval(val title: String, val onConfirm: () -> Unit)
 
 /**
  * What the SteamGridDB artwork browser is browsing (v0.1.8, item 7):
@@ -688,7 +688,7 @@ private data class PendingRemoval(val title: String, val onConfirm: () -> Unit)
  * or `console-<SYSTEM>` — so the chosen image lands in the same
  * place a scrape would put it.
  */
-private data class ArtworkBrowserTarget(
+internal data class ArtworkBrowserTarget(
     val title: String,
     val initialQuery: String,
     val targetKey: String,
@@ -728,7 +728,7 @@ private data class ArtworkBrowserTarget(
 }
 
 /** What the per-tile artwork fit editor is editing (v0.1.8, item 12b). */
-private data class ArtworkFitTarget(
+internal data class ArtworkFitTarget(
     val title: String,
     val artPath: String?,
     val isConsole: Boolean,
@@ -1324,8 +1324,10 @@ fun LauncherApp(
     var downloadsConsole by remember { mutableStateOf<GameSystem?>(null) }
     val consoleDriveModes by repository.consoleDriveModes.collectAsState(initial = emptyMap())
     val batterySamples by repository.batterySamples.collectAsState(initial = emptyList())
-    val finishedPlaySessions by repository.finishedPlaySessions.collectAsState(initial = emptyList())
-    val allGamesLibraryView by repository.allGamesLibraryView.collectAsState(initial = "grid")
+    val finishedPlaySessionsState = repository.finishedPlaySessions.collectAsState(initial = emptyList())
+    val finishedPlaySessions by finishedPlaySessionsState
+    val allGamesLibraryViewState = repository.allGamesLibraryView.collectAsState(initial = "grid")
+    val allGamesLibraryView by allGamesLibraryViewState
     // 0.5.6: Rift update state for the Updates home widget (the
     // same flow the Settings Updates section reads).
     val updateState by repository.updateState.collectAsState(initial = AppUpdate.UpdateState())
@@ -1433,7 +1435,8 @@ fun LauncherApp(
     LaunchedEffect(settingsRefreshTick, droidDeckFolder) {
         if (droidDeckFolder != null) repository.scanDroidDeckFolder()
     }
-    var addPcGameOpen by remember { mutableStateOf(false) }
+    val addPcGameOpenState = remember { mutableStateOf(false) }
+    var addPcGameOpen by addPcGameOpenState
     val overlayGranted = remember(settingsRefreshTick) {
         Permissions.canDrawOverlays(context)
     }
@@ -1564,17 +1567,24 @@ fun LauncherApp(
     var romStorageWaiting by remember { mutableStateOf(false) }
     var didInitialScan by remember { mutableStateOf(false) }
     // Per-game emulator picker (long-press → Change emulator).
-    var emulatorPickerGame by remember { mutableStateOf<GameEntry?>(null) }
+    val emulatorPickerGameState = remember { mutableStateOf<GameEntry?>(null) }
+    var emulatorPickerGame by emulatorPickerGameState
     // Which stat detail popup is open, if any: "battery" / "storage" / "games".
-    var statDetail by remember { mutableStateOf<String?>(null) }
-    var libraryNav by remember { mutableStateOf(com.overclocked.launcher.ui.components.LibraryNav()) }
-    var statDetailFromWidget by remember { mutableStateOf(false) }
-    var detailReturnId by remember { mutableStateOf<String?>(null) }
+    val statDetailState = remember { mutableStateOf<String?>(null) }
+    var statDetail by statDetailState
+    val libraryNavState = remember { mutableStateOf(com.overclocked.launcher.ui.components.LibraryNav()) }
+    var libraryNav by libraryNavState
+    val statDetailFromWidgetState = remember { mutableStateOf(false) }
+    var statDetailFromWidget by statDetailFromWidgetState
+    val detailReturnIdState = remember { mutableStateOf<String?>(null) }
+    var detailReturnId by detailReturnIdState
     // Quick-settings panel (v0.1.5, item 22): opened from the
     // quick-settings home widget or with the R2 trigger.
-    var quickSettingsOpen by remember { mutableStateOf(false) }
+    val quickSettingsOpenState = remember { mutableStateOf(false) }
+    var quickSettingsOpen by quickSettingsOpenState
     // v0.3.4, item 2: the panel stays composed while it shrinks back into the pill.
-    var notificationsShown by remember { mutableStateOf(false) }
+    val notificationsShownState = remember { mutableStateOf(false) }
+    var notificationsShown by notificationsShownState
     LaunchedEffect(quickSettingsOpen) { if (quickSettingsOpen) notificationsShown = true }
     // Social panel (v0.4.3): Steam + Discord friends, opened with L2.
     // Same stay-composed-while-closing pattern as the notifications panel.
@@ -1618,13 +1628,15 @@ fun LauncherApp(
     var scrapeOutcomes by remember {
         mutableStateOf<Map<String, SteamGridDb.ScrapeOutcome>>(emptyMap())
     }
-    var needsApiKeyPrompt by remember { mutableStateOf(false) }
+    val needsApiKeyPromptState = remember { mutableStateOf(false) }
+    var needsApiKeyPrompt by needsApiKeyPromptState
     // First-run setup flow (v0.1.6): guided permission checklist,
     // auto-opened once on first launch, re-openable from Settings.
     // v0.2.0, item 4: SAVEABLE — returning from a system page (the
     // default-home picker) recreates the activity, and plain
     // `remember` reset both flags, so setup re-opened at step 1.
-    var setupOpen by rememberSaveable { mutableStateOf(false) }
+    val setupOpenState = rememberSaveable { mutableStateOf(false) }
+    var setupOpen by setupOpenState
     var didAutoOpenSetup by rememberSaveable { mutableStateOf(false) }
     // The debounced SteamGridDB key check (v0.2.0, item 3): the
     // pending validation job is cancelled on every keystroke, so the
@@ -1656,23 +1668,30 @@ fun LauncherApp(
     var crossPageCarry by remember { mutableStateOf<CrossPageCarry?>(null) }
     var continuousHorizontalTarget by remember { mutableStateOf<Triple<Float, Float, Int>?>(null) }
     // Removal waiting on confirmation ("Are you sure you want to remove?").
-    var pendingRemoval by remember { mutableStateOf<PendingRemoval?>(null) }
+    val pendingRemovalState = remember { mutableStateOf<PendingRemoval?>(null) }
+    var pendingRemoval by pendingRemovalState
     // Add-widgets picker (v0.1.3, item 3).
     var addWidgetPickerOpen by remember { mutableStateOf(false) }
     // Home layout & pages menu (Y / edit mode): layout mode, add a
     // page, manage/delete pages — reachable from home itself, not
     // only Settings > Customization or the ghost page (which never
     // renders in scroll-down mode).
-    var homeLayoutMenuOpen by remember { mutableStateOf(false) }
+    val homeLayoutMenuOpenState = remember { mutableStateOf(false) }
+    var homeLayoutMenuOpen by homeLayoutMenuOpenState
     // Home refresh (Dec 19): A-on-widget detail panel target,
     // the add-to-playlist picker target, and the Quick toggles
     // chooser tick (the Y menu bumps it to open the chooser).
-    var detailWidgetId by remember { mutableStateOf<String?>(null) }
-    var playlistPickerGame by remember { mutableStateOf<GameEntry?>(null) }
+    val detailWidgetIdState = remember { mutableStateOf<String?>(null) }
+    var detailWidgetId by detailWidgetIdState
+    val playlistPickerGameState = remember { mutableStateOf<GameEntry?>(null) }
+    var playlistPickerGame by playlistPickerGameState
     var quickTogglesPickerTick by remember { mutableIntStateOf(0) }
-    var addPageDialogOpen by remember { mutableStateOf(false) }
-    var deletePageConfirm by remember { mutableStateOf<Int?>(null) }
-    var pagesOverviewOpen by remember { mutableStateOf(false) }
+    val addPageDialogOpenState = remember { mutableStateOf(false) }
+    var addPageDialogOpen by addPageDialogOpenState
+    val deletePageConfirmState = remember { mutableStateOf<Int?>(null) }
+    var deletePageConfirm by deletePageConfirmState
+    val pagesOverviewOpenState = remember { mutableStateOf(false) }
+    var pagesOverviewOpen by pagesOverviewOpenState
     var retargetAchievementWidget by remember { mutableStateOf<HomeWidget?>(null) }
     // 0.5.6: the up next widget whose queue is being edited (Y ->
     // Edit queue), and the next-unlock widget's route into the
@@ -1686,7 +1705,8 @@ fun LauncherApp(
     // bar's "Game Library" title hides (the detail is its own
     // screen; only the status pill and dock stay over it).
     var libraryCoverDetailOpen by remember { mutableStateOf(false) }
-    var libraryGameDetailOpen by remember { mutableStateOf(false) }
+    val libraryGameDetailOpenState = remember { mutableStateOf(false) }
+    var libraryGameDetailOpen by libraryGameDetailOpenState
     LaunchedEffect(screen) {
         if (screen != Screen.LIBRARY) {
             libraryCoverDetailOpen = false
@@ -1748,10 +1768,14 @@ fun LauncherApp(
         )
         dualHomeHoverId[0] = game.id
     }
-    var xMenuTarget by remember { mutableStateOf<XMenuTarget?>(null) }
-    var xWidgetPanelOpen by remember { mutableStateOf(false) }
-    var xStatKey by remember { mutableStateOf<String?>(null) }
-    var xDriveModeOpen by remember { mutableStateOf(false) }
+    val xMenuTargetState = remember { mutableStateOf<XMenuTarget?>(null) }
+    var xMenuTarget by xMenuTargetState
+    val xWidgetPanelOpenState = remember { mutableStateOf(false) }
+    var xWidgetPanelOpen by xWidgetPanelOpenState
+    val xStatKeyState = remember { mutableStateOf<String?>(null) }
+    var xStatKey by xStatKeyState
+    val xDriveModeOpenState = remember { mutableStateOf(false) }
+    var xDriveModeOpen by xDriveModeOpenState
     // Fix round (Note 12): X panels snapshot their target at
     // open time. The panels render in their own window, and
     // focus reports from the tiles underneath must never
@@ -1763,12 +1787,15 @@ fun LauncherApp(
     val favoriteGameIds by repository.favoriteGameIds.collectAsState(initial = emptySet())
     // SteamGridDB artwork browser (v0.1.8, item 7): which game or
     // console is being browsed, or null when it is closed.
-    var artworkBrowserTarget by remember { mutableStateOf<ArtworkBrowserTarget?>(null) }
+    val artworkBrowserTargetState = remember { mutableStateOf<ArtworkBrowserTarget?>(null) }
+    var artworkBrowserTarget by artworkBrowserTargetState
     // Hero widget retarget (v0.1.8, item 12a): the HERO widget whose
     // game is being changed, or null when no picker is open.
-    var retargetHeroWidget by remember { mutableStateOf<HomeWidget?>(null) }
+    val retargetHeroWidgetState = remember { mutableStateOf<HomeWidget?>(null) }
+    var retargetHeroWidget by retargetHeroWidgetState
     // Per-tile artwork fit editor (v0.1.8, item 12b).
-    var fitEditorTarget by remember { mutableStateOf<ArtworkFitTarget?>(null) }
+    val fitEditorTargetState = remember { mutableStateOf<ArtworkFitTarget?>(null) }
+    var fitEditorTarget by fitEditorTargetState
 
     fun cancelUncommittedCrossPageCarry() {
         val carry = crossPageCarry ?: return
@@ -1933,7 +1960,8 @@ fun LauncherApp(
     var ctApplying by remember { mutableStateOf(false) }
     var ctNote by remember { mutableStateOf<String?>(null) }
     var ctShowInstall by remember { mutableStateOf(false) }
-    var ctShowOpen by remember { mutableStateOf(false) }
+    val ctShowOpenState = remember { mutableStateOf(false) }
+    var ctShowOpen by ctShowOpenState
 
     /** One place that means "home": home screen, sheets gone. */
     fun goHome() {
@@ -1978,7 +2006,8 @@ fun LauncherApp(
     // the nag rules allow it — see AppUpdate.shouldPrompt. Only
     // ever set while Rift is foreground, so it never interrupts a
     // game; a worker find surfaces here on the next resume.
-    var updatePrompt by remember { mutableStateOf<Pair<String, Int?>?>(null) }
+    val updatePromptState = remember { mutableStateOf<Pair<String, Int?>?>(null) }
+    var updatePrompt by updatePromptState
     fun maybeShowUpdatePrompt() {
         if (updatePrompt != null) return
         scope.launch {
@@ -2266,7 +2295,8 @@ fun LauncherApp(
     // Bug 19: true while a library modal (detail/binder/options)
     // owns focus — dock interceptors stand down so they cannot
     // steal focus out of a trapped layer.
-    var libraryModalOpen by remember { mutableStateOf(false) }
+    val libraryModalOpenState = remember { mutableStateOf(false) }
+    var libraryModalOpen by libraryModalOpenState
     LaunchedEffect(libraryModalOpen, fullLayoutOverlay) {
         if (fullLayoutOverlay && libraryModalOpen) fullLayoutSawModal = true
         if (fullLayoutOverlay && fullLayoutSawModal && !libraryModalOpen && homeDetailRequest == null && fullLayoutConsole == null) {
@@ -5990,6 +6020,37 @@ fun LauncherApp(
         else androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat() /
             uiScale.coerceAtLeast(0.1f)) - 40f).coerceAtLeast(0f)
     )
+    val overlayUi = remember { LauncherOverlayUi() }
+    overlayUi.statDetailState = statDetailState
+    overlayUi.libraryNavState = libraryNavState
+    overlayUi.statDetailFromWidgetState = statDetailFromWidgetState
+    overlayUi.detailReturnIdState = detailReturnIdState
+    overlayUi.finishedPlaySessionsState = finishedPlaySessionsState
+    overlayUi.allGamesLibraryViewState = allGamesLibraryViewState
+    overlayUi.emulatorPickerGameState = emulatorPickerGameState
+    overlayUi.addPcGameOpenState = addPcGameOpenState
+    overlayUi.quickSettingsOpenState = quickSettingsOpenState
+    overlayUi.notificationsShownState = notificationsShownState
+    overlayUi.detailWidgetIdState = detailWidgetIdState
+    overlayUi.playlistPickerGameState = playlistPickerGameState
+    overlayUi.artworkBrowserTargetState = artworkBrowserTargetState
+    overlayUi.fitEditorTargetState = fitEditorTargetState
+    overlayUi.retargetHeroWidgetState = retargetHeroWidgetState
+    overlayUi.needsApiKeyPromptState = needsApiKeyPromptState
+    overlayUi.pendingRemovalState = pendingRemovalState
+    overlayUi.libraryModalOpenState = libraryModalOpenState
+    overlayUi.ctShowOpenState = ctShowOpenState
+    overlayUi.homeLayoutMenuOpenState = homeLayoutMenuOpenState
+    overlayUi.xWidgetPanelOpenState = xWidgetPanelOpenState
+    overlayUi.xMenuTargetState = xMenuTargetState
+    overlayUi.xStatKeyState = xStatKeyState
+    overlayUi.xDriveModeOpenState = xDriveModeOpenState
+    overlayUi.pagesOverviewOpenState = pagesOverviewOpenState
+    overlayUi.addPageDialogOpenState = addPageDialogOpenState
+    overlayUi.deletePageConfirmState = deletePageConfirmState
+    overlayUi.setupOpenState = setupOpenState
+    overlayUi.libraryGameDetailOpenState = libraryGameDetailOpenState
+    overlayUi.updatePromptState = updatePromptState
     CompositionLocalProvider(
         LocalDensity provides scaledDensity,
         com.overclocked.launcher.ui.components.LocalHomeCellDp provides rootHomeCellDp,
@@ -6047,7 +6108,7 @@ fun LauncherApp(
             // until the game takes over.
             BackHandler(enabled = resumeUi.diveActive || resumeUi.diveCapturing) { cancelDive() }
             // Back closes the quick-settings panel first (v0.1.5, item 22).
-            BackHandler(enabled = quickSettingsOpen) { quickSettingsOpen = false }
+            BackHandler(enabled = overlayUi.quickSettingsOpen) { overlayUi.quickSettingsOpen = false }
 
             // No Scaffold: the dock is a floating pill overlaid on the
             // content (v0.1.2), not a bottom bar reserving a full-width
@@ -6060,13 +6121,13 @@ fun LauncherApp(
                     !homeEditing &&
                     homeContentHasFocus &&
                     !dockHasFocus &&
-                    !quickSettingsOpen && !setupOpen && !addWidgetPickerOpen &&
-                    statDetail == null && emulatorPickerGame == null && !ctShowOpen &&
-                    artworkBrowserTarget == null && retargetHeroWidget == null && fitEditorTarget == null &&
-                    !homeLayoutMenuOpen && !xWidgetPanelOpen && xMenuTarget == null &&
-                    xStatKey == null && !xDriveModeOpen && detailWidgetId == null &&
-                    playlistPickerGame == null && !pagesOverviewOpen && !addPageDialogOpen &&
-                    deletePageConfirm == null && !socialPanelOpen
+                    !overlayUi.quickSettingsOpen && !overlayUi.setupOpen && !addWidgetPickerOpen &&
+                    overlayUi.statDetail == null && overlayUi.emulatorPickerGame == null && !overlayUi.ctShowOpen &&
+                    overlayUi.artworkBrowserTarget == null && overlayUi.retargetHeroWidget == null && overlayUi.fitEditorTarget == null &&
+                    !overlayUi.homeLayoutMenuOpen && !overlayUi.xWidgetPanelOpen && overlayUi.xMenuTarget == null &&
+                    overlayUi.xStatKey == null && !overlayUi.xDriveModeOpen && overlayUi.detailWidgetId == null &&
+                    overlayUi.playlistPickerGame == null && !overlayUi.pagesOverviewOpen && !overlayUi.addPageDialogOpen &&
+                    overlayUi.deletePageConfirm == null && !socialPanelOpen
             fun tryHomeGridVertical(
                 event: androidx.compose.ui.input.key.KeyEvent,
                 dir: FocusDirection
@@ -6164,10 +6225,10 @@ fun LauncherApp(
                             return@onPreviewKeyEvent false
                         }
                         if (dockVisible || dockAutoHide == DockAutoHide.OFF) return@onPreviewKeyEvent false
-                        if (libraryModalOpen) return@onPreviewKeyEvent false
-                        if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
-                        if (statDetail != null || emulatorPickerGame != null || ctShowOpen) return@onPreviewKeyEvent false
-                        if (artworkBrowserTarget != null || retargetHeroWidget != null || fitEditorTarget != null) return@onPreviewKeyEvent false
+                        if (overlayUi.libraryModalOpen) return@onPreviewKeyEvent false
+                        if (overlayUi.quickSettingsOpen || overlayUi.setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
+                        if (overlayUi.statDetail != null || overlayUi.emulatorPickerGame != null || overlayUi.ctShowOpen) return@onPreviewKeyEvent false
+                        if (overlayUi.artworkBrowserTarget != null || overlayUi.retargetHeroWidget != null || overlayUi.fitEditorTarget != null) return@onPreviewKeyEvent false
                         if (tryHomeGridVertical(event, FocusDirection.Down)) return@onPreviewKeyEvent true
                         // We perform the move ourselves and consume the
                         // key, so the default traversal does not move
@@ -6205,11 +6266,11 @@ fun LauncherApp(
                         // Bug 19: a library modal owns focus —
                         // the rescue must not pull focus out of
                         // its trap.
-                        if (libraryModalOpen) return@onPreviewKeyEvent false
+                        if (overlayUi.libraryModalOpen) return@onPreviewKeyEvent false
                         if (!dockVisible) return@onPreviewKeyEvent false
-                        if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
-                        if (statDetail != null || emulatorPickerGame != null || ctShowOpen) return@onPreviewKeyEvent false
-                        if (artworkBrowserTarget != null || retargetHeroWidget != null || fitEditorTarget != null) return@onPreviewKeyEvent false
+                        if (overlayUi.quickSettingsOpen || overlayUi.setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
+                        if (overlayUi.statDetail != null || overlayUi.emulatorPickerGame != null || overlayUi.ctShowOpen) return@onPreviewKeyEvent false
+                        if (overlayUi.artworkBrowserTarget != null || overlayUi.retargetHeroWidget != null || overlayUi.fitEditorTarget != null) return@onPreviewKeyEvent false
                         if (focusManager.moveFocus(FocusDirection.Up)) return@onPreviewKeyEvent true
                         // Bug 3 (Dec 20): the rescue below used to
                         // request the content group only on HOME,
@@ -6277,11 +6338,11 @@ fun LauncherApp(
                         // dock instead of scrolling — and Y went
                         // dead. Stand down while a library modal
                         // owns focus; its handler scrolls.
-                        if (libraryModalOpen) return@onPreviewKeyEvent false
+                        if (overlayUi.libraryModalOpen) return@onPreviewKeyEvent false
                         if (!dockVisible || homeEditing) return@onPreviewKeyEvent false
-                        if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
-                        if (statDetail != null || emulatorPickerGame != null || ctShowOpen) return@onPreviewKeyEvent false
-                        if (artworkBrowserTarget != null || retargetHeroWidget != null || fitEditorTarget != null) return@onPreviewKeyEvent false
+                        if (overlayUi.quickSettingsOpen || overlayUi.setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
+                        if (overlayUi.statDetail != null || overlayUi.emulatorPickerGame != null || overlayUi.ctShowOpen) return@onPreviewKeyEvent false
+                        if (overlayUi.artworkBrowserTarget != null || overlayUi.retargetHeroWidget != null || overlayUi.fitEditorTarget != null) return@onPreviewKeyEvent false
                         // Bug 17: the down-rescue keys off the
                         // CURRENT screen's content focus, not
                         // home's — on Library/Apps the home flag
@@ -6337,7 +6398,7 @@ fun LauncherApp(
                 // from an empty first frame. Settings still covers it with its
                 // own opaque background, so the page looks the same.
                 val homeWallpaperVisible = screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS
-                val xyMenuOpen = homeLayoutMenuOpen || xWidgetPanelOpen || xMenuTarget != null
+                val xyMenuOpen = overlayUi.homeLayoutMenuOpen || overlayUi.xWidgetPanelOpen || overlayUi.xMenuTarget != null
                 val xyRecede by androidx.compose.animation.core.animateFloatAsState(
                     targetValue = if (xyMenuOpen && screen == Screen.HOME && !reduceEffects) 1f else 0f,
                     animationSpec = androidx.compose.animation.core.tween(
@@ -6360,8 +6421,8 @@ fun LauncherApp(
                         translationX = -xyRecedeShift * xyRecede
                     },
                     readabilityVeil = homeWallpaperVisible && screen != Screen.APPS,
-                    playing = homeWallpaperVisible && !libraryGameDetailOpen,
-                    liveView = !(screen == Screen.LIBRARY && libraryGameDetailOpen),
+                    playing = homeWallpaperVisible && !overlayUi.libraryGameDetailOpen,
+                    liveView = !(screen == Screen.LIBRARY && overlayUi.libraryGameDetailOpen),
                 )
                 if (homeWallpaperVisible) {
                     com.overclocked.launcher.ui.theme.ThemeBackdropLayer(
@@ -6412,11 +6473,11 @@ fun LauncherApp(
                         Screen.HOME -> CompositionLocalProvider(
                             LocalTileAlpha provides tileOpacity,
                             com.overclocked.launcher.ui.components.LocalHomeAnimationsPaused provides
-                                (statDetail != null || quickSettingsOpen || addWidgetPickerOpen || setupOpen || reduceEffects),
+                                (overlayUi.statDetail != null || overlayUi.quickSettingsOpen || addWidgetPickerOpen || overlayUi.setupOpen || reduceEffects),
                             com.overclocked.launcher.ui.components.LocalGameLook provides com.overclocked.launcher.ui.components.GameLookConfig(
-                                gameHomeLook, gameHeroArtwork, gameLogoArtwork, onStyle = { xMenuWidgetId = focusedHomeItem?.widgetId; xMenuTarget = XMenuTarget.Game(it) },
+                                gameHomeLook, gameHeroArtwork, gameLogoArtwork, onStyle = { xMenuWidgetId = focusedHomeItem?.widgetId; overlayUi.xMenuTarget = XMenuTarget.Game(it) },
                                 appLooks = appHomeLook, appHero = appHeroArtwork, appLogo = appLogoArtwork,
-                                onStyleApp = { _, pkg -> xMenuWidgetId = focusedHomeItem?.widgetId; xMenuTarget = XMenuTarget.App(pkg) }
+                                onStyleApp = { _, pkg -> xMenuWidgetId = focusedHomeItem?.widgetId; overlayUi.xMenuTarget = XMenuTarget.App(pkg) }
                             )
                         ) {
                             // v0.1.12: one unified home — the three styles are
@@ -6616,7 +6677,7 @@ fun LauncherApp(
                                     scope.launch { repository.resizePinnedItem(item.packageName, size) }
                                 },
                                 onPickUpStat = ::pickUpStat,
-                                onTapStat = { statDetail = it },
+                                onTapStat = { overlayUi.statDetail = it },
                                 updateState = updateState,
                                 onTapUpdates = ::checkUpdatesFromWidget,
                                 onRequestMediaPermission = ::requestMediaPermission,
@@ -6655,14 +6716,14 @@ fun LauncherApp(
                                     if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) {
                                         addWidgetPickerOpen = true
                                     } else {
-                                        pagesOverviewOpen = true
+                                        overlayUi.pagesOverviewOpen = true
                                     }
                                 },
                                 gameArtwork = gameArtwork,
                                 gameHeroArtwork = gameHeroArtwork, // v0.2.3, bug 41
                                 gameIconArtwork = gameIconArtwork,
                                 gameArtworkFit = gameArtworkFit,
-                                onRetargetHero = { retargetHeroWidget = it },
+                                onRetargetHero = { overlayUi.retargetHeroWidget = it },
                                 onOpenQuickSettings = { context.startActivity(android.content.Intent(context, com.overclocked.launcher.controlcenter.ControlCenterActivity::class.java)) },
                                 quickSettingsToggles = quickSettingsToggles,
                                 bottomClearance = dockClearance,
@@ -6693,7 +6754,7 @@ fun LauncherApp(
                                         item?.widgetId?.let { lastHomeTileId = it }
                                     }
                                 },
-                                onOpenWidgetDetail = { detailWidgetId = it.id },
+                                onOpenWidgetDetail = { overlayUi.detailWidgetId = it.id },
                                 quickTogglesPickerTick = quickTogglesPickerTick,
                                 // Note 10: ONLY the current page
                                 // attaches the shared content focus
@@ -6814,7 +6875,7 @@ fun LauncherApp(
                                         homeDirectionHandlers[page]?.invoke(dir) == true
                                     },
                                     onAddPage = ::addHomePage,
-                                    onDeletePage = { index -> deletePageConfirm = index },
+                                    onDeletePage = { index -> overlayUi.deletePageConfirm = index },
                                     horizontalMoveTarget = continuousHorizontalTarget,
                                     isPickupActive = pickedUpWidgetId != null || pickedUpPinned != null || pickedUpStat != null || pickedUpDriveMode,
                                     modifier = Modifier.fillMaxSize(),
@@ -6839,7 +6900,7 @@ fun LauncherApp(
                                 else screenEntryClaims[Screen.LIBRARY] = claim
                             },
                             yPressRequests = yPressRequests.collectAsState().value,
-                            onModalFocusChanged = { libraryModalOpen = it },
+                            onModalFocusChanged = { overlayUi.libraryModalOpen = it },
                             games = visibleGames,
                             milestoneStates = milestoneStates,
                             milestoneCapturesCount = capturesCount,
@@ -6882,7 +6943,7 @@ fun LauncherApp(
                             onExternalDetailConsumed = { homeDetailRequest = null },
                             externalConsole = fullLayoutConsole,
                             onExternalConsoleConsumed = { fullLayoutConsole = null },
-                            onChangeEmulator = { game -> emulatorPickerGame = game },
+                            onChangeEmulator = { game -> overlayUi.emulatorPickerGame = game },
                             onConsoleDefaultEmulatorSelected = { system, emulator ->
                                 scope.launch { repository.setConsoleDefaultEmulator(system, emulator) }
                             },
@@ -6960,7 +7021,7 @@ fun LauncherApp(
                             consoleArtwork = consoleArtwork,
                             droidDeckPackage = droidDeckPackage,
                             onOpenDroidDeck = ::openDroidDeck,
-                            onAddPcGame = { addPcGameOpen = true },
+                            onAddPcGame = { overlayUi.addPcGameOpen = true },
                             onOpenMachlator = ::openMachlator,
                             droidDeckFolderLinked = droidDeckFolder != null,
                             onPickDroidDeckFolder = { droidDeckFolderPicker.launch(null) },
@@ -6968,10 +7029,10 @@ fun LauncherApp(
                             onChangeGameArtwork = ::pickGameArtwork,
                             onScrapeGameArtwork = ::scrapeGame,
                             onBrowseGameArtwork = { game ->
-                                artworkBrowserTarget = ArtworkBrowserTarget.forGame(game)
+                                overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forGame(game)
                             },
                             onOpenGameArtworkFit = { game ->
-                                fitEditorTarget = ArtworkFitTarget.forGame(
+                                overlayUi.fitEditorTarget = ArtworkFitTarget.forGame(
                                     game, gameArtwork[game.id],
                                     gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT
                                 )
@@ -6982,10 +7043,10 @@ fun LauncherApp(
                             onChangeConsoleArtwork = ::pickConsoleArtwork,
                             onScrapeConsoleArtwork = ::scrapeConsole,
                             onBrowseConsoleArtwork = { system ->
-                                artworkBrowserTarget = ArtworkBrowserTarget.forConsole(system)
+                                overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forConsole(system)
                             },
                             onOpenConsoleArtworkFit = { system ->
-                                fitEditorTarget = ArtworkFitTarget.forConsole(
+                                overlayUi.fitEditorTarget = ArtworkFitTarget.forConsole(
                                     system, consoleArtwork[system.name],
                                     consoleArtworkFit[system.name] ?: ArtworkFit.DEFAULT
                                 )
@@ -7015,7 +7076,7 @@ fun LauncherApp(
                             onPlaylistsViewChanged = { libraryPlaylistsView = it },
                             detailBottomClearance = detailBottomClearance,
                             onCoverDetailOpenChanged = { libraryCoverDetailOpen = it },
-                            onGameDetailOpenChanged = { libraryGameDetailOpen = it },
+                            onGameDetailOpenChanged = { overlayUi.libraryGameDetailOpen = it },
                             achievementsFocusGameId = achievementsFocusGameId,
                             onAchievementsFocusConsumed = { achievementsFocusGameId = null },
                             consoleGamesArtSize = consoleGamesArtSize,
@@ -7144,7 +7205,7 @@ fun LauncherApp(
                             },
                             onAppInfo = { app -> openAppInfo(app.packageName) },
                             onUninstall = { app -> uninstallApp(app.packageName) },
-                            onEditAppArtwork = { app -> artworkBrowserTarget = ArtworkBrowserTarget.forApp(app.label, app.packageName) },
+                            onEditAppArtwork = { app -> overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forApp(app.label, app.packageName) },
                             onResetAppArtwork = { app ->
                                 scope.launch { repository.setAppArtwork(app.packageName, null) }
                                 Toast.makeText(context, "Icon reset", Toast.LENGTH_SHORT).show()
@@ -7350,7 +7411,7 @@ fun LauncherApp(
                             },
                             discordClientId = discordClientId,
                             onDiscordClientIdChanged = ::onDiscordClientIdChanged,
-                            onOpenSetup = { setupOpen = true },
+                            onOpenSetup = { overlayUi.setupOpen = true },
                             onOpenArtwork = {
                                 artworkReturnTo = Screen.SETTINGS
                                 screen = Screen.ARTWORK
@@ -7427,7 +7488,7 @@ fun LauncherApp(
                             updateAutoDownload = updateAutoDownload,
                             onUpdateAutoDownloadConsumed = { updateAutoDownload = false },
                             onUpdateAvailable = { tag, versionCode ->
-                                updatePrompt = tag to versionCode
+                                overlayUi.updatePrompt = tag to versionCode
                             }
                         ) } }
                         Screen.ARTWORK -> ArtworkScreen(
@@ -7465,19 +7526,19 @@ fun LauncherApp(
                             onPickGameArtwork = ::pickGameArtwork,
                             onPickConsoleArtwork = ::pickConsoleArtwork,
                             onBrowseGameArtwork = { game ->
-                                artworkBrowserTarget = ArtworkBrowserTarget.forGame(game)
+                                overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forGame(game)
                             },
                             onBrowseConsoleArtwork = { system ->
-                                artworkBrowserTarget = ArtworkBrowserTarget.forConsole(system)
+                                overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forConsole(system)
                             },
                             onOpenGameArtworkFit = { game ->
-                                fitEditorTarget = ArtworkFitTarget.forGame(
+                                overlayUi.fitEditorTarget = ArtworkFitTarget.forGame(
                                     game, gameArtwork[game.id],
                                     gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT
                                 )
                             },
                             onOpenConsoleArtworkFit = { system ->
-                                fitEditorTarget = ArtworkFitTarget.forConsole(
+                                overlayUi.fitEditorTarget = ArtworkFitTarget.forConsole(
                                     system, consoleArtwork[system.name],
                                     consoleArtworkFit[system.name] ?: ArtworkFit.DEFAULT
                                 )
@@ -7734,10 +7795,10 @@ fun LauncherApp(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         com.overclocked.launcher.ui.components.PillButton("Done", onClick = { exitHomeEdit() }, labelColor = accent, small = true)
-                        com.overclocked.launcher.ui.components.PillButton("Layout & pages", onClick = { homeLayoutMenuOpen = true }, small = true)
+                        com.overclocked.launcher.ui.components.PillButton("Layout & pages", onClick = { overlayUi.homeLayoutMenuOpen = true }, small = true)
                         com.overclocked.launcher.ui.components.PillButton("+ Add widget", onClick = {
                             // On the ghost page there is no page to add to yet.
-                            if (currentHomePage >= homePages.size) addPageDialogOpen = true
+                            if (currentHomePage >= homePages.size) overlayUi.addPageDialogOpen = true
                             else addWidgetPickerOpen = true
                         }, primary = true, small = true)
                         // R2 Bug 16: content-width hints (same
@@ -7782,20 +7843,20 @@ fun LauncherApp(
                 // Overlays everything, including the dock.
                 // v0.3.0: R2 opens the Notifications panel only; every
                 // other quick setting lives in the control center.
-                if (quickSettingsOpen || notificationsShown) {
-                    LaunchedEffect(quickSettingsOpen) { onNotificationsOpenChanged(quickSettingsOpen) }
+                if (overlayUi.quickSettingsOpen || overlayUi.notificationsShown) {
+                    LaunchedEffect(overlayUi.quickSettingsOpen) { onNotificationsOpenChanged(overlayUi.quickSettingsOpen) }
                     // Notifications use the 1920 canvas scale already applied by
                     // the activity density, including the UI size setting.
                     run {
                         com.overclocked.launcher.ui.components.NotificationsPanel(
                             accent = accent,
                             onClose = {
-                                quickSettingsOpen = false
+                                overlayUi.quickSettingsOpen = false
                                 onNotificationsOpenChanged(false)
                             },
-                            visible = quickSettingsOpen,
+                            visible = overlayUi.quickSettingsOpen,
                             onClosed = {
-                                notificationsShown = false
+                                overlayUi.notificationsShown = false
                                 onNotificationsOpenChanged(false)
                             },
                             use24Hour = clock24Hour,
@@ -7831,7 +7892,7 @@ fun LauncherApp(
                 // Full-screen update prompt: pops when an update
                 // check finds a newer build. Dialog window, so it
                 // sits above everything including the panels.
-                updatePrompt?.let { (promptTag, promptVersionCode) ->
+                overlayUi.updatePrompt?.let { (promptTag, promptVersionCode) ->
                     val dm = context.resources.displayMetrics
                     androidx.compose.runtime.CompositionLocalProvider(
                         LocalDensity provides Density(maxOf(dm.widthPixels, dm.heightPixels) / 1920f * 1.2f, 1f)
@@ -7841,7 +7902,7 @@ fun LauncherApp(
                             tag = promptTag,
                             versionCode = promptVersionCode,
                             onLater = {
-                                updatePrompt = null
+                                overlayUi.updatePrompt = null
                                 scope.launch {
                                     repository.recordUpdatePromptDismissal(
                                         promptTag,
@@ -7851,7 +7912,7 @@ fun LauncherApp(
                                     )
                                 }
                             },
-                            onInstallStarted = { updatePrompt = null }
+                            onInstallStarted = { overlayUi.updatePrompt = null }
                         )
                     }
                 }
@@ -7892,7 +7953,7 @@ fun LauncherApp(
                         com.overclocked.launcher.data.DualScreenBus.simulating.collectAsState().value) &&
                     com.overclocked.launcher.data.DualScreenBus.scene.collectAsState().value != com.overclocked.launcher.data.DualScene.Idle
                 if (!toastOnBottom) RiftToastHost(
-                    holdAppUpdate = updatePrompt != null,
+                    holdAppUpdate = overlayUi.updatePrompt != null,
                     onOpen = { event -> openToastTarget(event) },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -7929,7 +7990,7 @@ fun LauncherApp(
                 // overlay — browse the images for a game or console
                 // and pick one directly. The chosen image downloads
                 // to the same place a scrape would put it.
-                artworkBrowserTarget?.let { target ->
+                overlayUi.artworkBrowserTarget?.let { target ->
                     ArtworkBrowserScreen(
                         title = target.title,
                         initialQuery = target.initialQuery,
@@ -7963,21 +8024,21 @@ fun LauncherApp(
                                     repository.recordManualArt(target.gameId)
                                 }
                             }
-                            artworkBrowserTarget = null
+                            overlayUi.artworkBrowserTarget = null
                             Toast.makeText(context, "Artwork set", Toast.LENGTH_SHORT).show()
                         },
                         onOpenSettings = {
-                            artworkBrowserTarget = null
+                            overlayUi.artworkBrowserTarget = null
                             screen = Screen.SETTINGS
                         },
-                        onClose = { artworkBrowserTarget = null },
+                        onClose = { overlayUi.artworkBrowserTarget = null },
                         // v0.2.0, item 7: the mockup footer's Scrape /
                         // Upload buttons, wired to the same actions
                         // the Artwork screen offers. The browser
                         // closes first, so the scrape progress / the
                         // picked image lands on the screen underneath.
                         onScrapeArtwork = if (target.appPackage != null) null else ({
-                            artworkBrowserTarget = null
+                            overlayUi.artworkBrowserTarget = null
                             if (target.isConsole && target.system != null) {
                                 scrapeConsole(target.system)
                             } else {
@@ -7986,7 +8047,7 @@ fun LauncherApp(
                             }
                         }),
                         onUploadImage = if (target.appPackage != null) null else ({
-                            artworkBrowserTarget = null
+                            overlayUi.artworkBrowserTarget = null
                             if (target.isConsole && target.system != null) {
                                 pickConsoleArtwork(target.system)
                             } else {
@@ -8014,7 +8075,7 @@ fun LauncherApp(
                                     repository.setGameArtwork(target.gameId, null)
                                 }
                             }
-                            artworkBrowserTarget = null
+                            overlayUi.artworkBrowserTarget = null
                             Toast.makeText(context, "Artwork removed", Toast.LENGTH_SHORT).show()
                         },
                         // v0.2.3, bug 41: three separate slots — each
@@ -8076,9 +8137,9 @@ fun LauncherApp(
 
                 // Hero widget retarget (v0.1.8, item 12a): pick which
                 // game the hero card shows.
-                retargetHeroWidget?.let { widget ->
+                overlayUi.retargetHeroWidget?.let { widget ->
                     AlertDialog(
-                        onDismissRequest = { retargetHeroWidget = null },
+                        onDismissRequest = { overlayUi.retargetHeroWidget = null },
                         title = {
                             Text(
                                 "Hero game",
@@ -8109,7 +8170,7 @@ fun LauncherApp(
                                                             widget.id, game.id, game.title
                                                         )
                                                     }
-                                                    retargetHeroWidget = null
+                                                    overlayUi.retargetHeroWidget = null
                                                 }
                                                 .padding(vertical = 8.dp)
                                         )
@@ -8118,7 +8179,7 @@ fun LauncherApp(
                             }
                         },
                         confirmButton = {
-                            TextButton(onClick = { retargetHeroWidget = null }) {
+                            TextButton(onClick = { overlayUi.retargetHeroWidget = null }) {
                                 Text("Cancel", color = OverclockedColors.TextMuted)
                             }
                         },
@@ -8129,7 +8190,7 @@ fun LauncherApp(
                 }
 
                 // Per-tile artwork fit editor (v0.1.8, item 12b).
-                fitEditorTarget?.let { target ->
+                overlayUi.fitEditorTarget?.let { target ->
                     ArtworkFitSheet(
                         title = target.title,
                         artPath = target.artPath,
@@ -8143,7 +8204,7 @@ fun LauncherApp(
                                 }
                             }
                         },
-                        onDismiss = { fitEditorTarget = null }
+                        onDismiss = { overlayUi.fitEditorTarget = null }
                     )
                 }
     }
@@ -8636,7 +8697,7 @@ fun LauncherApp(
                             },
                             discordClientId = discordClientId,
                             onDiscordClientIdChanged = ::onDiscordClientIdChanged,
-                            onOpenSetup = { setupOpen = true },
+                            onOpenSetup = { overlayUi.setupOpen = true },
                             onOpenArtwork = {
                                 artworkReturnTo = Screen.SETTINGS
                                 screen = Screen.ARTWORK
@@ -8713,7 +8774,7 @@ fun LauncherApp(
                             updateAutoDownload = updateAutoDownload,
                             onUpdateAutoDownloadConsumed = { updateAutoDownload = false },
                             onUpdateAvailable = { tag, versionCode ->
-                                updatePrompt = tag to versionCode
+                                overlayUi.updatePrompt = tag to versionCode
                             }
                         ,
                             cyberdeckHosted = riftTheme.baseId == "cyber" || riftTheme.id == "cyber",
@@ -8775,10 +8836,10 @@ fun LauncherApp(
                 if (mode == HomeLayoutMode.SCROLL_DOWN) currentHomePage = 0
             }
             val homeSheetAddWidget: () -> Unit = {
-                if (currentHomePage >= homePages.size) addPageDialogOpen = true
+                if (currentHomePage >= homePages.size) overlayUi.addPageDialogOpen = true
                 else addWidgetPickerOpen = true
             }
-            xMenuTarget?.let { target ->
+            overlayUi.xMenuTarget?.let { target ->
                 when (target) {
                     is XMenuTarget.Game -> GameXPanel(
                         game = target.game,
@@ -8805,14 +8866,14 @@ fun LauncherApp(
                             homeDetailRequest = game
                             screen = Screen.LIBRARY
                         },
-                        onEditArtwork = { artworkBrowserTarget = ArtworkBrowserTarget.forGame(it) },
-                        onAddToPlaylist = { playlistPickerGame = it },
-                        onRetargetHero = { retargetHeroWidget = it },
+                        onEditArtwork = { overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forGame(it) },
+                        onAddToPlaylist = { overlayUi.playlistPickerGame = it },
+                        onRetargetHero = { overlayUi.retargetHeroWidget = it },
                         onDeletePage = { deleteHomePage(it) },
                         onAddPage = { addHomePage(it) },
-                        onPagesOverview = { pagesOverviewOpen = true },
+                        onPagesOverview = { overlayUi.pagesOverviewOpen = true },
                         onEditHome = { homeEditing = true },
-                        onDismiss = { xMenuTarget = null; xMenuWidgetId = null },
+                        onDismiss = { overlayUi.xMenuTarget = null; xMenuWidgetId = null },
                         onPickUpWidget = { pickUpWidget(it) },
                         onRemoveWidget = { onRemoveWidget(it) },
                         onCurrentPageChange = { currentHomePage = it }
@@ -8839,13 +8900,13 @@ fun LauncherApp(
                         homeSheetAddWidget = homeSheetAddWidget,
                         onLaunchApp = { launchPackage(it) },
                         onChangeIcon = { label, pkg ->
-                            artworkBrowserTarget = ArtworkBrowserTarget.forApp(label, pkg)
+                            overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forApp(label, pkg)
                         },
                         onDeletePage = { deleteHomePage(it) },
                         onAddPage = { addHomePage(it) },
-                        onPagesOverview = { pagesOverviewOpen = true },
+                        onPagesOverview = { overlayUi.pagesOverviewOpen = true },
                         onEditHome = { homeEditing = true },
-                        onDismiss = { xMenuTarget = null; xMenuWidgetId = null },
+                        onDismiss = { overlayUi.xMenuTarget = null; xMenuWidgetId = null },
                         onPickUpWidget = { pickUpWidget(it) },
                         onPickUpPinned = { pickUpPinned(it) },
                         onRemoveWidget = { onRemoveWidget(it) },
@@ -8858,24 +8919,24 @@ fun LauncherApp(
             // are not flow widgets — a strip stat and the
             // Cluster Tune section card — in the same Home
             // Options glass pattern as the widget/game panels.
-            xStatKey?.let { statKey ->
+            overlayUi.xStatKey?.let { statKey ->
                 StatXPanel(
                     statKey = statKey,
                     statSizes = statSizes,
                     repository = repository,
-                    onOpenStatDetail = { statDetail = it },
+                    onOpenStatDetail = { overlayUi.statDetail = it },
                     onPickUpStat = { pickUpStat(it) },
                     onRemoveStat = { onRemoveStat(it) },
-                    onDismiss = { xStatKey = null }
+                    onDismiss = { overlayUi.xStatKey = null }
                 )
             }
-            if (xDriveModeOpen) {
+            if (overlayUi.xDriveModeOpen) {
                 DriveModeXPanel(
                     driveModeCompact = driveModeCompact,
                     driveModeAtTop = driveModeAtTop,
                     repository = repository,
                     onRemoveDriveMode = { onRemoveDriveMode() },
-                    onDismiss = { xDriveModeOpen = false }
+                    onDismiss = { overlayUi.xDriveModeOpen = false }
                 )
             }
             // v0.2.4: swipe in from the right edge opens the control center.
@@ -8887,8 +8948,8 @@ fun LauncherApp(
             // pages — from home, where Chris looks for it. Settings >
             // Customization keeps the same layout-mode control.
             HomeOptionsSheets(
-                homeLayoutMenuOpen = homeLayoutMenuOpen,
-                xWidgetPanelOpen = xWidgetPanelOpen,
+                homeLayoutMenuOpen = overlayUi.homeLayoutMenuOpen,
+                xWidgetPanelOpen = overlayUi.xWidgetPanelOpen,
                 homeWidgets = homeWidgets,
                 focusedHomeItem = focusedHomeItem,
                 widgetFocusedItem = xWidgetPanelItem ?: focusedHomeItem,
@@ -8910,25 +8971,25 @@ fun LauncherApp(
                 onQuickTogglesPicker = { quickTogglesPickerTick++ },
                 onDeletePage = { deleteHomePage(it) },
                 onAddPage = { addHomePage(it) },
-                onPagesOverview = { pagesOverviewOpen = true },
+                onPagesOverview = { overlayUi.pagesOverviewOpen = true },
                 onEditHome = { homeEditing = true },
-                onDismissHome = { homeLayoutMenuOpen = false },
-                onDismissWidget = { xWidgetPanelOpen = false; xWidgetPanelItem = null },
+                onDismissHome = { overlayUi.homeLayoutMenuOpen = false },
+                onDismissWidget = { overlayUi.xWidgetPanelOpen = false; xWidgetPanelItem = null },
                 onPickUpWidget = { pickUpWidget(it) },
                 onRemoveWidget = { onRemoveWidget(it) },
                 onAddWidgetPicker = { addWidgetPickerOpen = true },
                 onPickPhoto = { pickPhoto() },
                 onCurrentPageChange = { currentHomePage = it },
-                onRetargetHero = { retargetHeroWidget = it },
+                onRetargetHero = { overlayUi.retargetHeroWidget = it },
                 onChangePhoto = { changePhoto(it) },
-                onOpenStatDetail = { statDetail = it },
+                onOpenStatDetail = { overlayUi.statDetail = it },
                 onCheckUpdates = { checkUpdatesFromWidget() },
                 onLaunchGame = { launchGame(it) },
                 onOpenGameDetails = { game ->
                     homeDetailRequest = game
                     screen = Screen.LIBRARY
                 },
-                onEditGameArtwork = { artworkBrowserTarget = ArtworkBrowserTarget.forGame(it) },
+                onEditGameArtwork = { overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forGame(it) },
                 onLaunchApp = { launchPackage(it) },
                 favoriteGameIds = favoriteGameIds,
                 hiddenGameIds = hiddenGameIds,
@@ -8947,7 +9008,7 @@ fun LauncherApp(
             // invoke method hit the JVM 64KB limit with these
             // sheets inline (preflight compile, Dec 19, 2026).
             HomeDetailAndPlaylistSheets(
-                detailWidgetId = detailWidgetId,
+                detailWidgetId = overlayUi.detailWidgetId,
                 homeWidgets = homeWidgets,
                 games = visibleGames,
                 apps = installedApps,
@@ -8955,32 +9016,32 @@ fun LauncherApp(
                 batterySamples = batterySamples,
                 updateState = updateState,
                 milestoneStates = milestoneStates,
-                onDismissDetail = { detailWidgetId = null },
+                onDismissDetail = { overlayUi.detailWidgetId = null },
                 onOpenLibrary = { screen = Screen.LIBRARY },
                 onOpenStatDetail = { key ->
                     if (key == "games" || key == "battery") {
-                        statDetailFromWidget = detailWidgetId != null
-                        detailReturnId = detailWidgetId
+                        overlayUi.statDetailFromWidget = overlayUi.detailWidgetId != null
+                        overlayUi.detailReturnId = overlayUi.detailWidgetId
                     }
-                    statDetail = key
+                    overlayUi.statDetail = key
                 },
                 onOpenGamesLibrary = { nav ->
-                    libraryNav = nav.copy(fromDetail = true)
-                    statDetailFromWidget = detailWidgetId != null
-                    detailReturnId = detailWidgetId
-                    statDetail = "games"
+                    overlayUi.libraryNav = nav.copy(fromDetail = true)
+                    overlayUi.statDetailFromWidget = overlayUi.detailWidgetId != null
+                    overlayUi.detailReturnId = overlayUi.detailWidgetId
+                    overlayUi.statDetail = "games"
                 },
                 gameArtwork = gameArtwork,
                 gameHeroArtwork = gameHeroArtwork,
                 wallpaperPath = homeBackground.customImageUri ?: homeBackground.gifUri,
-                gameSessions = finishedPlaySessions,
-                hideDetail = statDetail != null,
+                gameSessions = overlayUi.finishedPlaySessions,
+                hideDetail = overlayUi.statDetail != null,
                 onCheckUpdates = { checkUpdatesFromWidget() },
                 onOpenAchievements = { openAchievementsFromWidget(null) },
                 onRequestMediaPermission = { requestMediaPermission() },
                 onEditUpNext = { editUpNextWidget = it },
                 onWidgetOptions = { widget ->
-                    detailWidgetId = null
+                    overlayUi.detailWidgetId = null
                     val item = com.overclocked.launcher.ui.components
                         .FocusedHomeItem(
                             widgetId = widget.id,
@@ -8990,12 +9051,12 @@ fun LauncherApp(
                         )
                     focusedHomeItem = item
                     xWidgetPanelItem = item
-                    xWidgetPanelOpen = true
+                    overlayUi.xWidgetPanelOpen = true
                 },
-                playlistPickerGame = playlistPickerGame,
+                playlistPickerGame = overlayUi.playlistPickerGame,
                 playlists = playlists,
                 onPickPlaylist = { playlist ->
-                    playlistPickerGame?.let { game ->
+                    overlayUi.playlistPickerGame?.let { game ->
                         scope.launch {
                             repository.addGameToPlaylist(playlist.id, game.id)
                         }
@@ -9005,10 +9066,10 @@ fun LauncherApp(
                             Toast.LENGTH_SHORT
                         ).show()
                     }
-                    playlistPickerGame = null
+                    overlayUi.playlistPickerGame = null
                 },
                 onCreatePlaylist = { name ->
-                    playlistPickerGame?.let { game ->
+                    overlayUi.playlistPickerGame?.let { game ->
                         scope.launch {
                             val created = repository.addPlaylist(name)
                             repository.addGameToPlaylist(created.id, game.id)
@@ -9019,27 +9080,27 @@ fun LauncherApp(
                             Toast.LENGTH_SHORT
                         ).show()
                     }
-                    playlistPickerGame = null
+                    overlayUi.playlistPickerGame = null
                 },
-                onDismissPlaylist = { playlistPickerGame = null }
+                onDismissPlaylist = { overlayUi.playlistPickerGame = null }
             )
-            if (addPageDialogOpen) {
+            if (overlayUi.addPageDialogOpen) {
                 AddPageTemplateDialog(
                     onAddPage = { kind -> addHomePage(kind) },
-                    onDismiss = { addPageDialogOpen = false }
+                    onDismiss = { overlayUi.addPageDialogOpen = false }
                 )
             }
-            deletePageConfirm?.let { index ->
+            overlayUi.deletePageConfirm?.let { index ->
                 val page = homePages.getOrNull(index)
                 val tiles = homeWidgets.count { it.page == index } +
                     pinnedItems.count { it.page == index }
                 if (page == null || index <= 0 || homePages.size <= 1) {
-                    LaunchedEffect(index) { deletePageConfirm = null }
+                    LaunchedEffect(index) { overlayUi.deletePageConfirm = null }
                 } else if (tiles == 0) {
                     // Empty page: no confirm needed.
                     LaunchedEffect(index) {
                         deleteHomePage(index)
-                        deletePageConfirm = null
+                        overlayUi.deletePageConfirm = null
                     }
                 } else {
                     com.overclocked.launcher.ui.components.YContextMenu(
@@ -9052,11 +9113,11 @@ fun LauncherApp(
                                 "Cancel", androidx.compose.material.icons.Icons.Filled.Edit
                             ) { }
                         ),
-                        onDismiss = { deletePageConfirm = null }
+                        onDismiss = { overlayUi.deletePageConfirm = null }
                     )
                 }
             }
-            if (pagesOverviewOpen) {
+            if (overlayUi.pagesOverviewOpen) {
                 PagesOverviewDialog(
                     pages = homePages,
                     currentPage = currentHomePage,
@@ -9073,9 +9134,9 @@ fun LauncherApp(
                         RiftEditFocus.log("pages write overview->$index")
                         currentHomePage = index
                     },
-                    onDeletePage = { index -> deletePageConfirm = index },
-                    onAddPage = { addPageDialogOpen = true },
-                    onDismiss = { pagesOverviewOpen = false }
+                    onDeletePage = { index -> overlayUi.deletePageConfirm = index },
+                    onAddPage = { overlayUi.addPageDialogOpen = true },
+                    onDismiss = { overlayUi.pagesOverviewOpen = false }
                 )
             }
             // Re-pick which game an achievements widget shows (Y on
@@ -9238,11 +9299,11 @@ fun LauncherApp(
             // First-run setup flow (v0.1.6): the guided permission
             // checklist. Overlays everything until Done — skipping an
             // item never blocks the launcher, it just stays not granted.
-            if (setupOpen) {
+            if (overlayUi.setupOpen) {
                 SetupScreen(
                     isFirstRun = !setupCompleted,
                     onDone = {
-                        setupOpen = false
+                        overlayUi.setupOpen = false
                         scope.launch {
                             // First-run completion counts as seeing Nexus
                             // in the wizard, so the update popup stays off.
@@ -9294,9 +9355,9 @@ fun LauncherApp(
 
             // Removal confirmation (v0.1.3, item 6): the minus badge
             // never removes on tap alone — this dialog asks first.
-            pendingRemoval?.let { removal ->
+            overlayUi.pendingRemoval?.let { removal ->
                 AlertDialog(
-                    onDismissRequest = { pendingRemoval = null },
+                    onDismissRequest = { overlayUi.pendingRemoval = null },
                     title = {
                         Text(
                             "Remove ${removal.title}?",
@@ -9313,14 +9374,14 @@ fun LauncherApp(
                     },
                     confirmButton = {
                         TextButton(onClick = {
-                            pendingRemoval = null
+                            overlayUi.pendingRemoval = null
                             removal.onConfirm()
                         }) {
                             Text("Remove", color = accent)
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { pendingRemoval = null }) {
+                        TextButton(onClick = { overlayUi.pendingRemoval = null }) {
                             Text("Cancel", color = OverclockedColors.TextMuted)
                         }
                     },
@@ -9333,9 +9394,9 @@ fun LauncherApp(
             // SteamGridDB key prompt (v0.1.5, item 19): scraping with no
             // key set asks the user to add one in Settings instead of
             // failing silently.
-            if (needsApiKeyPrompt) {
+            if (overlayUi.needsApiKeyPrompt) {
                 AlertDialog(
-                    onDismissRequest = { needsApiKeyPrompt = false },
+                    onDismissRequest = { overlayUi.needsApiKeyPrompt = false },
                     title = {
                         Text(
                             "SteamGridDB API key needed",
@@ -9352,14 +9413,14 @@ fun LauncherApp(
                     },
                     confirmButton = {
                         TextButton(onClick = {
-                            needsApiKeyPrompt = false
+                            overlayUi.needsApiKeyPrompt = false
                             screen = Screen.SETTINGS
                         }) {
                             Text("Open Settings", color = accent)
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { needsApiKeyPrompt = false }) {
+                        TextButton(onClick = { overlayUi.needsApiKeyPrompt = false }) {
                             Text("Cancel", color = OverclockedColors.TextMuted)
                         }
                     },
@@ -9372,26 +9433,26 @@ fun LauncherApp(
             // Stat detail popups (v0.1.4): tapping a home-screen stat
             // tile opens its detail sheet — battery, storage, or the
             // flat all-games list. Back closes the popup first.
-            BackHandler(enabled = statDetail != null) {
-                val restore = detailReturnId
-                statDetail = null
-                libraryNav = com.overclocked.launcher.ui.components.LibraryNav()
-                if (statDetailFromWidget && restore != null) {
-                    detailWidgetId = restore
+            BackHandler(enabled = overlayUi.statDetail != null) {
+                val restore = overlayUi.detailReturnId
+                overlayUi.statDetail = null
+                overlayUi.libraryNav = com.overclocked.launcher.ui.components.LibraryNav()
+                if (overlayUi.statDetailFromWidget && restore != null) {
+                    overlayUi.detailWidgetId = restore
                 }
-                statDetailFromWidget = false
-                detailReturnId = null
+                overlayUi.statDetailFromWidget = false
+                overlayUi.detailReturnId = null
             }
-            when (statDetail) {
+            when (overlayUi.statDetail) {
                 "battery" -> BatteryDetailSheet(
                     samples = batterySamples,
-                    sessions = finishedPlaySessions,
+                    sessions = overlayUi.finishedPlaySessions,
                     onClose = {
-                        val restore = detailReturnId
-                        statDetail = null
-                        if (statDetailFromWidget && restore != null) detailWidgetId = restore
-                        statDetailFromWidget = false
-                        detailReturnId = null
+                        val restore = overlayUi.detailReturnId
+                        overlayUi.statDetail = null
+                        if (overlayUi.statDetailFromWidget && restore != null) overlayUi.detailWidgetId = restore
+                        overlayUi.statDetailFromWidget = false
+                        overlayUi.detailReturnId = null
                     },
                     onOpenBatterySettings = {
                         openSystemSettings(
@@ -9410,7 +9471,7 @@ fun LauncherApp(
                     }
                 )
                 "storage" -> StorageDetailSheet(
-                    onClose = { statDetail = null },
+                    onClose = { overlayUi.statDetail = null },
                     onOpenStorageSettings = {
                         openSystemSettings(
                             android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS,
@@ -9422,8 +9483,8 @@ fun LauncherApp(
                     games = visibleGames,
                     playtime = playtime,
                     emulatorLabelFor = ::emulatorForGame,
-                    initialNav = libraryNav,
-                    initialView = if (allGamesLibraryView == "list") {
+                    initialNav = overlayUi.libraryNav,
+                    initialView = if (overlayUi.allGamesLibraryView == "list") {
                         com.overclocked.launcher.ui.components.LibraryViewMode.LIST
                     } else {
                         com.overclocked.launcher.ui.components.LibraryViewMode.GRID
@@ -9436,15 +9497,15 @@ fun LauncherApp(
                         }
                     },
                     onClose = {
-                        val restore = detailReturnId
-                        statDetail = null
-                        libraryNav = com.overclocked.launcher.ui.components.LibraryNav()
-                        if (statDetailFromWidget && restore != null) detailWidgetId = restore
-                        statDetailFromWidget = false
-                        detailReturnId = null
+                        val restore = overlayUi.detailReturnId
+                        overlayUi.statDetail = null
+                        overlayUi.libraryNav = com.overclocked.launcher.ui.components.LibraryNav()
+                        if (overlayUi.statDetailFromWidget && restore != null) overlayUi.detailWidgetId = restore
+                        overlayUi.statDetailFromWidget = false
+                        overlayUi.detailReturnId = null
                     },
                     onLaunchGame = ::launchGame,
-                    onChangeEmulator = { game -> emulatorPickerGame = game },
+                    onChangeEmulator = { game -> overlayUi.emulatorPickerGame = game },
                     onPinGame = ::addGameWidget,
                     onHideGame = { game ->
                         scope.launch { repository.setGameHidden(game.id, true) }
@@ -9472,16 +9533,19 @@ fun LauncherApp(
                     onChangeGameArtwork = ::pickGameArtwork,
                     onScrapeGameArtwork = ::scrapeGame,
                     onBrowseGameArtwork = { game ->
-                        artworkBrowserTarget = ArtworkBrowserTarget.forGame(game)
+                        overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forGame(game)
                     },
                     onOpenGameArtworkFit = { game ->
-                        fitEditorTarget = ArtworkFitTarget.forGame(
+                        overlayUi.fitEditorTarget = ArtworkFitTarget.forGame(
                             game, gameArtwork[game.id],
                             gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT
                         )
                     },
                     gameArtworkFit = gameArtworkFit,
-                    gameHeroArtwork = gameHeroArtwork
+                    gameHeroArtwork = gameHeroArtwork,
+                    onSaveGameArtworkFit = { game, fit ->
+                        scope.launch { repository.setGameArtworkFit(game.id, fit) }
+                    },
                 )
             }
 
@@ -9490,15 +9554,15 @@ fun LauncherApp(
             // makes it that game's remembered override; "Console
             // default" clears the override. The old tap → launch sheet
             // is gone — tapping a game launches it immediately.
-            if (addPcGameOpen) {
+            if (overlayUi.addPcGameOpen) {
                 com.overclocked.launcher.ui.components.AddPcGameDialog(
                     frontEnd = consoleDefaultEmulators[GameSystem.PC.name] ?: GameSystem.PC.defaultEmulator,
                     onAdd = { title, appId -> scope.launch { repository.addManualPcGame(title, appId) } },
-                    onDismiss = { addPcGameOpen = false }
+                    onDismiss = { overlayUi.addPcGameOpen = false }
                 )
             }
 
-            emulatorPickerGame?.let { game ->
+            overlayUi.emulatorPickerGame?.let { game ->
                 EmulatorPickerSheet(
                     game = game,
                     rememberedEmulator = emulatorChoices[game.id],
@@ -9517,7 +9581,7 @@ fun LauncherApp(
                     },
                     metadata = gameMetadata[game.id],
                     onFetchMetadata = { fetchMetadataFor(game, force = true) },
-                    onDismiss = { emulatorPickerGame = null },
+                    onDismiss = { overlayUi.emulatorPickerGame = null },
                     installedApps = installedApps,
                     onOpenDownloads = {
                         downloadsConsole = game.system
@@ -11897,7 +11961,7 @@ private fun HomeDetailAndPlaylistSheets(
 }
 
 /** What a Y context menu was opened over (v0.2.3, bug 48). */
-private sealed interface XMenuTarget {
+internal sealed interface XMenuTarget {
     data class Game(val game: GameEntry) : XMenuTarget
     data class App(val packageName: String) : XMenuTarget
 }

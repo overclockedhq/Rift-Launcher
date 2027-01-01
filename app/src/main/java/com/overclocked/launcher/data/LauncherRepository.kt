@@ -155,6 +155,10 @@ class LauncherRepository(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** Wrong-typed or unreadable prefs must not crash launcher startup. */
+    private fun <T> Preferences.safeGet(key: Preferences.Key<T>): T? =
+        runCatching { this[key] }.getOrNull()
+
     private val homeStyleKey = stringPreferencesKey("home_style")
     private val pinnedItemsKey = stringPreferencesKey("pinned_items_json")
     private val homeWidgetsKey = stringPreferencesKey("home_widgets_json")
@@ -1081,7 +1085,7 @@ class LauncherRepository(private val context: Context) {
      * screen immediately.
      */
     val lockScreenEnabled: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
-        prefs[lockScreenEnabledKey] ?: false
+        prefs.safeGet(lockScreenEnabledKey) ?: false
     }
 
     suspend fun setLockScreenEnabled(enabled: Boolean) {
@@ -1111,7 +1115,7 @@ class LauncherRepository(private val context: Context) {
 
     /** Widgets the user chose for the lock screen (v0.1.13): same model as home widgets, in display order. Empty = clock + date only. */
     val lockScreenWidgets: Flow<List<HomeWidget>> = context.launcherDataStore.data.map { prefs ->
-        decodeHomeWidgets(prefs[lockScreenWidgetsKey]).sortedBy { it.position }
+        decodeHomeWidgets(prefs.safeGet(lockScreenWidgetsKey)).sortedBy { it.position }
     }
 
     suspend fun setLockScreenWidgets(items: List<HomeWidget>) {
@@ -1121,7 +1125,7 @@ class LauncherRepository(private val context: Context) {
 
     /** Hide notification titles, Nexus details, and personal widgets while locked. */
     val lockScreenPrivacy: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
-        prefs[lockScreenPrivacyKey] ?: false
+        prefs.safeGet(lockScreenPrivacyKey) ?: false
     }
 
     suspend fun setLockScreenPrivacy(enabled: Boolean) {
@@ -1881,7 +1885,7 @@ class LauncherRepository(private val context: Context) {
      * with no history yet it simply says so instead of inventing data.
      */
     val batterySamples: Flow<List<BatterySample>> = context.launcherDataStore.data.map { prefs ->
-        prefs[batterySamplesKey]?.let {
+        prefs.safeGet(batterySamplesKey)?.let {
             runCatching { json.decodeFromString<List<BatterySample>>(it) }.getOrNull()
         } ?: emptyList()
     }
@@ -1899,14 +1903,14 @@ class LauncherRepository(private val context: Context) {
 
     /** Finished game sessions from the last 24 hours, for the battery chart. */
     val finishedPlaySessions: Flow<List<FinishedPlaySession>> = context.launcherDataStore.data.map { prefs ->
-        prefs[finishedSessionsKey]?.let {
+        prefs.safeGet(finishedSessionsKey)?.let {
             runCatching { json.decodeFromString<List<FinishedPlaySession>>(it) }.getOrNull()
         } ?: emptyList()
     }
 
     /** Preferred All Games library view: "grid" or "list". */
     val allGamesLibraryView: Flow<String> = context.launcherDataStore.data.map { prefs ->
-        prefs[allGamesLibraryViewKey] ?: "grid"
+        prefs.safeGet(allGamesLibraryViewKey) ?: "grid"
     }
 
     suspend fun setAllGamesLibraryView(view: String) {
