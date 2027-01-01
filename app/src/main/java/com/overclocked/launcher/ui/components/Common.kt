@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -360,6 +361,10 @@ fun StatusBarContent(
     val dndOn = status.dnd
     val accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current
     val radio by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
+    // Chris Jan 1: while the Radio panel is open the status
+    // indicators (clock/Wi-Fi/Bluetooth/DND/battery) hide;
+    // only the equalizer segment stays. Restored on close.
+    val radioPanelOpen by com.overclocked.launcher.data.RiftRadio.sheetOpen.collectAsState()
     val gap = if (controlCenter) WhisperCc.clusterGap else WhisperHome.clusterGap
     val icon = if (controlCenter) WhisperCc.icon else WhisperHome.icon
     val ink = WhisperInk
@@ -377,7 +382,7 @@ fun StatusBarContent(
                 // equalizer icon is active — accent icon, 18% accent
                 // background, 3px accent underline, .94 press scale,
                 // 160-180ms transitions. Tapping toggles the panel.
-                val panelOpen by com.overclocked.launcher.data.RiftRadio.sheetOpen.collectAsState()
+                val panelOpen = radioPanelOpen
                 val reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
                 val bgAlpha by androidx.compose.animation.core.animateFloatAsState(
                     targetValue = if (panelOpen) 0.18f else 0f,
@@ -402,6 +407,10 @@ fun StatusBarContent(
                 )
                 Box(
                     modifier = Modifier
+                        // Intrinsic width: the fillMaxWidth underline
+                        // otherwise stretches this box across the
+                        // whole status row (accent band + red line).
+                        .width(IntrinsicSize.Max)
                         .background(accent.copy(alpha = bgAlpha))
                         .pointerInput(Unit) {
                             detectTapGestures(
@@ -432,6 +441,7 @@ fun StatusBarContent(
                 }
             }
         }
+        if (!radioPanelOpen) {
         MinuteClockText(
             use24Hour = use24Hour,
             sizeSp = if (controlCenter) WhisperCc.clockSp else WhisperHome.clockSp,
@@ -469,6 +479,7 @@ fun StatusBarContent(
                     batteryPaint?.percent ?: ink,
                 ),
             )
+        }
         }
     }
 }

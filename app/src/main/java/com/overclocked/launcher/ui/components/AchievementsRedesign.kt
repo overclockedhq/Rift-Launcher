@@ -142,42 +142,42 @@ internal fun AchievementsRedesign(
             val overviewHeader: @Composable () -> Unit = {
             Column {
             Spacer(Modifier.height(canvasPx(16f)))
-            Row(Modifier.fillMaxWidth().height(canvasPx(140f)), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(canvasPx(156f)), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.width(canvasPx(530f)), verticalAlignment = Alignment.CenterVertically) {
-                    ProgressRing(if (total == 0) 0 else unlocked * 100 / total, sizePx = 106f)
+                    ProgressRing(if (total == 0) 0 else unlocked * 100 / total, sizePx = 136f)
                     Spacer(Modifier.width(canvasPx(18f)))
                     Column {
-                        Text("LIBRARY PROGRESS", style = redesignMono(15f, 700, RedesignMuted))
+                        Text("LIBRARY PROGRESS", style = redesignMono(19f, 700, RedesignMuted))
                         Row(verticalAlignment = Alignment.Bottom) {
-                            Text("$unlocked", style = redesignTitle(52f, 600))
-                            Text(" / $total", style = redesignTitle(28f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
+                            Text("$unlocked", style = redesignTitle(72f, 600))
+                            Text(" / $total", style = redesignTitle(42f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
                         }
-                        Text("achievements unlocked", style = redesignBody(18f, 500, RedesignMuted))
+                        Text("achievements unlocked", style = redesignBody(24f, 500, RedesignMuted))
                     }
                 }
-                Box(Modifier.width(canvasPx(1f)).height(canvasPx(92f)).background(RedesignLine))
+                Box(Modifier.width(canvasPx(1f)).height(canvasPx(140f)).background(RedesignLine))
                 Column(Modifier.width(canvasPx(420f)).padding(start = canvasPx(28f))) {
                     Row(verticalAlignment = Alignment.Bottom) {
-                        Text("$earnedPts", style = redesignTitle(52f, 600))
-                        Text(" / $allPts", style = redesignTitle(28f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
+                        Text("$earnedPts", style = redesignTitle(72f, 600))
+                        Text(" / $allPts", style = redesignTitle(42f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
                     }
-                    Text("RetroAchievements points", style = redesignBody(18f, 500, RedesignMuted))
+                    Text("RetroAchievements points", style = redesignBody(24f, 500, RedesignMuted))
                 }
-                Box(Modifier.width(canvasPx(1f)).height(canvasPx(92f)).background(RedesignLine))
+                Box(Modifier.width(canvasPx(1f)).height(canvasPx(140f)).background(RedesignLine))
                 Column(Modifier.width(canvasPx(260f)).padding(start = canvasPx(28f))) {
-                    Text("$mastered", style = redesignTitle(52f, 600))
-                    Text("Games mastered", style = redesignBody(18f, 500, RedesignMuted))
+                    Text("$mastered", style = redesignTitle(72f, 600))
+                    Text("Games mastered", style = redesignBody(24f, 500, RedesignMuted))
                 }
-                Box(Modifier.width(canvasPx(1f)).height(canvasPx(92f)).background(RedesignLine))
+                Box(Modifier.width(canvasPx(1f)).height(canvasPx(140f)).background(RedesignLine))
                 Column(Modifier.width(canvasPx(260f)).padding(start = canvasPx(28f))) {
-                    Text("${ok.size}", style = redesignTitle(52f, 600))
-                    Text("Games tracked", style = redesignBody(18f, 500, RedesignMuted))
+                    Text("${ok.size}", style = redesignTitle(72f, 600))
+                    Text("Games tracked", style = redesignBody(24f, 500, RedesignMuted))
                 }
                 Spacer(Modifier.weight(1f))
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
                         if (refreshing) "Refreshing" else "Refresh",
-                        style = redesignTitle(18f, 600, accent),
+                        style = redesignTitle(21f, 600, accent),
                         modifier = Modifier.clickable {
                             if (refreshing || username == null) return@clickable
                             refreshing = true
@@ -194,17 +194,17 @@ internal fun AchievementsRedesign(
                             }
                         },
                     )
-                    Text(if (refreshing) "Syncing RetroAchievements" else "RetroAchievements synced", style = redesignBody(16f, 500, RedesignMuted))
+                    Text(if (refreshing) "Syncing RetroAchievements" else "RetroAchievements synced", style = redesignBody(19f, 500, RedesignMuted))
                 }
             }
             RedesignHairline()
             Spacer(Modifier.height(canvasPx(8f)))
-            Row(Modifier.fillMaxWidth().height(canvasPx(52f)), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                RedesignUnderlineTabs(AchSortMode.entries.map { it.label }, sort.ordinal, { sort = AchSortMode.entries[it] }, fontPx = 16f, gapPx = 16f)
+            Row(Modifier.fillMaxWidth().height(canvasPx(56f)), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                RedesignUnderlineTabs(AchSortMode.entries.map { it.label }, sort.ordinal, { sort = AchSortMode.entries[it] }, fontPx = 19f, gapPx = 20f)
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text("Rift points", style = redesignBody(16f, 500, RedesignMuted))
+                    Text("Rift points", style = redesignBody(19f, 500, RedesignMuted))
                     Spacer(Modifier.width(canvasPx(10f)))
-                    Text("%,d".format(milestonePoints + raPoints), style = redesignTitle(22f, 600))
+                    Text("%,d".format(milestonePoints + raPoints), style = redesignTitle(26f, 600))
                 }
             }
             RedesignHairline()
@@ -242,9 +242,9 @@ internal fun AchievementsRedesign(
                 Column(Modifier.weight(1f)) {
                     overviewHeader()
                     if (username == null) {
-                        Text("Sign in to RetroAchievements in Settings, Accounts.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
+                        Text("Sign in to RetroAchievements in Settings, Accounts.", style = redesignBody(24f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
                     } else {
-                        Text("No RetroAchievements games in this library.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
+                        Text("No RetroAchievements games in this library.", style = redesignBody(24f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
                     }
                 }
             }

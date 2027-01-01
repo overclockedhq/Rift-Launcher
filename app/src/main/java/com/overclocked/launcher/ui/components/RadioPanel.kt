@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -158,19 +159,30 @@ fun RadioPanelHost() {
     val open by RiftRadio.sheetOpen.collectAsState()
     val reduced = LocalReduceEffects.current
     var composed by remember { mutableStateOf(false) }
-    LaunchedEffect(open) { if (open) composed = true }
+    // Slide state starts hidden (-1) and is driven explicitly:
+    // animateFloatAsState initialised at the target on first
+    // composition, so the first open popped in fully-formed and
+    // only the content entrance moved. Close keeps its exact
+    // 240ms EaseClose; open is 360ms EaseOpen, no overshoot.
+    val slideAnim = remember { Animatable(-1f) }
+    LaunchedEffect(open) {
+        if (open) {
+            composed = true
+            slideAnim.snapTo(-1f)
+            slideAnim.animateTo(
+                0f,
+                tween(durationMillis = if (reduced) 0 else 360, easing = EaseOpen),
+            )
+        } else if (composed) {
+            slideAnim.animateTo(
+                -1f,
+                tween(durationMillis = if (reduced) 0 else 240, easing = EaseClose),
+            )
+            composed = false
+        }
+    }
     if (!composed) return
-
-    // Panel slide: 360ms EaseOpen in, 240ms EaseClose out.
-    val slide by animateFloatAsState(
-        targetValue = if (open) 0f else -1f,
-        animationSpec = tween(
-            durationMillis = if (reduced) 0 else if (open) 360 else 240,
-            easing = if (open) EaseOpen else EaseClose,
-        ),
-        label = "radioPanelSlide",
-        finishedListener = { if (!open) composed = false },
-    )
+    val slide = slideAnim.value
     // Scrim: 300ms in / 240ms out, below the status bar.
     val scrimAlpha by animateFloatAsState(
         targetValue = if (open) 1f else 0f,
@@ -650,7 +662,7 @@ private fun PlayerColumn(
             targetState = track,
             animationSpec = tween(if (reduced) 0 else 290, easing = EaseDefault),
             label = "radioMeta",
-            modifier = Modifier.padding(top = canvasPx(25f)),
+            modifier = Modifier.fillMaxWidth().padding(top = canvasPx(25f), end = canvasPx(8f)),
         ) { shown ->
             Box(Modifier.fillMaxWidth().height(canvasPx(92f))) {
                 Column {
@@ -855,7 +867,7 @@ private fun SkipGlyph(forward: Boolean) {
     Canvas(Modifier.size(canvasPx(26f))) {
         val w = size.width
         val h = size.height
-        fun x(v: Float) = if (forward) w * v / 24f else w * (24f - v) / 24f
+        fun x(v: Float) = if (forward) w * (24f - v) / 24f else w * v / 24f
         // Bar + triangle, prototype paths.
         drawRect(PanelText, Offset(x(5f).coerceAtMost(x(7.5f)), h * 5 / 24f),
             androidx.compose.ui.geometry.Size(w * 2.5f / 24f, h * 14 / 24f))
@@ -971,6 +983,7 @@ private fun ToggleButton(
     )
     Box(
         Modifier
+            .width(IntrinsicSize.Max)
             .height(canvasPx(58f))
             .clip(RoundedCornerShape(canvasPx(3f)))
             .background(if (focused) accent.copy(alpha = 0.14f) else Color.Transparent)
