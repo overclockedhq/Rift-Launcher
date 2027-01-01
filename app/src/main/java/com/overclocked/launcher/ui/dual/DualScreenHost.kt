@@ -267,7 +267,7 @@ private class RiftBottomPresentation(
                         onPickDriverFolder = {},
                         onPickConfigFolder = {},
                         onOpenNexusSignIn = {},
-                        modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
+                        modifier = androidx.compose.ui.Modifier.fillMaxSize(),
                     )
                     }
                   }
