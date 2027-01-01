@@ -11,22 +11,91 @@ import kotlin.math.roundToInt
  * session, not just the time the widget happened to be on screen.
  * It resets when the process dies, which is exactly what the
  * widget's "Peak this session" label promises.
+ *
+ * Sally widget-detail redesign: a bounded ring of CPU, GPU, and
+ * battery samples is recorded alongside the peak so opening the
+ * Thermals panel does not start with an empty chart. Missing
+ * sensors stay null; older samples are downsampled for the
+ * session chart.
  */
 object ThermalsTracker {
     @Volatile
     var peakCpuTemp: Int? = null
         private set
 
-    /** Record one CPU temperature sample (null = sensor missing, ignored). */
+    data class Sample(
+        val epochMs: Long,
+        val cpu: Int?,
+        val gpu: Int?,
+        val battery: Int?,
+    )
+
+    private const val MAX_SAMPLES = 360
+    private val lock = Any()
+    private val samples = ArrayDeque<Sample>(MAX_SAMPLES)
+
+    /** Record one CPU temperature sample (null = sensor missing, ignored for the peak). */
     fun record(cpuTemp: Int?) {
-        if (cpuTemp == null) return
-        val current = peakCpuTemp
-        if (current == null || cpuTemp > current) peakCpuTemp = cpuTemp
+        recordSensors(cpuTemp, gpuTemp = null, batteryTemp = null, cpuOnly = true)
     }
 
-    /** Test hook: forget the recorded peak. */
+    /** Record CPU, GPU, and battery together from a live sample. */
+    fun recordSensors(cpuTemp: Int?, gpuTemp: Int?, batteryTemp: Int?) {
+        recordSensors(cpuTemp, gpuTemp, batteryTemp, cpuOnly = false)
+    }
+
+    private fun recordSensors(
+        cpuTemp: Int?,
+        gpuTemp: Int?,
+        batteryTemp: Int?,
+        cpuOnly: Boolean,
+    ) {
+        if (cpuTemp != null) {
+            val current = peakCpuTemp
+            if (current == null || cpuTemp > current) peakCpuTemp = cpuTemp
+        }
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            val last = samples.lastOrNull()
+            if (cpuOnly && last != null && now - last.epochMs < 400L) {
+                samples.removeLast()
+                samples.addLast(last.copy(cpu = cpuTemp ?: last.cpu, epochMs = now))
+            } else {
+                samples.addLast(
+                    Sample(
+                        epochMs = now,
+                        cpu = cpuTemp,
+                        gpu = if (cpuOnly) last?.gpu else gpuTemp,
+                        battery = if (cpuOnly) last?.battery else batteryTemp,
+                    )
+                )
+            }
+            while (samples.size > MAX_SAMPLES) samples.removeFirst()
+        }
+    }
+
+    fun history(): List<Sample> = synchronized(lock) { samples.toList() }
+
+    fun cpuHistory(): List<Int?> = history().map { it.cpu }
+    fun gpuHistory(): List<Int?> = history().map { it.gpu }
+    fun batteryHistory(): List<Int?> = history().map { it.battery }
+
+    /** Downsample older session data while keeping the latest points. */
+    fun downsample(values: List<Int?>, maxPoints: Int): List<Int?> {
+        if (values.size <= maxPoints) return values
+        val out = ArrayList<Int?>(maxPoints)
+        val last = values.lastIndex
+        for (i in 0 until maxPoints) {
+            val idx = if (i == maxPoints - 1) last else (i.toLong() * last / (maxPoints - 1)).toInt()
+            out += values[idx]
+        }
+        return out
+    }
+
+    /** Test hook: forget the recorded peak and history. */
     fun reset() {
         peakCpuTemp = null
+        synchronized(lock) { samples.clear() }
     }
 }
 

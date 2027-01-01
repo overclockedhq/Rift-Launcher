@@ -1311,16 +1311,9 @@ private fun CompactBatteryCard(percent: Int, modifier: Modifier = Modifier) {
  * real drop — no invented numbers. Charging returns null too.
  */
 fun estimateBatteryHoursLeft(samples: List<BatterySample>, currentLevel: Int): Double? {
-    if (samples.size < 2) return null
-    val oldest = samples.first()
-    val newest = samples.last()
-    val spanHours = (newest.epochMs - oldest.epochMs) / 3_600_000.0
-    if (spanHours < 0.5) return null
-    val dropped = oldest.level - newest.level
-    if (dropped <= 0) return null
-    val ratePerHour = dropped / spanHours
-    if (ratePerHour <= 0.0) return null
-    return currentLevel / ratePerHour
+    val rate = batteryDrainRatePerHour(samples) ?: return null
+    if (rate <= 0.0) return null
+    return currentLevel / rate
 }
 
 /**

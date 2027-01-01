@@ -1324,6 +1324,8 @@ fun LauncherApp(
     var downloadsConsole by remember { mutableStateOf<GameSystem?>(null) }
     val consoleDriveModes by repository.consoleDriveModes.collectAsState(initial = emptyMap())
     val batterySamples by repository.batterySamples.collectAsState(initial = emptyList())
+    val finishedPlaySessions by repository.finishedPlaySessions.collectAsState(initial = emptyList())
+    val allGamesLibraryView by repository.allGamesLibraryView.collectAsState(initial = "grid")
     // 0.5.6: Rift update state for the Updates home widget (the
     // same flow the Settings Updates section reads).
     val updateState by repository.updateState.collectAsState(initial = AppUpdate.UpdateState())
@@ -1565,6 +1567,9 @@ fun LauncherApp(
     var emulatorPickerGame by remember { mutableStateOf<GameEntry?>(null) }
     // Which stat detail popup is open, if any: "battery" / "storage" / "games".
     var statDetail by remember { mutableStateOf<String?>(null) }
+    var libraryNav by remember { mutableStateOf(com.overclocked.launcher.ui.components.LibraryNav()) }
+    var statDetailFromWidget by remember { mutableStateOf(false) }
+    var detailReturnId by remember { mutableStateOf<String?>(null) }
     // Quick-settings panel (v0.1.5, item 22): opened from the
     // quick-settings home widget or with the R2 trigger.
     var quickSettingsOpen by remember { mutableStateOf(false) }
@@ -8939,7 +8944,24 @@ fun LauncherApp(
                 milestoneStates = milestoneStates,
                 onDismissDetail = { detailWidgetId = null },
                 onOpenLibrary = { screen = Screen.LIBRARY },
-                onOpenStatDetail = { statDetail = it },
+                onOpenStatDetail = { key ->
+                    if (key == "games" || key == "battery") {
+                        statDetailFromWidget = detailWidgetId != null
+                        detailReturnId = detailWidgetId
+                    }
+                    statDetail = key
+                },
+                onOpenGamesLibrary = { nav ->
+                    libraryNav = nav.copy(fromDetail = true)
+                    statDetailFromWidget = detailWidgetId != null
+                    detailReturnId = detailWidgetId
+                    statDetail = "games"
+                },
+                gameArtwork = gameArtwork,
+                gameHeroArtwork = gameHeroArtwork,
+                wallpaperPath = homeBackground.customImageUri ?: homeBackground.gifUri,
+                gameSessions = finishedPlaySessions,
+                hideDetail = statDetail != null,
                 onCheckUpdates = { checkUpdatesFromWidget() },
                 onOpenAchievements = { openAchievementsFromWidget(null) },
                 onRequestMediaPermission = { requestMediaPermission() },
@@ -9337,11 +9359,27 @@ fun LauncherApp(
             // Stat detail popups (v0.1.4): tapping a home-screen stat
             // tile opens its detail sheet — battery, storage, or the
             // flat all-games list. Back closes the popup first.
-            BackHandler(enabled = statDetail != null) { statDetail = null }
+            BackHandler(enabled = statDetail != null) {
+                val restore = detailReturnId
+                statDetail = null
+                libraryNav = com.overclocked.launcher.ui.components.LibraryNav()
+                if (statDetailFromWidget && restore != null) {
+                    detailWidgetId = restore
+                }
+                statDetailFromWidget = false
+                detailReturnId = null
+            }
             when (statDetail) {
                 "battery" -> BatteryDetailSheet(
                     samples = batterySamples,
-                    onClose = { statDetail = null },
+                    sessions = finishedPlaySessions,
+                    onClose = {
+                        val restore = detailReturnId
+                        statDetail = null
+                        if (statDetailFromWidget && restore != null) detailWidgetId = restore
+                        statDetailFromWidget = false
+                        detailReturnId = null
+                    },
                     onOpenBatterySettings = {
                         openSystemSettings(
                             // There is no ACTION_BATTERY_SETTINGS in the
@@ -9371,7 +9409,27 @@ fun LauncherApp(
                     games = visibleGames,
                     playtime = playtime,
                     emulatorLabelFor = ::emulatorForGame,
-                    onClose = { statDetail = null },
+                    initialNav = libraryNav,
+                    initialView = if (allGamesLibraryView == "list") {
+                        com.overclocked.launcher.ui.components.LibraryViewMode.LIST
+                    } else {
+                        com.overclocked.launcher.ui.components.LibraryViewMode.GRID
+                    },
+                    onViewChanged = { mode ->
+                        scope.launch {
+                            repository.setAllGamesLibraryView(
+                                if (mode == com.overclocked.launcher.ui.components.LibraryViewMode.LIST) "list" else "grid"
+                            )
+                        }
+                    },
+                    onClose = {
+                        val restore = detailReturnId
+                        statDetail = null
+                        libraryNav = com.overclocked.launcher.ui.components.LibraryNav()
+                        if (statDetailFromWidget && restore != null) detailWidgetId = restore
+                        statDetailFromWidget = false
+                        detailReturnId = null
+                    },
                     onLaunchGame = ::launchGame,
                     onChangeEmulator = { game -> emulatorPickerGame = game },
                     onPinGame = ::addGameWidget,
@@ -11706,11 +11764,17 @@ private fun HomeDetailAndPlaylistSheets(
     playlists: List<Playlist>,
     onPickPlaylist: (Playlist) -> Unit,
     onCreatePlaylist: (String) -> Unit,
-    onDismissPlaylist: () -> Unit
+    onDismissPlaylist: () -> Unit,
+    gameArtwork: Map<String, String> = emptyMap(),
+    gameHeroArtwork: Map<String, String> = emptyMap(),
+    wallpaperPath: String? = null,
+    gameSessions: List<com.overclocked.launcher.data.FinishedPlaySession> = emptyList(),
+    onOpenGamesLibrary: (com.overclocked.launcher.ui.components.LibraryNav) -> Unit = { onOpenStatDetail("games") },
+    hideDetail: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    detailWidgetId?.let { detailId ->
+    detailWidgetId?.takeIf { !hideDetail }?.let { detailId ->
         homeWidgets.firstOrNull { it.id == detailId }?.let { widget ->
             com.overclocked.launcher.ui.components.HomeWidgetDetailSheet(
                 widget = widget,
@@ -11720,8 +11784,15 @@ private fun HomeDetailAndPlaylistSheets(
                 batterySamples = batterySamples,
                 updateState = updateState,
                 milestoneStates = milestoneStates,
+                gameArtwork = gameArtwork,
+                gameHeroArtwork = gameHeroArtwork,
+                wallpaperPath = wallpaperPath,
+                gameSessions = gameSessions,
+                onOpenGamesLibrary = onOpenGamesLibrary,
                 onOpenFullView = {
-                    onDismissDetail()
+                    if (widget.type != HomeWidgetType.STAT || widget.target != "games") {
+                        if (widget.type != HomeWidgetType.BATTERY_FORECAST) onDismissDetail()
+                    }
                     when (widget.type) {
                         HomeWidgetType.PLAYTIME,
                         HomeWidgetType.TODAY_SESSION -> onOpenLibrary()
@@ -11796,7 +11867,7 @@ private fun HomeDetailAndPlaylistSheets(
                     }
                 },
                 onWidgetOptions = { onWidgetOptions(widget) },
-                onDismiss = onDismissDetail
+                onDismiss = onDismissDetail,
             )
         }
     }
