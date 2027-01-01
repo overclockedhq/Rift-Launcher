@@ -48,6 +48,8 @@ object CompatReports {
         val driver: String,
         val driverChoices: List<String>,
         val settings: Map<String, String>,
+        /** pulled_per_game | pulled_global | unknown */
+        val settingsSource: String = "unknown",
         val needsFolder: String?,
         val fpsAvg: Double?,
         val fpsPeak: Double?,
@@ -142,9 +144,10 @@ object CompatReports {
         manualFps: Double?,
         notes: String,
         settingsOverride: Map<String, String>? = null,
+        settingsSource: String? = null,
     ) {
         val epoch = promptEpoch
-        scope.launch { submit(context, prepared, rating, driver, manualFps, notes, epoch, settingsOverride) }
+        scope.launch { submit(context, prepared, rating, driver, manualFps, notes, epoch, settingsOverride, settingsSource) }
     }
 
     fun backToReport(prepared: Prepared, rating: String?, notes: String, driver: String) {
@@ -167,9 +170,10 @@ object CompatReports {
         notes: String = "",
         epoch: Int = promptEpoch,
         settingsOverride: Map<String, String>? = null,
+        settingsSource: String? = null,
     ) {
         val cleanNotes = CompatReportNotes.forPayload(notes)
-        val body = payload(prepared, rating, driver, manualFps, cleanNotes, settingsOverride)
+        val body = payload(prepared, rating, driver, manualFps, cleanNotes, settingsOverride, settingsSource)
         CompatReportStore.setLastDriver(context, prepared.siteEmulator, driver)
         val result = post(context, body)
         when (result) {
@@ -212,7 +216,7 @@ object CompatReports {
     private suspend fun prepare(context: Context, draft: Draft): Prepared = withContext(Dispatchers.IO) {
         val snap = DeviceInfo.snapshot(context)
         val deviceAccess = deviceAccessEnabled
-        val read = EmulatorSettingsReader.read(context, draft.emulatorLabel, draft.packageName, draft.fileUri, deviceAccess)
+        val read = EmulatorSettingsReader.read(context, draft.emulatorLabel, draft.packageName, draft.fileUri, deviceAccess, draft.platform)
         val drivers = DriverLibrary.all(context)
         val hint = read.driverHint
         val last = CompatReportStore.lastDriver(context, read.siteEmulator)
@@ -241,6 +245,7 @@ object CompatReports {
             driver = driver,
             driverChoices = choices,
             settings = read.settings,
+            settingsSource = read.source,
             needsFolder = read.needsFolder,
             fpsAvg = draft.fps?.avg,
             fpsPeak = draft.fps?.peak,
@@ -250,11 +255,15 @@ object CompatReports {
 
     @Volatile var deviceAccessEnabled: Boolean = false
 
-    private fun payload(prepared: Prepared, rating: String, driver: String, manualFps: Double?, notes: String, settingsOverride: Map<String, String>? = null): JSONObject {
+    private fun payload(prepared: Prepared, rating: String, driver: String, manualFps: Double?, notes: String, settingsOverride: Map<String, String>? = null, settingsSource: String? = null): JSONObject {
         val settings = JSONObject()
         (settingsOverride ?: prepared.settings).entries.take(30).forEach { (k, v) ->
             if (k.matches(Regex("^[a-z_]{1,30}$"))) settings.put(k, v.take(200))
         }
+        // "Don't know settings": honest marker, no fake values.
+        // Rating + comment always send; driver stays separate.
+        val source = settingsSource ?: prepared.settingsSource
+        if (source == CompatSettingSchemas.UNKNOWN) settings.put("settings_known", "unknown")
         if (driver.isNotBlank() && !settings.has("gpu_driver") && prepared.siteEmulator != "RetroArch") {
             settings.put("gpu_driver", EmulatorSettingsParse.classifyDriver(driver).take(200))
         }
@@ -278,6 +287,7 @@ object CompatReports {
             .put("session_minutes", prepared.draft.sessionMinutes)
             .put("notes", notes)
             .put("settings", settings)
+            .put("settings_source", source)
     }
 
     private enum class PostResult { OK, QUEUED, AUTH, INVALID }

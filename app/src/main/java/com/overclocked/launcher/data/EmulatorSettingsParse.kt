@@ -66,7 +66,13 @@ object EmulatorSettingsParse {
             "OGL", "OPENGL" -> out["backend"] = "OpenGL"
             "SOFTWARE RENDERER", "NULL" -> out["backend"] = "Software"
         }
-        val ir = CompatIni.get(gfx, "Settings", "InternalResolution")
+        // P1 truthfulness: per-game GameSettings/<ID>.ini uses
+        // [Video_Settings]/[Video_Hacks]; it must win over the
+        // global GFX.ini IR/hacks, not just the backend.
+        val ir = per?.let {
+            CompatIni.get(it, "Video_Settings", "InternalResolution")
+                ?: CompatIni.get(it, "Settings", "InternalResolution")
+        } ?: CompatIni.get(gfx, "Settings", "InternalResolution")
             ?: CompatIni.get(gfx, "Video_Settings", "InternalResolution")
         ir?.toIntOrNull()?.let { v ->
             out["ir"] = when (v) {
@@ -75,17 +81,24 @@ object EmulatorSettingsParse {
                 else -> return@let
             }
         }
-        val shader = CompatIni.get(gfx, "Settings", "ShaderCompilationMode")?.toIntOrNull()
+        val shader = (per?.let {
+            CompatIni.get(it, "Video_Settings", "ShaderCompilationMode")
+                ?: CompatIni.get(it, "Settings", "ShaderCompilationMode")
+        } ?: CompatIni.get(gfx, "Settings", "ShaderCompilationMode"))?.toIntOrNull()
         when (shader) {
             0 -> out["shader_mode"] = "Specialized (default)"
             1 -> out["shader_mode"] = "Hybrid ubershaders"
             2 -> out["shader_mode"] = "Exclusive ubershaders"
             3 -> out["shader_mode"] = "Skip drawing"
         }
-        CompatIni.get(gfx, "Settings", "WaitForShadersBeforeStarting")?.let {
+        (per?.let { CompatIni.get(it, "Video_Settings", "WaitForShadersBeforeStarting") }
+            ?: CompatIni.get(gfx, "Settings", "WaitForShadersBeforeStarting"))?.let {
             out["compile_before"] = if (truthy(it)) "On" else "Off"
         }
-        val efb = CompatIni.get(gfx, "Hacks", "EFBAccessEnable")
+        val efb = per?.let {
+            CompatIni.get(it, "Video_Hacks", "EFBAccessEnable")
+                ?: CompatIni.get(it, "Hacks", "EFBAccessEnable")
+        } ?: CompatIni.get(gfx, "Hacks", "EFBAccessEnable")
             ?: CompatIni.get(gfx, "Video_Hacks", "EFBAccessEnable")
         efb?.let { out["skip_efb"] = if (truthy(it)) "Off" else "On" }
         val cpu = CompatIni.get(core, "Core", "Overclock")
@@ -240,12 +253,57 @@ object EmulatorSettingsParse {
         CompatIni.get(merged, "Storage", "mount_cache")?.let {
             out["mount_cache"] = if (truthy(it)) "true" else "false"
         }
+        // P1: parse actual values (was override key names only).
+        // Key spellings vary by build; search every section and
+        // omit anything unrecognized rather than inventing.
+        fun any(vararg keys: String): String? =
+            merged.values.firstNotNullOfOrNull { sec -> keys.firstNotNullOfOrNull { sec[it] } }
+        any("draw_resolution_scale", "draw_resolution_scale_x", "resolution_scale")
+            ?.toIntOrNull()?.takeIf { it in 1..3 }?.let { out["res_scale"] = "${it}x" }
+        any("internal_display_resolution", "display_resolution")?.let {
+            if (it.contains("x")) out["display_res"] = it.take(20)
+        }
+        any("framerate_limit", "frame_rate_limit", "fps_limit")?.let {
+            out["fps_cap"] = if (it == "0" || it.equals("unlimited", true)) "Unlimited" else it.take(10)
+        }
+        any("postprocess", "post_process", "postprocessing")?.let { out["postprocess"] = it.take(40) }
+        any("anisotropic_filtering", "anisotropic")?.let { out["anisotropic"] = it.take(20) }
+        any("async_shaders", "asynchronous_shaders")?.let {
+            out["async_shaders"] = if (truthy(it)) "On" else "Off"
+        }
+        any("force_max_gpu_clocks", "max_gpu_clocks", "force_maximum_gpu_clocks")?.let {
+            out["max_gpu_clock"] = if (truthy(it)) "On" else "Off"
+        }
+        any("vsync", "use_vsync")?.let { out["vsync"] = if (truthy(it)) "On" else "Off" }
         if (!perGameToml.isNullOrBlank()) {
             val keys = CompatIni.parseToml(perGameToml).flatMap { (sec, vals) ->
                 vals.keys.map { "[$sec] $it" }
             }
             if (keys.isNotEmpty()) out["pergame"] = keys.take(8).joinToString(", ").take(200)
         }
+        return Parsed(out, hint)
+    }
+
+    /** DuckStation settings.ini (+ gamesettings/<Serial>.ini).
+     *  P2, only called when the file was actually read. */
+    fun duckstation(ini: String, perGameIni: String?): Parsed {
+        val merged = CompatIni.overlay(CompatIni.parseIni(ini), perGameIni?.let { CompatIni.parseIni(it) })
+        val out = linkedMapOf<String, String>()
+        fun g(sec: String, key: String) = CompatIni.get(merged, sec, key)
+        when (g("GPU", "Renderer")?.lowercase()) {
+            "vulkan" -> out["backend"] = "Vulkan"
+            "opengl" -> out["backend"] = "OpenGL"
+            "software" -> out["backend"] = "Software"
+            "auto" -> out["backend"] = "Auto"
+        }
+        g("GPU", "ResolutionScale")?.toIntOrNull()?.takeIf { it in 1..16 }?.let { out["res"] = "${it}x" }
+        g("GPU", "PGXPEnable")?.let { out["pgxp"] = if (truthy(it)) "On" else "Off" }
+        g("GPU", "TextureFilter")?.let { out["tex_filter"] = it.take(40) }
+        g("Display", "WidescreenHack")?.let { out["widescreen"] = if (truthy(it)) "On" else "Off" }
+        g("CPU", "Overclock")?.let { out["cpu_clock"] = if (it.endsWith("%")) it else "$it%" }
+        g("GPU", "MSAA")?.let { out["msaa"] = if (it == "0" || it == "1") "Off" else "${it}x" }
+        val hint = CompatIni.fileName(g("GPU", "CustomDriver") ?: g("GPU", "DriverPath"))
+        if (!hint.isNullOrBlank()) out["gpu_driver"] = classifyDriver(hint)
         return Parsed(out, hint)
     }
 
