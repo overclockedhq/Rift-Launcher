@@ -33,6 +33,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1358,6 +1360,21 @@ internal fun ConsoleShelfDetail(
         widthAnim.animateTo(0.225f, tween(600, easing = ShelfShiftEasing))
     }
     val firstChipFocus = remember { FocusRequester() }
+    // Jan 1 crash hunt (Chris: touch in console options, then
+    // analog stick -> intermittent crash): the profile row is
+    // a LazyColumn item, so touch-scrolling the options list
+    // disposes it and detaches firstChipFocus. Touch also
+    // clears Compose focus, so the next stick press runs
+    // focus search / the enter lambdas below, which handed
+    // back the detached requester — requestFocus on an
+    // unattached FocusRequester throws IllegalStateException.
+    // Track attachment, never return a detached requester
+    // from enter, and recover by scrolling the row back into
+    // composition before requesting it.
+    var firstChipAttached by remember { mutableStateOf(false) }
+    val firstChipAttachedState = rememberUpdatedState(firstChipAttached)
+    val optionsListState = rememberLazyListState()
+    val optionsScope = rememberCoroutineScope()
     var optionsHasFocus by remember { mutableStateOf(false) }
     var landingEmptyHasFocus by remember { mutableStateOf(false) }
     val optionsHasFocusState = rememberUpdatedState(optionsHasFocus)
@@ -1453,7 +1470,7 @@ internal fun ConsoleShelfDetail(
                 enter = {
                     when {
                         suspendedState.value -> FocusRequester.Cancel
-                        stateSnapshot.value == ConsoleShelfState.OPTIONS -> firstChipFocus
+                        stateSnapshot.value == ConsoleShelfState.OPTIONS && firstChipAttachedState.value -> firstChipFocus
                         else -> FocusRequester.Default
                     }
                 }
@@ -1487,7 +1504,31 @@ internal fun ConsoleShelfDetail(
                         e.key == Key.DirectionDown || e.key == Key.DirectionUp ||
                             e.key == Key.DirectionLeft || e.key == Key.DirectionRight
                         ) -> {
-                        runCatching { firstChipFocus.requestFocus() }
+                        if (firstChipAttachedState.value) {
+                            runCatching { firstChipFocus.requestFocus() }
+                                .onFailure { libFocusLog("options stick recovery request failed: ${it.message}") }
+                        } else {
+                            // Touch scrolled the profile row out
+                            // of composition (or touch cleared
+                            // focus): bring it back, then claim.
+                            libFocusLog("options stick recovery: first chip detached, scrolling profile row back")
+                            optionsScope.launch {
+                                runCatching { optionsListState.scrollToItem(2) }
+                                repeat(10) {
+                                    if (optionsHasFocusState.value) return@launch
+                                    if (firstChipAttachedState.value) {
+                                        runCatching { firstChipFocus.requestFocus() }
+                                    }
+                                    kotlinx.coroutines.delay(60)
+                                }
+                                if (!optionsHasFocusState.value) {
+                                    android.util.Log.w(
+                                        "RiftConsoleOptions",
+                                        "stick recovery did not land focus in console options (system=${system.name})"
+                                    )
+                                }
+                            }
+                        }
                         true
                     }
                     else -> false
@@ -1525,7 +1566,7 @@ internal fun ConsoleShelfDetail(
                     .focusProperties {
                         exit = { FocusRequester.Cancel }
                         enter = {
-                            if (stateSnapshot.value == ConsoleShelfState.OPTIONS) firstChipFocus
+                            if (stateSnapshot.value == ConsoleShelfState.OPTIONS && firstChipAttachedState.value) firstChipFocus
                             else FocusRequester.Default
                         }
                     }
@@ -1783,6 +1824,7 @@ internal fun ConsoleShelfDetail(
                     }
                     ConsoleShelfState.OPTIONS -> {
                         LazyColumn(
+                            state = optionsListState,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
@@ -1803,6 +1845,10 @@ internal fun ConsoleShelfDetail(
                                 Text("DEFAULTS", style = mono(uSp * 1.05f, 700, OverclockedColors.TextMuted, 0.2f))
                             }
                             item(key = "options-profile") {
+                                DisposableEffect(Unit) {
+                                    firstChipAttached = true
+                                    onDispose { firstChipAttached = false }
+                                }
                                 ConsoleUnderlineChoice(
                                     label = "Performance profile",
                                     description = "CPU / GPU profile",
@@ -1886,7 +1932,7 @@ internal fun ConsoleShelfDetail(
                                     add(ShelfManageData(CcIcons.Trash, "Remove artwork", null, true, onRemoveArtwork))
                                 }
                             }
-                            items(manageItems.chunked(2), key = { row -> row.first().label }) { row ->
+                            itemsIndexed(manageItems.chunked(2), key = { index, row -> "$index-${row.first().label}" }) { _, row ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(unit * 0.7f)) {
                                     ShelfManageRow(row[0], Modifier.weight(1f), unit)
                                     if (row.size > 1) ShelfManageRow(row[1], Modifier.weight(1f), unit)
