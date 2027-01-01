@@ -818,11 +818,12 @@ fun BatteryFullView(
     previewSettled: Boolean = false,
     previewModel: BatteryUiModel? = null,
     previewElapsedMs: Long? = null,
+    previewExit: Float? = null,
 ) {
     val inspection = LocalInspectionMode.current
     val settled = previewSettled || inspection
     val body: @Composable () -> Unit = {
-        BatteryFullBody(samples, sessions, onClose, onOpenBatterySettings, onOpenBatterySaverSettings, settled, previewModel, previewElapsedMs)
+        BatteryFullBody(samples, sessions, onClose, onOpenBatterySettings, onOpenBatterySaverSettings, settled, previewModel, previewElapsedMs, previewExit)
     }
     if (settled) body() else Dialog(
         onDismissRequest = onClose,
@@ -841,22 +842,36 @@ private fun BatteryFullBody(
     settled: Boolean,
     previewModel: BatteryUiModel?,
     previewElapsedMs: Long? = null,
+    previewExit: Float? = null,
 ) {
     val live = rememberBatteryUiModel(samples, sessions, active = previewModel == null)
     val model = previewModel ?: live
     val accent = LocalAccentColor.current
     val reduce = widgetReduceMotion(settled)
-    val enter = remember { Animatable(if (reduce) 1f else 0f) }
+    val enter = remember { Animatable(if (reduce && previewExit == null) 1f else 0f) }
+    val leave = remember { Animatable(previewExit ?: 1f) }
+    var leaving by remember { mutableStateOf(previewExit != null) }
     val enterShift = canvasPxValue(36f)
+    val exitShift = canvasPxValue(28f)
     val root = remember { FocusRequester() }
     var focused by remember { mutableStateOf("chart") }
     var cursor by remember { mutableIntStateOf(-1) }
     val req = remember {
         listOf("close", "level", "forecast", "power", "drain", "charge", "chart", "saver", "settings").associateWith { FocusRequester() }
     }
+    fun requestClose() {
+        if (leaving) return
+        leaving = true
+    }
     LaunchedEffect(Unit) {
-        if (!reduce) enter.animateTo(1f, tween(360, easing = WidgetEase))
+        if (previewExit == null && !reduce) enter.animateTo(1f, tween(360, easing = WidgetEase))
+        else if (previewExit == null) enter.snapTo(1f)
         runCatching { req["chart"]?.requestFocus() }
+    }
+    LaunchedEffect(leaving) {
+        if (!leaving || previewExit != null) return@LaunchedEffect
+        leave.animateTo(0f, tween(if (reduce) 100 else 220, easing = WidgetEase))
+        onClose()
     }
     val nav = mapOf(
         "close" to mapOf(Key.DirectionDown to "power", Key.DirectionLeft to "forecast"),
@@ -874,8 +889,13 @@ private fun BatteryFullBody(
             .fillMaxSize()
             .background(WidgetBg)
             .graphicsLayer {
-                alpha = enter.value
-                translationX = if (reduce) 0f else (1f - enter.value) * enterShift
+                val shown = if (leaving) leave.value else enter.value
+                alpha = shown
+                translationX = when {
+                    reduce -> 0f
+                    leaving -> (1f - leave.value) * exitShift
+                    else -> (1f - enter.value) * enterShift
+                }
             }
             .focusRequester(root)
             .focusProperties { exit = { FocusRequester.Cancel } }
@@ -883,10 +903,10 @@ private fun BatteryFullBody(
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
-                    Key.ButtonB, Key.Back, Key.Escape -> { onClose(); true }
+                    Key.ButtonB, Key.Back, Key.Escape -> { requestClose(); true }
                     Key.DirectionCenter, Key.Enter, Key.ButtonA -> {
                         when (focused) {
-                            "close" -> onClose()
+                            "close" -> requestClose()
                             "saver" -> onOpenBatterySaverSettings()
                             "settings" -> onOpenBatterySettings()
                         }

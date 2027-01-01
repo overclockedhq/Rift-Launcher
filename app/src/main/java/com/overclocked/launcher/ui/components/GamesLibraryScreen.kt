@@ -84,6 +84,9 @@ fun GamesLibraryScreen(
     previewSettled: Boolean = false,
     previewMorph: Float? = null,
     previewMorphFromList: Boolean = false,
+    previewExit: Float? = null,
+    previewSortOpen: Boolean = false,
+    previewSortT: Float? = null,
 ) {
     val inspection = LocalInspectionMode.current
     val settled = previewSettled || inspection
@@ -91,7 +94,7 @@ fun GamesLibraryScreen(
         GamesLibraryBody(
             games, playtime, emulatorLabelFor, gameArtwork, gameHeroArtwork,
             initialNav, initialView, onViewChanged, onClose, onLaunchGame, onOpenOptions, settled,
-            previewMorph, previewMorphFromList,
+            previewMorph, previewMorphFromList, previewExit, previewSortOpen, previewSortT,
         )
     }
     if (settled) body() else Dialog(
@@ -117,6 +120,9 @@ private fun GamesLibraryBody(
     settled: Boolean,
     previewMorph: Float? = null,
     previewMorphFromList: Boolean = false,
+    previewExit: Float? = null,
+    previewSortOpen: Boolean = false,
+    previewSortT: Float? = null,
 ) {
     val accent = LocalAccentColor.current
     val reduce = widgetReduceMotion(settled)
@@ -127,13 +133,21 @@ private fun GamesLibraryBody(
     var selectedId by remember { mutableStateOf<String?>(null) }
     var zone by remember { mutableStateOf("games") }
     var control by remember { mutableIntStateOf(0) }
-    var sortOpen by remember { mutableStateOf(false) }
+    var sortOpen by remember { mutableStateOf(previewSortOpen) }
+    var sortMounted by remember { mutableStateOf(previewSortOpen) }
     var startIndex by remember { mutableIntStateOf(0) }
     val morph = remember { Animatable(previewMorph ?: 1f) }
     var morphFromList by remember { mutableStateOf(if (previewMorph != null) previewMorphFromList else initialView == LibraryViewMode.LIST) }
     val root = remember { FocusRequester() }
-    val enter = remember { Animatable(if (reduce) 1f else 0f) }
+    val enter = remember { Animatable(if ((reduce || previewMorph != null || previewSortT != null) && previewExit == null) 1f else 0f) }
+    val leave = remember { Animatable(previewExit ?: 1f) }
+    var leaving by remember { mutableStateOf(previewExit != null) }
+    val sortAnim = remember { Animatable(previewSortT ?: if (previewSortOpen) 1f else 0f) }
     var morphArmed by remember { mutableStateOf(false) }
+    fun requestClose() {
+        if (leaving) return
+        leaving = true
+    }
     LaunchedEffect(view) {
         if (!morphArmed) {
             morphArmed = true
@@ -146,13 +160,50 @@ private fun GamesLibraryBody(
         }
     }
     val enterShift = canvasPxValue(36f)
+    val exitShift = canvasPxValue(28f)
+    val sortShift = canvasPxValue(24f)
     val underlineH = canvasPxValue(3f)
     val rise20 = canvasPxValue(20f)
     val rise1 = canvasPxValue(1f)
     val bar3 = canvasPxValue(3f)
     LaunchedEffect(Unit) {
-        if (!reduce) enter.animateTo(1f, tween(360, easing = WidgetEase))
+        if (previewExit == null && !reduce) enter.animateTo(1f, tween(360, easing = WidgetEase))
+        else if (previewExit == null) enter.snapTo(1f)
         runCatching { root.requestFocus() }
+    }
+    LaunchedEffect(leaving) {
+        if (!leaving || previewExit != null) return@LaunchedEffect
+        if (reduce) {
+            leave.animateTo(0f, tween(100, easing = WidgetEase))
+        } else {
+            leave.animateTo(0f, tween(220, easing = WidgetEase))
+        }
+        onClose()
+    }
+    LaunchedEffect(sortOpen, reduce) {
+        if (previewSortT != null) {
+            sortMounted = true
+            sortAnim.snapTo(previewSortT)
+            return@LaunchedEffect
+        }
+        if (sortOpen) {
+            sortMounted = true
+            sortAnim.animateTo(1f, tween(if (reduce) 100 else 240, easing = WidgetEase))
+        } else if (sortMounted) {
+            sortAnim.animateTo(0f, tween(if (reduce) 100 else 240, easing = WidgetEase))
+            sortMounted = false
+        }
+    }
+    val morphText = run {
+        val t = morph.value
+        when {
+            previewMorph == null && t >= 0.999f -> 1f
+            previewMorph == null && reduce -> 1f
+            else -> {
+                val ms = t * 460f
+                if (ms <= 130f) 0f else WidgetEase.transform(((ms - 130f) / 300f).coerceIn(0f, 1f))
+            }
+        }
     }
 
     val systems = remember(games) {
@@ -256,7 +307,7 @@ private fun GamesLibraryBody(
                         3 -> played = PlayedFilter.ALL
                         4 -> played = PlayedFilter.PLAYED
                         5 -> played = PlayedFilter.UNPLAYED
-                        6 -> { played = PlayedFilter.ALL; system = null; sortOpen = false }
+                        6 -> { played = PlayedFilter.ALL; system = null }
                     }
                     return true
                 }
@@ -276,7 +327,7 @@ private fun GamesLibraryBody(
             }
             Key.ButtonB, Key.Back, Key.Escape -> {
                 if (zone != "games") { zone = "games"; return true }
-                onClose(); return true
+                requestClose(); return true
             }
             Key.DirectionCenter, Key.Enter, Key.ButtonA -> {
                 when (zone) {
@@ -388,8 +439,13 @@ private fun GamesLibraryBody(
             .fillMaxSize()
             .background(WidgetBg)
             .graphicsLayer {
-                alpha = enter.value
-                translationX = if (reduce) 0f else (1f - enter.value) * enterShift
+                val shown = if (leaving) leave.value else enter.value
+                alpha = shown
+                translationX = when {
+                    reduce -> 0f
+                    leaving -> (1f - leave.value) * exitShift
+                    else -> (1f - enter.value) * enterShift
+                }
             }
             .focusRequester(root)
             .focusProperties { exit = { FocusRequester.Cancel } }
@@ -527,6 +583,10 @@ private fun GamesLibraryBody(
                     val focused = game.id == selectedId && zone == "games"
                     val appear = remember(game.id, view, startIndex) { Animatable(if (reduce) 1f else 0f) }
                     LaunchedEffect(game.id, view) {
+                        if (morph.value < 0.999f) {
+                            appear.snapTo(1f)
+                            return@LaunchedEffect
+                        }
                         if (!reduce) {
                             delay(40L + j * 28L)
                             appear.animateTo(1f, tween(340, easing = WidgetEase))
@@ -571,11 +631,13 @@ private fun GamesLibraryBody(
                             modifier = Modifier
                                 .width(canvasPx(250f))
                                 .padding(top = canvasPx(8f))
+                                .graphicsLayer { alpha = morphText }
                                 .then(if (focused && !reduce) Modifier.basicMarquee() else Modifier),
                         )
                         Text(
                             game.system.label.uppercase(),
                             style = mono(canvasSp(12f), 500, if (focused) accent else WidgetMuted, 0.10f),
+                            modifier = Modifier.graphicsLayer { alpha = morphText },
                         )
                         if (focused) {
                             Box(Modifier.padding(top = canvasPx(4f)).width(canvasPx(80f)).height(canvasPx(3f)).background(accent))
@@ -583,7 +645,7 @@ private fun GamesLibraryBody(
                     }
                 }
             } else {
-                Row(Modifier.fillMaxWidth().height(canvasPx(34f)).padding(start = canvasPx(96f))) {
+                Row(Modifier.fillMaxWidth().height(canvasPx(34f)).padding(start = canvasPx(96f)).graphicsLayer { alpha = morphText }) {
                     Text("GAME", style = mono(canvasSp(12f), 500, WidgetMuted), modifier = Modifier.width(canvasPx(808f)))
                     Text("SYSTEM", style = mono(canvasSp(12f), 500, WidgetMuted), modifier = Modifier.width(canvasPx(220f)))
                     Text("PLAYTIME", style = mono(canvasSp(12f), 500, WidgetMuted), modifier = Modifier.width(canvasPx(150f)))
@@ -634,16 +696,16 @@ private fun GamesLibraryBody(
                         ) {
                             LibraryCover(game, gameArtwork[game.id] ?: gameHeroArtwork[game.id], compact = true)
                         }
-                        Column(Modifier.padding(start = canvasPx(27f)).width(canvasPx(790f))) {
+                        Column(Modifier.padding(start = canvasPx(27f)).width(canvasPx(790f)).graphicsLayer { alpha = morphText }) {
                             Text(displayGameTitle(game), style = sans(canvasSp(22f), 600, WidgetText), maxLines = 2, overflow = TextOverflow.Ellipsis)
                             originalFileName(game)?.let {
                                 Text(it, style = sans(canvasSp(13f), 400, WidgetMuted), maxLines = 1)
                             }
                         }
-                        Text(game.system.label, style = sans(canvasSp(18f), 500, Color(0xFFC4C1CE)), modifier = Modifier.width(canvasPx(220f)))
-                        Text(if (minutes > 0) formatPlaytime(minutes) else "—", style = sans(canvasSp(18f), 500, WidgetText), modifier = Modifier.width(canvasPx(150f)))
-                        Text(lastLabel, style = sans(canvasSp(18f), 500, WidgetMuted), modifier = Modifier.width(canvasPx(205f)))
-                        Text(if (minutes > 0) "Played" else "Unplayed", style = sans(canvasSp(17f), 500, if (minutes > 0) accent else WidgetMuted))
+                        Text(game.system.label, style = sans(canvasSp(18f), 500, Color(0xFFC4C1CE)), modifier = Modifier.width(canvasPx(220f)).graphicsLayer { alpha = morphText })
+                        Text(if (minutes > 0) formatPlaytime(minutes) else "—", style = sans(canvasSp(18f), 500, WidgetText), modifier = Modifier.width(canvasPx(150f)).graphicsLayer { alpha = morphText })
+                        Text(lastLabel, style = sans(canvasSp(18f), 500, WidgetMuted), modifier = Modifier.width(canvasPx(205f)).graphicsLayer { alpha = morphText })
+                        Text(if (minutes > 0) "Played" else "Unplayed", style = sans(canvasSp(17f), 500, if (minutes > 0) accent else WidgetMuted), modifier = Modifier.graphicsLayer { alpha = morphText })
                     }
                 }
             }
@@ -790,13 +852,23 @@ private fun GamesLibraryBody(
             )
         }
 
-        if (sortOpen) {
-            Box(Modifier.fillMaxSize().background(Color(0xBF0A090D)).clickable { sortOpen = false })
+        if (sortMounted) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = sortAnim.value }
+                    .background(Color(0xBF0A090D))
+                    .clickable { sortOpen = false },
+            )
             Column(
                 Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = canvasPx(170f), end = canvasPx(72f))
                     .width(canvasPx(660f))
+                    .graphicsLayer {
+                        alpha = sortAnim.value
+                        translationX = if (reduce) 0f else (1f - sortAnim.value) * sortShift
+                    }
                     .background(WidgetBg)
                     .padding(canvasPx(32f)),
             ) {
@@ -817,7 +889,7 @@ private fun GamesLibraryBody(
                     }
                 }
                 SortOpt("Reset filters", control == 6, false) {
-                    played = PlayedFilter.ALL; system = null; sortOpen = false
+                    played = PlayedFilter.ALL; system = null
                 }
             }
         }

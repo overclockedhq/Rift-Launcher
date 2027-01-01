@@ -335,38 +335,57 @@ private fun BoxScope.AllGamesLivePreview(
                 modifier = Modifier.align(Alignment.Center),
             )
         } else {
-            covers.forEachIndexed { i, game ->
-                val slot = slots.getOrNull(i) ?: return@forEachIndexed
-                val rise = remember(game.id, focusedId) { Animatable(if (reduce) 1f else 0f) }
-                val risePx = canvasPxValue(30f)
-                LaunchedEffect(game.id, focusedId) {
-                    if (!reduce) {
-                        delay(60L + i * 45L)
-                        rise.animateTo(1f, tween(380, easing = WidgetEase))
-                    }
+            var incomingId by remember { mutableStateOf(focusedId) }
+            var outgoingId by remember { mutableStateOf<String?>(null) }
+            var switched by remember { mutableStateOf(false) }
+            val cross = remember { Animatable(1f) }
+            LaunchedEffect(focusedId, reduce) {
+                if (focusedId == incomingId && !switched) return@LaunchedEffect
+                if (focusedId == incomingId) return@LaunchedEffect
+                switched = true
+                if (reduce) {
+                    incomingId = focusedId
+                    outgoingId = null
+                    cross.snapTo(1f)
+                    return@LaunchedEffect
                 }
-                Box(
-                    Modifier
-                        .offset(canvasPx(slot.x), canvasPx(slot.y))
-                        .size(canvasPx(slot.w), canvasPx(slot.h))
-                        .graphicsLayer {
-                            alpha = rise.value
-                            translationY = if (reduce) 0f else (1f - rise.value) * risePx
-                            rotationZ = slot.r
-                            val s = if (reduce) 1f else 0.94f + 0.06f * rise.value
-                            scaleX = s; scaleY = s
-                        }
-                        .clip(RoundedCornerShape(canvasPx(10f)))
-                ) {
-                    LibraryCover(game, gameArtwork[game.id] ?: gameHeroArtwork[game.id], compact = false)
-                }
+                outgoingId = incomingId
+                incomingId = focusedId
+                cross.snapTo(0f)
+                cross.animateTo(1f, tween(380, easing = WidgetEase))
+                outgoingId = null
             }
+            outgoingId?.let { previous ->
+                AllGamesCollageLayer(
+                    games, playtime, gameArtwork, gameHeroArtwork, previous, bySystem, reduce,
+                    riseOnEnter = false, layerAlpha = 1f - cross.value,
+                )
+            }
+            AllGamesCollageLayer(
+                games, playtime, gameArtwork, gameHeroArtwork, incomingId, bySystem, reduce,
+                riseOnEnter = !switched,
+                layerAlpha = if (outgoingId != null) cross.value else 1f,
+            )
+        }
+    }
+    val captionRise = remember { Animatable(if (reduce) 1f else 0f) }
+    val captionShift = canvasPxValue(8f)
+    LaunchedEffect(focusedId, reduce) {
+        if (reduce) {
+            captionRise.snapTo(1f)
+        } else {
+            captionRise.snapTo(0f)
+            captionRise.animateTo(1f, tween(260, easing = WidgetEase))
         }
     }
     Column(
         Modifier
             .align(Alignment.TopStart)
             .padding(start = canvasPx(52f), end = canvasPx(52f), top = canvasPx(800f))
+            .graphicsLayer {
+                alpha = 0.2f + 0.8f * captionRise.value
+                translationY = if (reduce) 0f else (1f - captionRise.value) * captionShift
+            }
     ) {
         Text(kicker, style = mono(canvasSp(13f), 500, accent, 0.12f))
         Spacer(Modifier.height(canvasPx(17f)))
@@ -391,6 +410,62 @@ private fun BoxScope.AllGamesLivePreview(
     ) {
         Text("Focus a system to preview its games", style = mono(canvasSp(13f), 500, Color(0xFFB9B6C2), 0.08f))
         Text("LIVE PREVIEW", style = mono(canvasSp(13f), 500, Color(0xFFB9B6C2), 0.12f))
+    }
+}
+
+@Composable
+private fun AllGamesCollageLayer(
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String>,
+    focusedId: String,
+    bySystem: List<Map.Entry<GameSystem, Int>>,
+    reduce: Boolean,
+    riseOnEnter: Boolean,
+    layerAlpha: Float,
+) {
+    val previewGames = when {
+        focusedId.startsWith("sys") -> {
+            val sys = bySystem.getOrNull(focusedId.removePrefix("sys").toIntOrNull() ?: 0)?.key
+            games.filter { it.system == sys }
+        }
+        focusedId == "played" -> games.filter { playedMinutes(it, playtime) > 0 }
+        focusedId == "unplayed" -> games.filter { playedMinutes(it, playtime) <= 0 }
+        else -> games
+    }
+    val picked = previewGames.take(5)
+    val covers = if (picked.size >= 5) listOf(picked[1], picked[2], picked[3], picked[4], picked[0]) else picked
+    val slots = collageSlots(covers.size)
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = layerAlpha }) {
+        covers.forEachIndexed { i, game ->
+            val slot = slots.getOrNull(i) ?: return@forEachIndexed
+            val rise = remember(game.id, focusedId, riseOnEnter) { Animatable(if (reduce || !riseOnEnter) 1f else 0f) }
+            val risePx = canvasPxValue(30f)
+            LaunchedEffect(game.id, focusedId, riseOnEnter) {
+                if (!reduce && riseOnEnter) {
+                    delay(60L + i * 45L)
+                    rise.animateTo(1f, tween(380, easing = WidgetEase))
+                } else {
+                    rise.snapTo(1f)
+                }
+            }
+            Box(
+                Modifier
+                    .offset(canvasPx(slot.x), canvasPx(slot.y))
+                    .size(canvasPx(slot.w), canvasPx(slot.h))
+                    .graphicsLayer {
+                        alpha = rise.value
+                        translationY = if (reduce || !riseOnEnter) 0f else (1f - rise.value) * risePx
+                        rotationZ = slot.r
+                        val s = if (reduce || !riseOnEnter) 1f else 0.94f + 0.06f * rise.value
+                        scaleX = s; scaleY = s
+                    }
+                    .clip(RoundedCornerShape(canvasPx(10f)))
+            ) {
+                LibraryCover(game, gameArtwork[game.id] ?: gameHeroArtwork[game.id], compact = false)
+            }
+        }
     }
 }
 
