@@ -84,11 +84,23 @@ fun KitJumpFace(
     onOptions: () -> Unit = {},
     onPlayFocused: (Boolean) -> Unit = {},
     onRecentFocused: (Int) -> Unit = {},
+    heroModifier: Modifier = Modifier,
+    heroOverlay: @Composable () -> Unit = {},
 ) {
     val step = kitStepFor("jump", cols, rows)
     Box(Modifier.fillMaxSize()) {
         KitArt(art, Modifier.fillMaxSize())
         KitScrim(horizontal = true)
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(
+                    if (step == 2 && recent.isNotEmpty()) {
+                        if (cols == 8) 0.62f else 0.70f
+                    } else 1f,
+                )
+                .then(heroModifier),
+        ) { heroOverlay() }
         if (step == 0) {
             Row(
                 Modifier.fillMaxSize().then(kitPad(cols, rows)),
@@ -434,41 +446,36 @@ fun KitBatteryFace(cols: Int, rows: Int, percent: Int, timeLeft: String, chargin
 }
 
 @Composable
-fun KitPickFace(cols: Int, rows: Int, title: String, platform: String, art: ImageBitmap?) {
+fun KitPickFace(
+    cols: Int,
+    rows: Int,
+    title: String,
+    platform: String,
+    art: ImageBitmap?,
+    logo: ImageBitmap? = null,
+) {
     val step = kitStepFor("pick", cols, rows)
-    if (step == 0) {
+    Box(Modifier.fillMaxSize()) {
         KitArt(art, Modifier.fillMaxSize())
-        return
-    }
-    Column(Modifier.fillMaxSize().then(kitPad(cols, rows))) {
-        KitHead("Pick for me", if (step == 2) "Weighted pick" else null)
-        Spacer(Modifier.height(canvasPx(16f)))
-        if (step == 1) {
-            KitArt(art, Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(canvasPx(6f))))
-            Spacer(Modifier.height(canvasPx(8f)))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = kitTitle(22f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(platform, style = kitSans(14f, 400, HomeKit.Muted), maxLines = 1)
-                }
-                Text("Reroll", style = kitSans(17f, 500, LocalAccentColor.current))
-            }
-        } else {
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(canvasPx(32f))) {
-                KitArt(art, Modifier.fillMaxWidth(0.34f).fillMaxHeight().clip(RoundedCornerShape(canvasPx(6f))))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                    KitLabel(platform)
-                    Spacer(Modifier.height(canvasPx(16f)))
-                    Text(title, style = kitTitle(52f), maxLines = 2)
-                    Spacer(Modifier.height(canvasPx(16f)))
-                    Text("Play something different", style = kitSans(18f, 400, HomeKit.Muted))
-                    Spacer(Modifier.height(canvasPx(16f)))
-                    Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(24f))) {
-                        KitTextAction("Play")
-                        Text("Reroll", style = kitSans(17f, 500, LocalAccentColor.current))
-                    }
-                }
-            }
+        if (logo != null) {
+            androidx.compose.foundation.Image(
+                bitmap = logo,
+                contentDescription = title,
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.62f).fillMaxHeight(0.42f),
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC121116))),
+            ),
+        )
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().then(kitPad(cols, rows)),
+        ) {
+            KitLabel("Pick for me")
+            Text(title, style = kitTitle(if (step == 2) 36f else 22f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(platform, style = kitSans(14f, 400, HomeKit.Muted), maxLines = 1)
         }
     }
 }

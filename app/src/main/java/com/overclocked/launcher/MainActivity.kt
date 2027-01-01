@@ -4830,7 +4830,7 @@ fun LauncherApp(
         }
         val home = bitmap.asImageBitmap()
         state.diveHome = home
-        val bounds = state.diveBounds
+        val bounds = state.diveRootBounds ?: state.diveBounds
         if (bounds != null) {
             val left = bounds.left.toInt().coerceIn(0, bitmap.width - 1)
             val top = bounds.top.toInt().coerceIn(0, bitmap.height - 1)
@@ -4850,13 +4850,13 @@ fun LauncherApp(
         )
         if (game != null) applyLaunchProfile(game)
         resumeUi.diveTargetKey = targetKey
-        // Tile bounds are root px; the camera layer and its
-        // sibling overlay work in layer-local px.
-        resumeUi.diveBounds = resumeUi.localBounds(
-            resumeUi.tileBounds[targetKey]
-                ?: resumeUi.tileBounds[session.targetKey]
-                ?: resumeUi.tileBounds["app:$pkg"],
-        )
+        // Hero bounds are root px. The dive overlay draws in its
+        // own origin, which can differ from the camera layer.
+        val heroRoot = resumeUi.tileBounds[targetKey]
+            ?: resumeUi.tileBounds[session.targetKey]
+            ?: resumeUi.tileBounds["app:$pkg"]
+        resumeUi.diveRootBounds = heroRoot
+        resumeUi.diveBounds = resumeUi.overlayBounds(heroRoot)
         resumeUi.diveFired = false
         resumeUi.diveSeed = targetKey
         resumeUi.diveCapturing = true
@@ -5015,12 +5015,13 @@ fun LauncherApp(
         val session = resumeUi.session ?: return false
         val pkg = session.packageName ?: return false
         if (resumeUi.diveActive) return false
-        val tappedKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
+        val rawKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
         val tappedPkg = when {
             game.id.startsWith("app:") -> game.id.removePrefix("app:")
             game.system == GameSystem.PC -> null
             else -> emulatorPackage(emulatorForGame(game))
         }
+        val tappedKey = ResumeLogic.resumeTapKey(session, rawKey, tappedPkg) ?: rawKey
         // Fix #3: the tap gate takes any positive evidence
         // (Tier 1 task bound, last-known ALIVE, or a Tier 2
         // ALIVE) instead of #113's fresh Tier 2 read alone,
@@ -5033,9 +5034,12 @@ fun LauncherApp(
         // tap attempts resume even when both tiers read
         // blind (the Dec 15 diagnostics state).
         val leaveEvidence = resumeUi.lastAliveTargetKey == session.targetKey
+        val cracksPainted = resumeUi.cracksPainted(tappedKey, tappedPkg) ||
+            resumeUi.cracksPainted(session.targetKey, pkg)
         val attempt = ResumeLogic.shouldAttemptResume(
             session, tappedKey, tier1Present, resumeUi.runningState, tier2,
             hasLeaveEvidence = leaveEvidence,
+            cracksPainted = cracksPainted,
         )
         ResumeDiagnostics.record(
             "tap",
@@ -5066,9 +5070,11 @@ fun LauncherApp(
             val tier2 = repository.runningStateFor(session)
             val tier1Present = enhancedEnabled && session.taskId >= 0
             val leaveEvidence = resumeUi.lastAliveTargetKey == session.targetKey
+            val appKey = ResumeLogic.resumeTapKey(session, "app:$packageName", packageName) ?: "app:$packageName"
             val attempt = ResumeLogic.shouldAttemptResume(
-                session, "app:$packageName", tier1Present, resumeUi.runningState, tier2,
+                session, appKey, tier1Present, resumeUi.runningState, tier2,
                 hasLeaveEvidence = leaveEvidence,
+                cracksPainted = resumeUi.cracksPainted(appKey, packageName),
             )
             ResumeDiagnostics.record(
                 "tap",
@@ -6076,7 +6082,11 @@ fun LauncherApp(
             // off-center (Chris's Dec 14 video). This outer Box
             // holds the scaled surface and, after it, the
             // overlay sibling in the same local coordinates.
-            Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { resumeUi.overlayOffset = it.positionInRoot() }
+            ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -6960,6 +6970,9 @@ fun LauncherApp(
                                     game, gameArtwork[game.id],
                                     gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT
                                 )
+                            },
+                            onSaveGameArtworkFit = { game, fit ->
+                                scope.launch { repository.setGameArtworkFit(game.id, fit) }
                             },
                             onChangeConsoleArtwork = ::pickConsoleArtwork,
                             onScrapeConsoleArtwork = ::scrapeConsole,

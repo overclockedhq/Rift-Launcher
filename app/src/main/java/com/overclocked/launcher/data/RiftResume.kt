@@ -690,20 +690,48 @@ object ResumeLogic {
         lastKnown: RunningState,
         tier2: RunningState,
         hasLeaveEvidence: Boolean,
+        cracksPainted: Boolean = false,
     ): Boolean {
         if (session == null || session.packageName == null) return false
         if (tappedKey == null || tappedKey != session.targetKey) return false
         if (tier1TaskPresent) return true
+        val deathConfirmed = lastKnown == RunningState.DEAD || tier2 == RunningState.DEAD
+        // Cracks mean this game is still the resume target. Attempt
+        // the dive unless death is confirmed, even when both liveness
+        // tiers are blind. Bring-forward verification still runs.
+        if (cracksPainted && !deathConfirmed) return true
         // A missing game class used to refuse the resume even while
         // cracks were painted. Jump Back In then cold-launched and
         // skipped the launch animation. Attempt the resume unless
         // death is confirmed; bring-forward verification still runs.
         if (session.gameActivityClass == null) {
-            return lastKnown != RunningState.DEAD && tier2 != RunningState.DEAD
+            return !deathConfirmed
         }
         if (lastKnown == RunningState.ALIVE || tier2 == RunningState.ALIVE) return true
-        return hasLeaveEvidence && lastKnown != RunningState.DEAD &&
-            tier2 != RunningState.DEAD
+        return hasLeaveEvidence && !deathConfirmed
+    }
+
+    /**
+     * Jump Back In and library taps must resume the stored session
+     * even when the tapped id and the session key use different
+     * prefixes for the same game or package.
+     */
+    fun resumeTapKey(
+        session: PlaySession?,
+        tappedKey: String?,
+        tappedPackage: String?,
+    ): String? {
+        if (session == null || tappedKey == null) return tappedKey
+        if (tappedKey == session.targetKey) return tappedKey
+        val sessionPkg = session.packageName
+        if (tappedPackage != null && tappedPackage == sessionPkg) {
+            val tappedBare = tappedKey.removePrefix("game:").removePrefix("app:")
+            val sessionBare = session.targetKey.removePrefix("game:").removePrefix("app:")
+            if (tappedBare == sessionBare || tappedKey == "app:$sessionPkg" || session.targetKey == "app:$sessionPkg") {
+                return session.targetKey
+            }
+        }
+        return tappedKey
     }
 
     // ---- fix #4: UNKNOWN paints, Tier 2 cross-check, seal gating ----

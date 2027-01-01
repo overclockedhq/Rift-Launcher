@@ -154,6 +154,7 @@ import kotlin.math.roundToInt
 import com.overclocked.launcher.ui.components.Kicker
 import com.overclocked.launcher.ui.components.gameMenuOptions
 import com.overclocked.launcher.ui.components.OptionsMenuSheet
+import com.overclocked.launcher.ui.components.ConsoleGameOptionsPanel
 import com.overclocked.launcher.ui.components.rememberArtworkBitmap
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.LocalRiftTheme
@@ -400,6 +401,7 @@ fun LibraryScreen(
     onBrowseGameArtwork: (GameEntry) -> Unit = {},
     // Per-tile artwork fit editor (v0.1.8, item 12b).
     onOpenGameArtworkFit: (GameEntry) -> Unit = {},
+    onSaveGameArtworkFit: (GameEntry, com.overclocked.launcher.data.ArtworkFit) -> Unit = { _, _ -> },
     onChangeConsoleArtwork: (GameSystem) -> Unit = {},
     onScrapeConsoleArtwork: (GameSystem) -> Unit = {},
     onBrowseConsoleArtwork: (GameSystem) -> Unit = {},
@@ -2232,32 +2234,33 @@ fun LibraryScreen(
 
     // Long-press options menu for one game.
     menuGame?.let { game ->
-        OptionsMenuSheet(
-            title = game.title,
-            subtitle = "${game.system.label} · ${emulatorLabelFor(game)}",
-            options = gameMenuOptions(
-                game = game,
-                onPlay = { menuGame = null; onLaunchGame(game) },
-                // B72: the long-press "Game details" entry opens the
-                // FULL detail screen (the Y sheet links to it too).
-                onDetails = { menuGame = null; fullDetailGame = game },
-                onChangeEmulator = { menuGame = null; onChangeEmulator(game) },
-                onPin = { menuGame = null; onPinGame(game) },
-                onEmulatorInfo = { menuGame = null; onOpenEmulatorInfo(game) },
-                onOpenFile = if (game.fileUri != null) {
-                    { menuGame = null; onOpenFileLocation(game) }
-                } else null,
-                onHide = { menuGame = null; onHideGame(game) },
-                onChangeArtwork = { menuGame = null; onChangeGameArtwork(game) },
-                onScrapeArtwork = { menuGame = null; onScrapeGameArtwork(game) },
-                onBrowseArtwork = { menuGame = null; onBrowseGameArtwork(game) },
-                onArtworkFit = { menuGame = null; onOpenGameArtworkFit(game) },
-                onReportCompat = { menuGame = null; onReportCompat(game) },
-            ) + (if (game.id.startsWith("PC:m:")) listOf(
-                com.overclocked.launcher.ui.components.MenuOption("Remove from Steam / PC") { menuGame = null; onRemovePcGame(game) }
-            ) else emptyList()),
+        val context = androidx.compose.ui.platform.LocalContext.current
+        ConsoleGameOptionsPanel(
+            game = game,
+            emulatorLabel = emulatorLabelFor(game),
+            boxArt = rememberArtworkBitmap(context, gameArtwork[game.id], 640),
+            heroArt = rememberArtworkBitmap(context, gameHeroArtwork[game.id], 640),
+            artworkFit = gameArtworkFit[game.id] ?: com.overclocked.launcher.data.ArtworkFit.DEFAULT,
+            playtime = playtime["game:${game.id}"] ?: playtime[game.id],
+            onPlay = { menuGame = null; onLaunchGame(game) },
+            onDetails = { menuGame = null; fullDetailGame = game },
+            onPin = { menuGame = null; onPinGame(game) },
+            onHide = { menuGame = null; onHideGame(game) },
+            onReportCompat = { menuGame = null; onReportCompat(game) },
+            onRemovePc = if (game.id.startsWith("PC:m:")) {
+                { menuGame = null; onRemovePcGame(game) }
+            } else null,
+            onChangeEmulator = { menuGame = null; onChangeEmulator(game) },
+            onEmulatorInfo = { menuGame = null; onOpenEmulatorInfo(game) },
+            onOpenFile = if (game.fileUri != null) {
+                { menuGame = null; onOpenFileLocation(game) }
+            } else null,
+            onChangeArtwork = { menuGame = null; onChangeGameArtwork(game) },
+            onScrapeArtwork = { menuGame = null; onScrapeGameArtwork(game) },
+            onBrowseArtwork = { menuGame = null; onBrowseGameArtwork(game) },
+            onArtworkFit = { menuGame = null; onOpenGameArtworkFit(game) },
+            onSaveFit = { fit -> onSaveGameArtworkFit(game, fit) },
             onDismiss = { menuGame = null },
-            centered = true
         )
     }
 
@@ -4007,6 +4010,10 @@ private fun OpenConsoleGameTile(
                 }
                 true
             }
+            .onFocusChanged {
+                focused = it.isFocused
+                onResumeFocus(focused)
+            }
             .focusOutline(focused = focused, cornerRadius = 14.dp, outset = 4.dp)
             .foundationCombinedClickable(
                 indication = null,
@@ -4014,10 +4021,6 @@ private fun OpenConsoleGameTile(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .onFocusChanged {
-                focused = it.isFocused || it.hasFocus
-                onResumeFocus(focused)
-            }
             .padding(4.dp)
     ) {
         Box(
