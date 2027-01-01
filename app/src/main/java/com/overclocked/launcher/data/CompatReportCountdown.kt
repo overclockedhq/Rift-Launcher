@@ -108,8 +108,18 @@ class CompatReportCountdown(
         return false
     }
 
+    fun freeze() {
+        if (phase == Phase.Running || phase == Phase.Paused) {
+            phase = Phase.Idle
+            deadlineMs = 0L
+            idleDeadlineMs = 0L
+            commentPaused = false
+            commentFocused = false
+        }
+    }
+
     fun sendNow(): Boolean {
-        if (rating == null || phase == Phase.Submitting) return false
+        if (rating == null || phase == Phase.Submitting || phase == Phase.Idle) return false
         phase = Phase.Submitting
         remainingMs = 0L
         deadlineMs = 0L

@@ -77,4 +77,18 @@ class CompatReportCountdownTest {
         assertTrue(auto.submitting)
         assertFalse(auto.tick(10_100))
     }
+
+    @Test
+    fun freezeStopsCountdownAndSend() {
+        val clock = CompatReportCountdown()
+        clock.pickRating("Perfect", 0)
+        clock.tick(2_000)
+        assertEquals(8_000, clock.remainingMs)
+        clock.freeze()
+        assertEquals(CompatReportCountdown.Phase.Idle, clock.phase)
+        assertFalse(clock.tick(12_000))
+        assertFalse(clock.sendNow())
+        assertFalse(clock.submitting)
+        assertEquals(8_000, clock.remainingMs)
+    }
 }
