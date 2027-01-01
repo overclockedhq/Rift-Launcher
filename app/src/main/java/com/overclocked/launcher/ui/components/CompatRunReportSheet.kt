@@ -101,6 +101,7 @@ import com.overclocked.launcher.controlcenter.RiftTitleFont
 import com.overclocked.launcher.data.CompatReportCountdown
 import com.overclocked.launcher.data.CompatReportNotes
 import com.overclocked.launcher.data.CompatReports
+import com.overclocked.launcher.data.CompatSettingSchemas
 import com.overclocked.launcher.data.Ochq
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.LocalReduceEffects
@@ -123,41 +124,11 @@ private val ReportTopLine = Color.White.copy(alpha = 0.16f)
 private val ReportSendInk = Color(0xFF171116)
 private val ReportWarn = Color(0xFFC8B8A0)
 
-private val SettingLabels = mapOf(
-    "res_scale" to "Resolution scale",
-    "accuracy" to "Accuracy",
-    "astc" to "ASTC decoding",
-    "astc_recomp" to "ASTC recompression",
-    "vsync" to "VSync",
-    "cpu_acc" to "CPU accuracy",
-    "async_shaders" to "Async shaders",
-    "mode" to "Mode",
-    "gpu_driver" to "GPU driver",
-    "driver_ver" to "Driver version",
-    "shader_backend" to "Shader backend",
-    "backend" to "Backend",
-    "ir" to "Internal resolution",
-    "shader_mode" to "Shader compilation",
-)
-
-/** Editable choices per setting key (Jan 1 batch item 6): every
- * emulator setting row is a dropdown like the driver picker, so a
- * wrong auto-pull is correctable before sending. Values mirror
- * EmulatorSettingsParse's output vocabulary. */
-private val SettingChoices = mapOf(
-    "res_scale" to listOf("0.5x", "0.75x", "1x (native)", "1.5x", "2x", "3x", "4x"),
-    "accuracy" to listOf("Normal", "High", "Extreme"),
-    "astc" to listOf("GPU", "CPU", "CPU async"),
-    "astc_recomp" to listOf("Uncompressed", "BC1/BC3", "BC3"),
-    "vsync" to listOf("Immediate (off)", "Mailbox", "FIFO (on)", "FIFO relaxed"),
-    "cpu_acc" to listOf("Auto", "Accurate", "Unsafe", "Paranoid"),
-    "async_shaders" to listOf("On", "Off"),
-    "mode" to listOf("Docked", "Handheld"),
-    "shader_backend" to listOf("GLSL", "GLASM", "SPIR-V"),
-    "backend" to listOf("Vulkan", "OpenGL", "OpenGL ES", "Software"),
-    "ir" to listOf("1x (native)", "2x", "3x", "4x", "5x", "6x"),
-    "shader_mode" to listOf("Specialized (default)", "Hybrid ubershaders", "Exclusive ubershaders", "Skip drawing"),
-)
+/** Labels/choices now come from CompatSettingSchemas registry
+ * (all emulator families); pulled keys outside the schema keep
+ * a humanized label and stay editable via Other/custom. */
+private fun settingChoices(siteEmulator: String, key: String): List<String> =
+    CompatSettingSchemas.choices(siteEmulator, key)
 
 /** Frozen stills for Paparazzi. Production never sets this. */
 data class CompatRunReportPreview(
@@ -195,6 +166,27 @@ class CompatRunReportHolder(
     // Item 6: editable copy of the auto-pulled settings; this
     // (not prepared.settings) is what gets submitted.
     var settings by mutableStateOf(prepared.settings)
+    /** "Don't know settings" toggle; auto-unknown when pull
+     *  was empty and nothing was set manually. */
+    var settingsUnknown by mutableStateOf(false)
+    var manualKeys by mutableStateOf<Set<String>>(emptySet())
+    /** Free-text setting being typed (Other/custom, versions). */
+    var settingTextKey by mutableStateOf<String?>(null)
+    val pulledSource: String = prepared.settingsSource
+    val siteEmulator: String = prepared.siteEmulator
+    val schemaKeys: List<String> = CompatSettingSchemas
+        .fields(prepared.siteEmulator, prepared.draft.emulatorLabel, prepared.draft.packageName)
+        .map { it.key }
+    fun settingsSource(): String = when {
+        settingsUnknown -> CompatSettingSchemas.UNKNOWN
+        manualKeys.isNotEmpty() && pulledSource != CompatSettingSchemas.UNKNOWN &&
+            settings.keys.any { it !in manualKeys } -> "mixed"
+        manualKeys.isNotEmpty() -> "manual"
+        settings.isEmpty() -> CompatSettingSchemas.UNKNOWN
+        else -> pulledSource
+    }
+    fun submitSettings(): Map<String, String> =
+        if (settingsUnknown) emptyMap() else settings
     // Item 8: TextFieldValue keeps selection at the end; the
     // String overload left the cursor at 0, so backspace did
     // nothing. Selection is preserved across recompositions.
@@ -258,7 +250,8 @@ fun CompatRunReportAsk(
                         holder.driver,
                         null,
                         holder.countdown.payloadNotes(),
-                        holder.settings,
+                        holder.submitSettings(),
+                        holder.settingsSource(),
                     )
                 }
                 withFrameMillis { }
@@ -284,7 +277,7 @@ fun CompatRunReportAsk(
             holder.sending = true
             holder.editing = false
             holder.expand = null
-            CompatReports.submitAsync(context, prepared, rating, holder.driver, null, holder.countdown.payloadNotes(), holder.settings)
+            CompatReports.submitAsync(context, prepared, rating, holder.driver, null, holder.countdown.payloadNotes(), holder.submitSettings(), holder.settingsSource())
         },
         onNotNow = { if (preview == null && !closing && result == null) CompatReports.dismiss() },
         onNever = { if (preview == null && !closing && result == null) CompatReports.dontAskAgain(context) },
@@ -404,6 +397,11 @@ private fun CompatRunReportScaffold(
     fun now() = SystemClock.elapsedRealtime()
     fun leaveComment() {
         holder.editing = false
+        holder.settingTextKey?.let { key ->
+            holder.settingTextKey = null
+            holder.expand = "details"
+            holder.focus = "set:$key"
+        }
         holder.countdown.blurComment(now())
         if (holder.focus == "comment") holder.focus = if (holder.countdown.rating != null) "send" else "r${holder.lastRating}"
         holder.commentLines = commentLineCount(holder.notes, false, null)
@@ -565,7 +563,7 @@ private fun CompatRunReportScaffold(
                 ) {
                     when (panel) {
                         "driver" -> ReportDrivers(prepared, holder, accent, px, sp, onPickDriverFolder, reduced, preview)
-                        "setting" -> ReportSettingChoices(settingKey ?: "", holder, accent, px, sp)
+                        "setting" -> ReportSettingChoices(settingKey ?: "", prepared, holder, accent, px, sp)
                         else -> ReportDetails(prepared, holder, px, sp, accent, reduced, preview)
                     }
                 }
@@ -658,11 +656,23 @@ private fun CompatRunReportScaffold(
             if (editing && result == null) {
             CommentBar(holder, accent, px, sp, commentFocus,
                 onChange = { value ->
-                    val capped = CompatReportNotes.capInput(value.text)
-                    holder.commentValue = value.copy(text = capped, selection = TextRange(minOf(value.selection.start, capped.length)))
-                    holder.notes = capped
-                    holder.countdown.setNotes(capped, now())
-                    holder.commentLines = commentLineCount(capped, true, null)
+                    val textKey = holder.settingTextKey
+                    if (textKey != null) {
+                        val capped = value.text.take(200)
+                        holder.commentValue = value.copy(text = capped, selection = TextRange(minOf(value.selection.start, capped.length)))
+                        if (capped.isBlank()) holder.settings = holder.settings - textKey
+                        else {
+                            holder.settings = holder.settings + (textKey to capped)
+                            holder.manualKeys = holder.manualKeys + textKey
+                            holder.settingsUnknown = false
+                        }
+                    } else {
+                        val capped = CompatReportNotes.capInput(value.text)
+                        holder.commentValue = value.copy(text = capped, selection = TextRange(minOf(value.selection.start, capped.length)))
+                        holder.notes = capped
+                        holder.countdown.setNotes(capped, now())
+                        holder.commentLines = commentLineCount(capped, true, null)
+                    }
                 },
                 onDone = { leaveComment() },
             )
@@ -1323,35 +1333,72 @@ private fun ReportDetails(
         }
         Box(Modifier.width(px(1f)).fillMaxHeight().background(ReportLine))
         Column(Modifier.weight(1.45f).padding(start = px(28f)).verticalScroll(rememberScrollState()).alpha(col2)) {
-            Text("Emulator settings", style = titleStyle(sp(26f), 500, ReportText, sp(33f)))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Emulator settings", style = titleStyle(sp(26f), 500, ReportText, sp(33f)))
+                Text(
+                    when {
+                        holder.settingsUnknown -> "Unknown"
+                        holder.manualKeys.isNotEmpty() -> "You set this"
+                        holder.pulledSource == "pulled_per_game" -> "Pulled · per-game"
+                        holder.pulledSource == "pulled_global" -> "Pulled · global"
+                        else -> "Not pulled"
+                    },
+                    style = monoStyle(sp(13f), ReportMuted),
+                )
+            }
             Spacer(Modifier.height(px(9f)))
-            // Item 6: every setting row is selectable; known
-            // keys open a dropdown, unknown keys stay read-only.
-            holder.settings.entries.filter { it.value.isNotBlank() }.forEach { (key, value) ->
-                val editable = SettingChoices.containsKey(key)
-                Row(
-                    Modifier.fillMaxWidth().height(px(46f))
-                        .then(focusWash(holder.focus == "set:$key", accent))
-                        .then(if (editable) Modifier.clickable {
-                            holder.focus = "set:$key"
-                            holder.countdown.noteFocusMoved(SystemClock.elapsedRealtime())
-                            holder.expand = "setting:$key"
-                            holder.focus = "sv0"
-                        } else Modifier)
-                        .drawBehind {
-                            drawLine(ReportLine, Offset(0f, size.height), Offset(size.width, size.height), px(1f).toPx())
-                        }
-                        .padding(horizontal = px(8f)),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(px(10f)), verticalAlignment = Alignment.Bottom) {
-                        Text(humanizeSetting(key), style = bodyStyle(sp(18f), 400, ReportText))
-                        Text(key, style = monoStyle(sp(13f), ReportMuted))
+            // "Don't know settings" toggle: rating + comment
+            // still send, settings honestly marked unknown.
+            Row(
+                Modifier.fillMaxWidth().height(px(46f))
+                    .then(focusWash(holder.focus == "setunknown", accent))
+                    .clickable {
+                        holder.focus = "setunknown"
+                        holder.settingsUnknown = !holder.settingsUnknown
+                        holder.countdown.noteFocusMoved(SystemClock.elapsedRealtime())
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(px(8f))) {
-                        Text(value, style = bodyStyle(sp(18f), 500, if (editable) accent else ReportText))
-                        if (editable) Text("▾", style = bodyStyle(sp(16f), 600, accent))
+                    .drawBehind { drawLine(ReportLine, Offset(0f, size.height), Offset(size.width, size.height), px(1f).toPx()) }
+                    .padding(horizontal = px(8f)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Don't know settings", style = bodyStyle(sp(18f), 400, ReportText))
+                Text(if (holder.settingsUnknown) "✓ On" else "Off", style = bodyStyle(sp(18f), 500, if (holder.settingsUnknown) accent else ReportMuted))
+            }
+            if (!holder.settingsUnknown) {
+                // Schema fields first (blank = tap to set), then
+                // any extra pulled keys. Every row is a dropdown
+                // with Don't know + Other/custom escape.
+                val schema = CompatSettingSchemas.fields(prepared.siteEmulator, prepared.draft.emulatorLabel, prepared.draft.packageName)
+                val keys = (schema.map { it.key } + holder.settings.keys).distinct()
+                keys.forEach { key ->
+                    val value = holder.settings[key].orEmpty()
+                    Row(
+                        Modifier.fillMaxWidth().height(px(46f))
+                            .then(focusWash(holder.focus == "set:$key", accent))
+                            .clickable {
+                                holder.focus = "set:$key"
+                                holder.countdown.noteFocusMoved(SystemClock.elapsedRealtime())
+                                holder.expand = "setting:$key"
+                                holder.focus = "sv0"
+                            }
+                            .drawBehind { drawLine(ReportLine, Offset(0f, size.height), Offset(size.width, size.height), px(1f).toPx()) }
+                            .padding(horizontal = px(8f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(px(10f)), verticalAlignment = Alignment.Bottom) {
+                            Text(CompatSettingSchemas.label(prepared.siteEmulator, key), style = bodyStyle(sp(18f), 400, ReportText))
+                            Text(key, style = monoStyle(sp(13f), ReportMuted))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(px(8f))) {
+                            Text(
+                                value.ifBlank { "Set" },
+                                style = bodyStyle(sp(18f), 500, if (value.isBlank()) ReportMuted else accent),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            Text("▾", style = bodyStyle(sp(16f), 600, accent))
+                        }
                     }
                 }
             }
@@ -1464,12 +1511,13 @@ private fun FpsRow(
 @Composable
 private fun ReportSettingChoices(
     key: String,
+    prepared: CompatReports.Prepared,
     holder: CompatRunReportHolder,
     accent: Color,
     px: (Float) -> androidx.compose.ui.unit.Dp,
     sp: (Float) -> androidx.compose.ui.unit.TextUnit,
 ) {
-    val choices = SettingChoices[key] ?: emptyList()
+    val choices = settingChoices(prepared.siteEmulator, key)
     val scroll = rememberScrollState()
     Column(Modifier.fillMaxSize().padding(top = px(16f))) {
         Text(humanizeSetting(key), style = titleStyle(sp(26f), 500, ReportText, sp(33f)))
@@ -1480,10 +1528,8 @@ private fun ReportSettingChoices(
                     Modifier.fillMaxWidth().height(px(52f))
                         .then(focusWash(holder.focus == "sv$index", accent))
                         .clickable {
-                            holder.settings = holder.settings + (key to choice)
                             holder.countdown.noteFocusMoved(SystemClock.elapsedRealtime())
-                            holder.expand = "details"
-                            holder.focus = "set:$key"
+                            applySettingChoice(holder, key, choice)
                         }
                         .drawBehind { drawLine(ReportLine, Offset(0f, size.height), Offset(size.width, size.height), px(1f).toPx()) }
                         .padding(horizontal = px(14f)),
@@ -1998,13 +2044,12 @@ private fun activateFocus(
             holder.expand = "setting:${f.removePrefix("set:")}"
             holder.focus = "sv0"
         }
+        f == "setunknown" -> holder.settingsUnknown = !holder.settingsUnknown
         f.startsWith("sv") -> {
             val key = holder.expand?.removePrefix("setting:") ?: return
             val i = f.drop(2).toIntOrNull() ?: return
-            val choice = SettingChoices[key]?.getOrNull(i) ?: return
-            holder.settings = holder.settings + (key to choice)
-            holder.expand = "details"
-            holder.focus = "set:$key"
+            val choice = settingChoices(prepared.siteEmulator, key).getOrNull(i) ?: return
+            applySettingChoice(holder, key, choice)
         }
         f.startsWith("d") -> {
             val i = f.drop(1).toIntOrNull() ?: return
@@ -2035,12 +2080,12 @@ private fun focusRows(holder: CompatRunReportHolder): List<List<String>> {
         rows += holder.driverChoices.indices.map { "d$it" } + "dlink"
     }
     if (holder.expand == "details") {
-        val keys = holder.settings.keys.filter { SettingChoices.containsKey(it) }
-        if (keys.isNotEmpty()) rows += keys.map { "set:$it" }
+        rows += listOf("setunknown") +
+            (holder.schemaKeys + holder.settings.keys).distinct().map { "set:$it" }
     }
     holder.expand?.takeIf { it.startsWith("setting:") }?.let { exp ->
         val key = exp.removePrefix("setting:")
-        rows += (SettingChoices[key] ?: emptyList()).indices.map { "sv$it" }
+        rows += settingChoices(holder.siteEmulator, key).indices.map { "sv$it" }
     }
     rows += listOf("comment")
     rows += listOfNotNull("later", "never", "send".takeIf { holder.countdown.rating != null })
@@ -2055,8 +2100,35 @@ private fun commentLineCount(notes: String, editing: Boolean, preview: CompatRun
     return maxOf(if (editing) 2 else 1, estimated)
 }
 
-private fun humanizeSetting(key: String): String =
-    SettingLabels[key] ?: key.split('_').joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+private fun humanizeSetting(key: String): String = CompatSettingSchemas.label("", key)
+
+/** Apply a dropdown pick: Don't know omits the key, Other /
+ *  free-text opens the text bar above the keyboard. */
+private fun applySettingChoice(holder: CompatRunReportHolder, key: String, choice: String) {
+    when (choice) {
+        CompatSettingSchemas.DONT_KNOW -> {
+            holder.settings = holder.settings - key
+            holder.manualKeys = holder.manualKeys - key
+            holder.expand = "details"
+            holder.focus = "set:$key"
+        }
+        CompatSettingSchemas.OTHER -> {
+            val current = holder.settings[key].orEmpty()
+            holder.commentValue = TextFieldValue(current, TextRange(current.length))
+            holder.settingTextKey = key
+            holder.editing = true
+            holder.countdown.focusComment(SystemClock.elapsedRealtime())
+            holder.commentEditNonce += 1
+        }
+        else -> {
+            holder.settings = holder.settings + (key to choice)
+            holder.manualKeys = holder.manualKeys + key
+            holder.settingsUnknown = false
+            holder.expand = "details"
+            holder.focus = "set:$key"
+        }
+    }
+}
 
 private fun sendInk(accent: Color): Color {
     fun channel(v: Float): Float = if (v <= 0.03928f) v / 12.92f else Math.pow(((v + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
