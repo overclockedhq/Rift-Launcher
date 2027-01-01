@@ -74,6 +74,23 @@ fun controllerKeyName(key: String, type: ControllerType): String = when (type) {
 private fun isFace(key: String) = key == "A" || key == "B" || key == "X" || key == "Y"
 
 /**
+ * Sally's Xbox hint colors (Chris Jan 1): green A, red B, blue X,
+ * yellow Y — ring + letter in the button color. Canonical here so
+ * EVERY hint surface matches the Consoles view; callers passing
+ * null/accent/white no longer produce grey or coral face hints.
+ * Bespoke hint chips should use this instead of local colors.
+ * PlayStation/Nintendo styling is parked (Chris Jan 1): labels
+ * still map by position, colors follow the physical button.
+ */
+fun xboxHintColor(key: String): Color? = when (key) {
+    "A" -> Color(0xFF57C785)
+    "B" -> Color(0xFFE05C5C)
+    "X" -> Color(0xFF5AA0E8)
+    "Y" -> Color(0xFFE0C34C)
+    else -> null
+}
+
+/**
  * D-pad hint keys: "D-pad" (all four directions), "D-padLR" (left/right
  * emphasized — tab and column switching), "D-padUD" (up/down emphasized).
  * Single tokens on purpose: HintGlyph splits keys on spaces.
@@ -92,7 +109,10 @@ fun ButtonGlyph(key: String, xboxColor: Color?, size: Dp = 18.dp, fontSp: Float 
     if (!isFace(key)) { KeyCap(controllerKeyLabel(key, type) ?: key, size, fontSp); return }
     // Sally's hint rings: thin stroke in the button color, letter in
     // that color, transparent fill. Layout still picks the printed label.
-    val ring = xboxColor ?: Color(0xFFC9C6D2)
+    // Jan 1 batch: canonical Xbox color wins over caller color (many
+    // surfaces passed null/accent, rendering grey/coral hints deeper
+    // in the UI while Consoles looked right).
+    val ring = xboxHintColor(key) ?: xboxColor ?: Color(0xFFC9C6D2)
     val label = controllerKeyLabel(key, type) ?: key
     Box(
         Modifier.size(size).border(1.5.dp, ring, CircleShape),

@@ -18,8 +18,10 @@ object CompatIni {
             }
             val eq = line.indexOf('=')
             if (eq <= 0) continue
-            val key = line.substring(0, eq).trim().removeSuffix("\\default")
-            if (key.endsWith("\\default") || key.contains("\\default")) continue
+            val key = line.substring(0, eq).trim()
+            // Yuzu/Eden writes key\default alongside key; the
+            // \default twin must never overwrite the real value.
+            if (key.endsWith("\\default")) continue
             val value = line.substring(eq + 1).trim().trim('"')
             out.getOrPut(section) { linkedMapOf() }[key] = value
         }
@@ -53,7 +55,15 @@ object CompatIni {
         val out = global.mapValues { it.value.toMutableMap() }.toMutableMap()
         for ((section, values) in perGame) {
             val dest = out.getOrPut(section) { mutableMapOf() }
-            dest.putAll(values)
+            for ((key, value) in values) {
+                // Eden per-game files carry key\use_global=true
+                // when the per-game value is NOT in effect; only
+                // override when use_global is absent/false.
+                if (key.endsWith("\\use_global")) continue
+                val useGlobal = values["$key\\use_global"]
+                if (useGlobal != null && (useGlobal.equals("true", true) || useGlobal == "1")) continue
+                dest[key] = value
+            }
         }
         return out
     }

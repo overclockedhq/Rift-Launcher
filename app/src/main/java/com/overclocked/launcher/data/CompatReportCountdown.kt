@@ -1,5 +1,8 @@
 package com.overclocked.launcher.data
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
 import kotlin.math.ceil
 
 /** Optional comment helpers for the existing `notes` payload field. */
@@ -31,7 +34,10 @@ class CompatReportCountdown(
         private set
     var phase: Phase = Phase.Idle
         private set
-    var remainingMs: Long = durationMs
+    // Snapshot state (Jan 1 batch item 7): plain var never
+    // invalidated composition, so the number/bar only repainted
+    // when something else changed state — the 10 -> 5 jump.
+    var remainingMs: Long by mutableLongStateOf(durationMs)
         private set
     var commentPaused: Boolean = false
         private set
@@ -89,8 +95,17 @@ class CompatReportCountdown(
         resume(nowMs)
     }
 
-    /** Spec: moving focus does not reset the countdown. */
-    fun noteFocusMoved() = Unit
+    /**
+     * Jan 1 batch item 7 (Chris): every interaction resets the
+     * 10 s countdown so nobody runs out of time mid-edit.
+     * Supersedes the old "focus does not reset" spec. Paused
+     * (typing) stays paused at the full duration.
+     */
+    fun noteFocusMoved(nowMs: Long) {
+        if (rating == null || phase == Phase.Submitting || phase == Phase.Idle) return
+        remainingMs = durationMs
+        if (phase == Phase.Running) deadlineMs = nowMs + durationMs
+    }
 
     fun tick(nowMs: Long): Boolean {
         if (phase == Phase.Paused && idleDeadlineMs > 0L && nowMs >= idleDeadlineMs) {
@@ -157,7 +172,7 @@ class CompatReportCountdown(
     private fun pauseForTyping(nowMs: Long) {
         if (rating == null) {
             commentPaused = true
-            idleDeadlineMs = nowMs + idleMs
+            idleDeadlineMs = 0L
             return
         }
         if (phase == Phase.Running) {
@@ -166,7 +181,10 @@ class CompatReportCountdown(
         }
         phase = Phase.Paused
         commentPaused = true
-        idleDeadlineMs = nowMs + idleMs
+        // Item 7/8: while the comment box is open the countdown
+        // does not count at all — no 3 s idle auto-resume under
+        // the typist. blurComment() is the only resume path.
+        idleDeadlineMs = 0L
     }
 
     private fun resume(nowMs: Long) {

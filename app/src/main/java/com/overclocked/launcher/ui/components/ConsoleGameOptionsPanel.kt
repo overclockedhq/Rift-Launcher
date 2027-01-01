@@ -1171,7 +1171,7 @@ private fun FitRow(
 private fun PanelHint(key: String, label: String) {
     val scale = canvasScale()
     fun dp(px: Float) = (px * scale).dp
-    val color = if (key == "A") HintA else LocalAccentColor.current
+    val color = xboxHintColor(key) ?: LocalAccentColor.current // Jan 1 item 4: B was coral accent, now red
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dp(11f))) {
         Box(
             Modifier.size(dp(31f)).border(dp(1.5f), color, CircleShape),

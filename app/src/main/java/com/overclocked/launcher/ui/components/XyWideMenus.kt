@@ -891,7 +891,8 @@ private fun XyEnter(index: Int, reduce: Boolean, settled: Boolean, content: @Com
 }
 
 @Composable
-private fun XyHint(key: String, label: String, color: Color) {
+private fun XyHint(key: String, label: String, colorIn: Color) {
+    val color = xboxHintColor(key) ?: colorIn // Jan 1 item 4 canonical Xbox colors
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(canvasPx(9f))) {
         Box(
             Modifier
