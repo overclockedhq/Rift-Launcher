@@ -1,19 +1,14 @@
 package com.overclocked.launcher.ui.components
 
 import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.resources.Density
@@ -31,7 +26,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
-/** Odin canvas 832 x 468. Glass theme forced. Side by side with Sally's stills. */
+/** Odin canvas 832 x 468. Glass theme forced. */
 class ConsoleOptionsRenderTest {
     @get:Rule
     val paparazzi = Paparazzi(
@@ -63,45 +58,78 @@ class ConsoleOptionsRenderTest {
         fileUri = "content://rom/astral",
     )
 
-    @Test fun openPlay() = shoot("console-options-open", "sally-open.png", "play")
+    @Test fun openPlay() = shoot("console-options-open", "play", settled = true)
 
-    @Test fun emulatorFocused() = shoot("console-options-emulator", "sally-focused.png", "emulator")
+    @Test fun emulatorFocused() = shoot("console-options-emulator", "emulator", settled = true)
 
-    @Test fun fillPreview() = shoot("console-options-fill", "sally-fill.png", "fill")
+    @Test fun fillPreview() = shoot("console-options-fill", "fill", settled = true)
 
-    @Test fun fitPreview() = shoot("console-options-fit", "sally-fit.png", "fit")
+    @Test fun fitPreview() = shoot("console-options-fit", "fit", settled = true)
 
-    private fun shoot(name: String, sally: String, focus: String) {
+    @Test fun frame000() = shoot("console-options-t000", "play", timeMs = 0f)
+
+    @Test fun frame050() = shoot("console-options-t050", "play", timeMs = 50f)
+
+    @Test fun frame120() = shoot("console-options-t120", "play", timeMs = 120f)
+
+    @Test fun frame250() = shoot("console-options-t250", "play", timeMs = 250f)
+
+    @Test fun frame338() = shoot("console-options-t338", "play", timeMs = 338f)
+
+    @Test fun frame380() = shoot("console-options-t380", "play", timeMs = 380f)
+
+    @Test fun frame600() = shoot("console-options-t600", "play", timeMs = 600f)
+
+    @Test fun frame900() = shoot("console-options-t900", "play", timeMs = 900f)
+
+    @Test fun frame1280() = shoot("console-options-t1280", "play", timeMs = 1280f)
+
+    @Test fun close110() = shoot("console-options-close110", "play", closeMs = 110f)
+
+    private fun shoot(
+        name: String,
+        focus: String,
+        settled: Boolean = false,
+        timeMs: Float? = null,
+        closeMs: Float? = null,
+    ) {
         paparazzi.snapshot(name) {
-            val cover = BitmapFactory.decodeFile(asset("cover.jpg"))?.asImageBitmap()
-            CompositionLocalProvider(LocalAccentColor provides Color(0xFFE05C5C)) {
-                Box(Modifier.fillMaxSize().background(Color(0xFF09090C))) {
-                    ConsoleGameOptionsPanel(
-                        game = game,
-                        emulatorLabel = "Eden",
-                        boxArt = cover,
-                        heroArt = cover,
-                        artworkFit = ArtworkFit.DEFAULT,
-                        playtime = PlaytimeEntry(totalMinutes = 380, lastPlayedEpochMs = System.currentTimeMillis() - 2 * 86_400_000L),
-                        onPlay = {},
-                        onDetails = {},
-                        onPin = {},
-                        onHide = {},
-                        onReportCompat = {},
-                        onRemovePc = null,
-                        onChangeEmulator = {},
-                        onEmulatorInfo = {},
-                        onOpenFile = {},
-                        onChangeArtwork = {},
-                        onScrapeArtwork = {},
-                        onBrowseArtwork = {},
-                        onArtworkFit = {},
-                        onSaveFit = {},
-                        onDismiss = {},
-                        previewSettled = true,
-                        previewFocus = focus,
-                    )
-                }
+            PanelHost(focus, settled, timeMs, closeMs)
+        }
+    }
+
+    @Composable
+    private fun PanelHost(focus: String, settled: Boolean, timeMs: Float?, closeMs: Float?) {
+        val cover = BitmapFactory.decodeFile(asset("cover.jpg"))?.asImageBitmap()
+        CompositionLocalProvider(LocalAccentColor provides Color(0xFFE05C5C)) {
+            Box(Modifier.fillMaxSize().background(Color(0xFF09090C))) {
+                ConsoleGameOptionsPanel(
+                    game = game,
+                    emulatorLabel = "Eden",
+                    boxArt = cover,
+                    heroArt = cover,
+                    artworkFit = ArtworkFit.DEFAULT,
+                    playtime = PlaytimeEntry(totalMinutes = 380, lastPlayedEpochMs = System.currentTimeMillis() - 2 * 86_400_000L),
+                    onPlay = {},
+                    onDetails = {},
+                    onPin = {},
+                    onHide = {},
+                    onReportCompat = {},
+                    onRemovePc = null,
+                    onChangeEmulator = {},
+                    onEmulatorInfo = {},
+                    onOpenFile = {},
+                    onChangeArtwork = {},
+                    onScrapeArtwork = {},
+                    onBrowseArtwork = {},
+                    onArtworkFit = {},
+                    onSaveFit = {},
+                    onDismiss = {},
+                    previewSettled = settled,
+                    previewFocus = focus,
+                    previewTimeMs = timeMs,
+                    previewCloseMs = closeMs,
+                )
             }
         }
     }
