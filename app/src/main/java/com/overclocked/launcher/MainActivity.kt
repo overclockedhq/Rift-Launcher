@@ -3068,13 +3068,10 @@ fun LauncherApp(
                 // session is the trigger for both paths. The
                 // liveness check in the coroutine below cancels
                 // the seal if the session actually died.
-                if (resumeUi.diveActive) {
+                if (resumeUi.diveInProgress()) {
                     com.overclocked.launcher.ui.components.DiveVeilOverlay.hide()
-                    resumeUi.diveActive = false
-                    resumeUi.diveFired = false
-                    resumeUi.diveHolding = false
-                    resumeUi.diveTargetKey = null
-                    resumeUi.diveBounds = null
+                    resumeUi.clearDiveState()
+                    ResumeDiagnostics.record("dive-return-reset", "cleared dive and capture state")
                     scope.launch {
                         resumeUi.diveProgress.snapTo(0f)
                         resumeUi.diveFade.snapTo(1f)
@@ -5092,7 +5089,7 @@ fun LauncherApp(
     }
 
     fun startResumeDive(targetKey: String, pkg: String, game: GameEntry?) {
-        if (resumeUi.diveActive || resumeUi.diveCapturing) return
+        if (resumeUi.diveInProgress()) return
         val session = resumeUi.session ?: return
         ResumeDiagnostics.record(
             "dive-start",
@@ -5100,17 +5097,19 @@ fun LauncherApp(
                 ResumeDiagnostics.sessionSummary(session),
         )
         if (game != null) applyLaunchProfile(game)
-        resumeUi.diveTargetKey = targetKey
         // Hero bounds are root px. The dive overlay draws in its
         // own origin, which can differ from the camera layer.
         val heroRoot = resumeUi.tileBounds[targetKey]
             ?: resumeUi.tileBounds[session.targetKey]
             ?: resumeUi.tileBounds["app:$pkg"]
-        resumeUi.diveRootBounds = heroRoot
-        resumeUi.diveBounds = resumeUi.overlayBounds(heroRoot)
-        resumeUi.diveFired = false
-        resumeUi.diveSeed = targetKey
-        resumeUi.diveCapturing = true
+        // Pre-#247 armed the overlay on the tap. Waiting for
+        // PixelCopy left diveActive false, so the launch
+        // animation never composed on device.
+        resumeUi.beginResumeDive(targetKey, heroRoot)
+        ResumeDiagnostics.record(
+            "dive-armed",
+            "target=$targetKey bounds=${resumeUi.diveBounds} capturing=${resumeUi.diveCapturing}",
+        )
         // Leaving Rift into the tracked game: the seal on the
         // next return arms from this even if the session flow
         // has not re-emitted by ON_PAUSE.
@@ -5135,16 +5134,18 @@ fun LauncherApp(
                 }
                 resumeUi.diveRadiusPx = 12f * unitGuess
             }
-            // Hide the source cracks, then freeze Home before the dive clock starts.
+            // Freeze Home if capture succeeds. The overlay is
+            // already armed, so a failed or slow copy cannot
+            // skip the animation.
             kotlinx.coroutines.delay(32)
-            captureDiveFrame(resumeUi)
-            if (!resumeUi.diveCapturing) {
+            runCatching { captureDiveFrame(resumeUi) }
+            if (!resumeUi.diveActive) {
                 resumeUi.diveHome = null
                 resumeUi.diveArt = null
+                resumeUi.diveCapturing = false
                 return@launch
             }
             resumeUi.diveCapturing = false
-            resumeUi.diveActive = true
             resumeUi.diveProgress.snapTo(0f)
             resumeUi.diveFade.snapTo(1f)
             resumeUi.diveHolding = false
@@ -5165,7 +5166,19 @@ fun LauncherApp(
                     kotlinx.coroutines.delay(8)
                 }
             }
-            // Fire at the flare so the game loads while the animation plays.
+            // Pre-#247 waited until the dive was on screen, then
+            // brought the game forward. Firing at 0 ms let the
+            // task switch cover the animation before it played.
+            val fireAt = ResumeLogic.diveFireDelayMs(resumeMotionReduced, canOverlay)
+            ResumeDiagnostics.record(
+                "dive-fire-delay",
+                "target=$targetKey delayMs=$fireAt overlay=$canOverlay reduced=$resumeMotionReduced",
+            )
+            if (fireAt > 0L) kotlinx.coroutines.delay(fireAt)
+            if (!resumeUi.diveActive) {
+                com.overclocked.launcher.ui.components.DiveVeilOverlay.hide()
+                return@launch
+            }
             if (!resumeUi.diveFired) {
                 fireResumeIntent(pkg, game, targetKey, attemptMs)
             }
@@ -5174,7 +5187,6 @@ fun LauncherApp(
                 if (resumeUi.diveActive) {
                     com.overclocked.launcher.ui.components.DiveVeilOverlay.presentLaunch(resumeUi, accentArgb)
                     com.overclocked.launcher.ui.components.DiveVeilOverlay.awaitPresented()
-                    resumeUi.diveOverlayLive = true
                 }
             }
             if (!resumeUi.diveActive) {
@@ -5265,7 +5277,7 @@ fun LauncherApp(
     fun tryResumeGame(game: GameEntry): Boolean {
         val session = resumeUi.session ?: return false
         val pkg = session.packageName ?: return false
-        if (resumeUi.diveActive) return false
+        if (resumeUi.diveInProgress()) return false
         val rawKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
         val tappedPkg = when {
             game.id.startsWith("app:") -> game.id.removePrefix("app:")
@@ -5308,7 +5320,7 @@ fun LauncherApp(
     }
 
     fun launchPackage(packageName: String, trackAs: String? = "app:$packageName") {
-        if (resumeUi.diveActive) return
+        if (resumeUi.diveInProgress()) return
         // Rift Resume: tapping the still-running session's own
         // app (All Apps, pinned app, app-game) resumes it. The
         // match is by identity: an app tap only resumes when
@@ -5317,7 +5329,7 @@ fun LauncherApp(
         // emulator normally, and tapping a different game never
         // takes the resume path (Dec 14 hijack regression).
         val session = resumeUi.session
-        if (session != null && session.packageName == packageName && !resumeUi.diveActive) {
+        if (session != null && session.packageName == packageName && !resumeUi.diveInProgress()) {
             val tier2 = repository.runningStateFor(session)
             val tier1Present = enhancedEnabled && session.taskId >= 0
             val leaveEvidence = resumeUi.lastAliveTargetKey == session.targetKey
@@ -5355,7 +5367,7 @@ fun LauncherApp(
     fun launchGame(game: GameEntry) {
         // Rift Resume: taps during a dive are ignored (the dive
         // owns the next ~700 ms; Back/Home cancel it instead).
-        if (resumeUi.diveActive) return
+        if (resumeUi.diveInProgress()) return
         com.overclocked.launcher.data.UiSounds.playLaunch()
         // Rift Resume: a still-running session for THIS game
         // resumes through the tear instead of cold-launching.

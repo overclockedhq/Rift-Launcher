@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -286,6 +287,10 @@ internal fun LauncherUi.LauncherTabHost(targetScreen: Screen, screenStateHolder:
                             // tiles on the 12-column square grid.
                             val continuousCanvas = homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT
                             val canvasCols = HOME_GRID_COLUMNS * (homePages.size + 1)
+                            // One vertical scroll state for scroll-down
+                            // Home. The host and UnifiedHomeScreen must
+                            // follow the same instance the column uses.
+                            val homeVerticalScroll = rememberScrollState()
                             val homeConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
                             val effectiveViewportWidthDp = if (homeViewportWidthDp > 0f) homeViewportWidthDp
                                 else homeConfiguration.screenWidthDp.toFloat() / uiScale.coerceAtLeast(0.1f)
@@ -589,6 +594,9 @@ internal fun LauncherUi.LauncherTabHost(targetScreen: Screen, screenStateHolder:
                                 // Pages / Scroll right: fixed-height
                                 // page, no vertical scrolling.
                                 verticalScrollEnabled = homeLayoutMode == HomeLayoutMode.SCROLL_DOWN,
+                                externalVerticalScrollState = if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) {
+                                    homeVerticalScroll
+                                } else null,
                                 gridColumns = if (continuousCanvas) canvasCols else HOME_GRID_COLUMNS,
                                 canvasWidth = if (continuousCanvas) canvasWidthDp else null,
                                 carriedTileIds = carriedTileIds,

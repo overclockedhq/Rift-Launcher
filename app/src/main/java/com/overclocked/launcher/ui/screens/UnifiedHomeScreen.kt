@@ -468,7 +468,16 @@ fun UnifiedHomeScreen(
                 // lets focus bring-into-view drag the page down.
                 .then(
                     if (verticalScrollEnabled) {
-                        Modifier.verticalScroll(scrollState, enabled = !dragInProgress)
+                        // Touch drag owns the finger, so user scroll
+                        // stays off while a finger is down. Controller
+                        // pickup keeps the scrollable enabled: a
+                        // disabled scrollable dropped animateScrollTo
+                        // on device, so the viewport never followed
+                        // the picked-up tile.
+                        Modifier.verticalScroll(
+                            scrollState,
+                            enabled = autoScroll.fingerRootY == null,
+                        )
                     } else Modifier.clipToBounds()
                 )
                 // Note 6 (Dec 19): the top inset is trimmed to
