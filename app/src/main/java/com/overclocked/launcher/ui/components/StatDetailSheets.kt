@@ -575,6 +575,7 @@ fun GamesDetailSheet(
     initialNav: LibraryNav = LibraryNav(),
     initialView: LibraryViewMode = LibraryViewMode.GRID,
     onViewChanged: (LibraryViewMode) -> Unit = {},
+    onSaveGameArtworkFit: (GameEntry, com.overclocked.launcher.data.ArtworkFit) -> Unit = { _, _ -> },
     previewSettled: Boolean = false,
 ) {
     var menuGame by remember { mutableStateOf<GameEntry?>(null) }
@@ -593,26 +594,31 @@ fun GamesDetailSheet(
         previewSettled = previewSettled,
     )
     menuGame?.let { game ->
-        OptionsMenuSheet(
-            title = game.title,
-            subtitle = "${game.system.label} · ${emulatorLabelFor(game)}",
-            options = gameMenuOptions(
-                game = game,
-                onPlay = { menuGame = null; onLaunchGame(game) },
-                onChangeEmulator = { menuGame = null; onChangeEmulator(game) },
-                onPin = { menuGame = null; onPinGame(game) },
-                onEmulatorInfo = { menuGame = null; onOpenEmulatorInfo(game) },
-                onOpenFile = if (game.fileUri != null) {
-                    { menuGame = null; onOpenFileLocation(game) }
-                } else null,
-                onHide = { menuGame = null; onHideGame(game) },
-                onChangeArtwork = { menuGame = null; onChangeGameArtwork(game) },
-                onScrapeArtwork = { menuGame = null; onScrapeGameArtwork(game) },
-                onBrowseArtwork = { menuGame = null; onBrowseGameArtwork(game) },
-                onArtworkFit = { menuGame = null; onOpenGameArtworkFit(game) },
-                onReportCompat = { menuGame = null; onReportCompat(game) },
-            ),
-            onDismiss = { menuGame = null }
+        val context = androidx.compose.ui.platform.LocalContext.current
+        ConsoleGameOptionsPanel(
+            game = game,
+            emulatorLabel = emulatorLabelFor(game),
+            boxArt = rememberArtworkBitmap(context, gameArtwork[game.id], 640),
+            heroArt = rememberArtworkBitmap(context, gameHeroArtwork[game.id], 640),
+            artworkFit = gameArtworkFit[game.id] ?: com.overclocked.launcher.data.ArtworkFit.DEFAULT,
+            playtime = playtime["game:${game.id}"] ?: playtime[game.id],
+            onPlay = { menuGame = null; onLaunchGame(game) },
+            onDetails = null,
+            onPin = { menuGame = null; onPinGame(game) },
+            onHide = { menuGame = null; onHideGame(game) },
+            onReportCompat = { menuGame = null; onReportCompat(game) },
+            onRemovePc = null,
+            onChangeEmulator = { menuGame = null; onChangeEmulator(game) },
+            onEmulatorInfo = { menuGame = null; onOpenEmulatorInfo(game) },
+            onOpenFile = if (game.fileUri != null) {
+                { menuGame = null; onOpenFileLocation(game) }
+            } else null,
+            onChangeArtwork = { menuGame = null; onChangeGameArtwork(game) },
+            onScrapeArtwork = { menuGame = null; onScrapeGameArtwork(game) },
+            onBrowseArtwork = { menuGame = null; onBrowseGameArtwork(game) },
+            onArtworkFit = { menuGame = null; onOpenGameArtworkFit(game) },
+            onSaveFit = { fit -> onSaveGameArtworkFit(game, fit) },
+            onDismiss = { menuGame = null },
         )
     }
     return

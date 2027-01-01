@@ -42,6 +42,9 @@ object FpsSampler {
     @Synchronized
     fun start() {
         if (started) return
+        // Robolectric has no vsync clock. A frame callback that reposts
+        // itself keeps ActivityScenario.launch from ever going idle.
+        if (android.os.Build.FINGERPRINT == "robolectric") return
         started = true
         Handler(Looper.getMainLooper()).post {
             Choreographer.getInstance().postFrameCallback(object : Choreographer.FrameCallback {
