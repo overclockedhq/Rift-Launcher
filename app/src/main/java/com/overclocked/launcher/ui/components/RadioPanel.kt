@@ -151,8 +151,11 @@ private object RadioPanelRetained {
 
 /**
  * Host: always composed so the close slide and retained state
- * work. The clip starts at the bottom edge of the 64px status
- * bar; the status bar itself stays above the panel.
+ * work. Chris Jan 1: status bar stays normal and the panel
+ * opens flush right beneath it — clip/top at the real bar
+ * bottom (WhisperHome.barHeight), no strip between. Sally's
+ * 64px canvas assumed a shorter bar than Rift's 40dp one,
+ * which left an empty strip above the panel.
  */
 @Composable
 fun RadioPanelHost() {
@@ -195,7 +198,7 @@ fun RadioPanelHost() {
         Box(
             Modifier
                 .fillMaxSize()
-                .padding(top = canvasPx(64f))
+                .padding(top = WhisperHome.barHeight)
                 .clipToBounds()
         ) {
             if (scrimAlpha > 0f) {
@@ -210,15 +213,21 @@ fun RadioPanelHost() {
                         ) { RiftRadio.closeSheet() }
                 )
             }
-            // Panel: 1320x988, x=568 (32 from right), y=64.
-            val panelHeightPx = with(LocalDensity.current) { canvasPx(988f).toPx() }
+            // Panel: 1320 wide, x=568 (32 from right), top flush
+            // under the status bar, 28px canvas bottom margin;
+            // height fills between (body is weight-flexible).
+            val panelHeightPx = with(LocalDensity.current) {
+                (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp -
+                    WhisperHome.barHeight - canvasPx(28f)).toPx()
+            }
             val slideExtraPx = with(LocalDensity.current) { canvasPx(100f).toPx() }
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .padding(end = canvasPx(32f))
+                    .padding(end = canvasPx(32f), bottom = canvasPx(28f))
                     .offset { IntOffset(0, (slide * (panelHeightPx + slideExtraPx)).roundToInt()) }
-                    .size(width = canvasPx(1320f), height = canvasPx(988f))
+                    .width(canvasPx(1320f))
+                    .fillMaxHeight()
                     .clip(RoundedCornerShape(bottomStart = canvasPx(10f), bottomEnd = canvasPx(10f)))
                     .background(PanelBg)
             ) {

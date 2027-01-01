@@ -913,8 +913,8 @@ internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
         widgetContent = { widget ->
             if (privacy) {
                 Column {
-                    Text("Hidden while locked", color = Color(0xFFF2F1F5), fontSize = 21.sp)
-                    Text("Unlock to view details", color = Color(0xFFC5C3CD), fontSize = 18.sp)
+                    Text("Hidden while locked", color = Color(0xFFF2F1F5), fontSize = 25.sp)
+                    Text("Unlock to view details", color = Color(0xFFC5C3CD), fontSize = 21.sp)
                 }
             } else {
                 LockWidgetContent(
@@ -996,7 +996,7 @@ private fun LockWidgetContent(
                     Text(
                         text = game.title,
                         style = androidx.compose.ui.text.TextStyle(
-                            fontSize = 18.sp,
+                            fontSize = 21.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         color = OverclockedColors.TextPrimary,
@@ -1005,7 +1005,7 @@ private fun LockWidgetContent(
                     )
                     Text(
                         text = "${if (game.id.startsWith("app:")) "Android" else game.system.label} · Tap to play",
-                        style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 17.sp),
                         color = OverclockedColors.TextMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1024,7 +1024,7 @@ private fun LockWidgetContent(
                 Text(
                     text = game.title,
                     style = androidx.compose.ui.text.TextStyle(
-                        fontSize = 18.sp,
+                        fontSize = 21.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     color = OverclockedColors.TextPrimary,
@@ -1033,7 +1033,7 @@ private fun LockWidgetContent(
                 )
                 Text(
                     text = "${if (game.id.startsWith("app:")) "Android" else game.system.label} · Tap to play",
-                    style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+                    style = androidx.compose.ui.text.TextStyle(fontSize = 17.sp),
                     color = OverclockedColors.TextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1050,7 +1050,7 @@ private fun LockWidgetContent(
                 if (top.isEmpty()) {
                     Text(
                         text = "No playtime yet.",
-                        style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp),
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 18.sp),
                         color = OverclockedColors.TextMuted
                     )
                 } else {
@@ -1070,7 +1070,7 @@ private fun LockWidgetContent(
                         ) {
                             Text(
                                 text = label,
-                                style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp),
+                                style = androidx.compose.ui.text.TextStyle(fontSize = 18.sp),
                                 color = OverclockedColors.TextPrimary,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1,
@@ -1079,7 +1079,7 @@ private fun LockWidgetContent(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = formatPlaytime(entry.totalMinutes),
-                                style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp),
+                                style = androidx.compose.ui.text.TextStyle(fontSize = 18.sp),
                                 color = LocalAccentColor.current
                             )
                         }
@@ -1101,7 +1101,7 @@ private fun LockWidgetContent(
                         else -> "${games.size} in library"
                     },
                     style = androidx.compose.ui.text.TextStyle(
-                        fontSize = 18.sp,
+                        fontSize = 21.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     color = OverclockedColors.TextPrimary,
@@ -1115,7 +1115,7 @@ private fun LockWidgetContent(
                 if (widget.target == "games" && games.isEmpty()) {
                     Text(
                         text = "Link a ROM folder",
-                        style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 17.sp),
                         color = OverclockedColors.TextMuted
                     )
                 }
@@ -1137,7 +1137,7 @@ private fun LockWidgetContent(
                 Text(
                     text = "$batteryLevel%",
                     style = androidx.compose.ui.text.TextStyle(
-                        fontSize = 18.sp,
+                        fontSize = 21.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     color = OverclockedColors.TextPrimary,
@@ -1151,7 +1151,7 @@ private fun LockWidgetContent(
                 }
                 Text(
                     text = subtext,
-                    style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+                    style = androidx.compose.ui.text.TextStyle(fontSize = 17.sp),
                     color = OverclockedColors.TextMuted
                 )
             }
