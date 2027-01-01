@@ -309,8 +309,9 @@ internal fun LauncherUi.HomeOverlays() {
                         onLaunchGame = { launchGame(it) },
                         onOpenGameDetails = { game ->
                             overlayUi.xMenuTarget = null
-                            homeDetailRequest = game
-                            screen = Screen.LIBRARY
+                            // Jan 1 batch item 3: detail opens over Home;
+                            // screen stays HOME so Back returns home.
+                            fullLayoutDetailGame = game
                         },
                         onEditArtwork = { overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forGame(it) },
                         onAddToPlaylist = { overlayUi.playlistPickerGame = it },
@@ -433,8 +434,9 @@ internal fun LauncherUi.HomeOverlays() {
                 onLaunchGame = { launchGame(it) },
                 onOpenGameDetails = { game ->
                     overlayUi.xMenuTarget = null
-                    homeDetailRequest = game
-                    screen = Screen.LIBRARY
+                    // Jan 1 batch item 3: detail opens over Home;
+                    // screen stays HOME so Back returns home.
+                    fullLayoutDetailGame = game
                 },
                 onEditGameArtwork = { overlayUi.artworkBrowserTarget = ArtworkBrowserTarget.forGame(it) },
                 onLaunchApp = { launchPackage(it) },

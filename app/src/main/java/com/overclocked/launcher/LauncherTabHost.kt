@@ -394,8 +394,9 @@ internal fun LauncherUi.LauncherTabHost(targetScreen: Screen, screenStateHolder:
                                 jumpBackInRanked = jumpBackInRanked,
                                 onOpenGameDetails = { game ->
                                     overlayUi.xMenuTarget = null
-                                    homeDetailRequest = game
-                                    screen = Screen.LIBRARY
+                                    // Jan 1 batch item 3: detail opens over Home;
+                                    // screen stays HOME so Back returns home.
+                                    fullLayoutDetailGame = game
                                 },
                                 driveModeUi = driveModeUi,
                                 statsStripVisible = statsStripVisible && (continuousCanvas || homePage == 0),

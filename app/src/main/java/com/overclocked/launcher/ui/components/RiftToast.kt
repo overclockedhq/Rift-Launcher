@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -77,10 +87,13 @@ import kotlinx.coroutines.withContext
  * sliver doubles as the countdown timer: across the ~3.5 s
  * hold it retracts toward the right edge and fades linearly,
  * reaching zero as the sheet rolls back in and dismisses.
- * A opens the target and B dismisses, but only once settled
- * into the hold phase (see [RiftToastBus.actionable]) so a
- * press aimed at the UI underneath is never stolen
- * mid-arrival; hint glyphs follow the button-style setting
+ * A opens the target and B dismisses from the moment the
+ * Blade arrives in-app (Chris Jan 1 batch: B did nothing and
+ * the first A hit the UI behind because A/B only went live
+ * after the ~900 ms settle). Focus is drawn into the Blade
+ * immediately so one A press acts on it. The in-game overlay
+ * host stays display-only: no focus, no A/B capture, ever.
+ * Hint glyphs follow the button-style setting
  * via [ButtonGlyph]. Tap opens too. No pause/reset on
  * interaction: A/tap/B end the countdown immediately, and the
  * next queued event starts its own. Events queue in
@@ -212,6 +225,18 @@ private fun BladeToast(
         RiftToastBus.remove(event.id)
     }
 
+    val bladeFocus = remember(event.id) { FocusRequester() }
+    var bladeFocused by remember(event.id) { mutableStateOf(false) }
+    LaunchedEffect(event.id, interactive) {
+        if (!interactive) return@LaunchedEffect
+        // Items 1+2: A/B live from arrival, focus drawn in now.
+        RiftToastBus.setActionable(event)
+        repeat(10) {
+            if (runCatching { bladeFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+            delay(32)
+        }
+    }
+
     LaunchedEffect(event.id) {
         // The Blade shink lands with the sliver's arrival.
         // ToastSound dedupes by event id, so the in-app/overlay
@@ -232,14 +257,11 @@ private fun BladeToast(
         phase = BladePhase.EXTEND
         delay(420)
         if (phase == BladePhase.EXIT) return@LaunchedEffect
-        // Settled (~900 ms in): A/B go live for the hold.
-        // Display-only (overlay) toasts never open the A/B
+        // Settled (~900 ms in): hold countdown starts. A/B have
+        // been live since arrival (interactive host only);
+        // display-only overlay toasts never open the A/B
         // window — the foreground app keeps its input.
-        // No pause/reset on interaction: A/tap opens and leaves,
-        // B dismisses; either ends the countdown immediately.
-        // The next queued event starts its own full countdown.
         phase = BladePhase.HOLD
-        if (interactive) RiftToastBus.setActionable(event)
         launch {
             holdProgress.animateTo(0f, tween(holdMs, easing = LinearEasing))
         }
@@ -368,10 +390,35 @@ private fun BladeToast(
                     ),
                     toastShape,
                 )
-                .border(1.dp, Color.White.copy(alpha = 0.10f), toastShape)
+                .border(
+                    if (bladeFocused) 2.dp else 1.dp,
+                    if (bladeFocused) colors.accent else Color.White.copy(alpha = 0.10f),
+                    toastShape,
+                )
                 .then(
                     if (interactive) {
-                        Modifier.clickable(
+                        Modifier
+                            .focusRequester(bladeFocus)
+                            .onFocusChanged { bladeFocused = it.isFocused }
+                            .focusable()
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type != KeyEventType.KeyDown || ev.nativeKeyEvent.repeatCount > 0) {
+                                    return@onPreviewKeyEvent false
+                                }
+                                when (ev.key) {
+                                    Key.ButtonA, Key.Enter, Key.DirectionCenter -> {
+                                        if (event.target != RiftToastTarget.None) onOpen(event)
+                                        RiftToastBus.requestDismiss(event.id)
+                                        true
+                                    }
+                                    Key.ButtonB, Key.Back, Key.Escape -> {
+                                        RiftToastBus.requestDismiss(event.id)
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .clickable(
                             interactionSource = tapInteraction,
                             indication = null,
                         ) {

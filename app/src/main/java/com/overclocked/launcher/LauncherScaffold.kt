@@ -531,10 +531,10 @@ internal fun LauncherUi.LauncherScaffold() {
                     // toast sits in its hold phase, A opens its
                     // target and B dismisses it. The toast never
                     // takes focus; this preview interceptor is the
-                    // only place the keys are claimed, and only in
-                    // the hold window (RiftToastBus.actionable), so
-                    // a press during seed/beat/extend still belongs
-                    // to the UI underneath.
+                    // only place the keys are claimed, and from arrival
+                    // (RiftToastBus.actionable, set immediately by
+                    // the interactive host) so one A press acts on
+                    // the Blade and B always dismisses in-app.
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         if (event.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent false
@@ -903,13 +903,12 @@ internal fun LauncherUi.LauncherScaffold() {
                     onLaunchGame = ::launchGame,
                     onOpenGameDetails = { game ->
                         val cyberFull = themeFullLayout && (riftTheme.baseId == "cyber" || riftTheme.id == "cyber")
-                        if (cyberFull) {
-                            fullLayoutDetailGame = game
-                        } else {
-                            homeDetailRequest = game
-                            fullLayoutOverlay = true
-                            screen = Screen.LIBRARY
-                        }
+                        // Jan 1 batch item 3: Game Details opens
+                        // over the current (Home) screen for every
+                        // theme; never switch to LIBRARY first, so
+                        // the background stays Home and Back lands
+                        // back on Home, not the Games tab.
+                        fullLayoutDetailGame = game
                     },
                     onOpenConsole = { system ->
                         val cyberFull = themeFullLayout && (riftTheme.baseId == "cyber" || riftTheme.id == "cyber")

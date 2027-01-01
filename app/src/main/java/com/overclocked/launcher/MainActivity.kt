@@ -2151,6 +2151,10 @@ fun LauncherApp(
         fullLayoutConsole = null
         fullLayoutSettingsDeep = false
         fullLayoutDetailGame = null
+        // Jan 1 batch item 5: Home always clears the compat
+        // quick-report card too (it used to stay up until
+        // Not now / B). No hint needed; Home means home.
+        com.overclocked.launcher.data.CompatReports.dismiss()
         emulatorPickerGame = null
         statDetail = null
         quickSettingsOpen = false

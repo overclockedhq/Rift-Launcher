@@ -141,9 +141,10 @@ object CompatReports {
         driver: String,
         manualFps: Double?,
         notes: String,
+        settingsOverride: Map<String, String>? = null,
     ) {
         val epoch = promptEpoch
-        scope.launch { submit(context, prepared, rating, driver, manualFps, notes, epoch) }
+        scope.launch { submit(context, prepared, rating, driver, manualFps, notes, epoch, settingsOverride) }
     }
 
     fun backToReport(prepared: Prepared, rating: String?, notes: String, driver: String) {
@@ -165,9 +166,10 @@ object CompatReports {
         manualFps: Double?,
         notes: String = "",
         epoch: Int = promptEpoch,
+        settingsOverride: Map<String, String>? = null,
     ) {
         val cleanNotes = CompatReportNotes.forPayload(notes)
-        val body = payload(prepared, rating, driver, manualFps, cleanNotes)
+        val body = payload(prepared, rating, driver, manualFps, cleanNotes, settingsOverride)
         CompatReportStore.setLastDriver(context, prepared.siteEmulator, driver)
         val result = post(context, body)
         when (result) {
@@ -248,9 +250,9 @@ object CompatReports {
 
     @Volatile var deviceAccessEnabled: Boolean = false
 
-    private fun payload(prepared: Prepared, rating: String, driver: String, manualFps: Double?, notes: String): JSONObject {
+    private fun payload(prepared: Prepared, rating: String, driver: String, manualFps: Double?, notes: String, settingsOverride: Map<String, String>? = null): JSONObject {
         val settings = JSONObject()
-        prepared.settings.entries.take(30).forEach { (k, v) ->
+        (settingsOverride ?: prepared.settings).entries.take(30).forEach { (k, v) ->
             if (k.matches(Regex("^[a-z_]{1,30}$"))) settings.put(k, v.take(200))
         }
         if (driver.isNotBlank() && !settings.has("gpu_driver") && prepared.siteEmulator != "RetroArch") {

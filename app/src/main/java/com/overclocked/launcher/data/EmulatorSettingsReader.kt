@@ -165,8 +165,16 @@ object EmulatorSettingsReader {
     }
 
     fun titleId16(uri: String?): String? {
-        val name = uri?.let { android.net.Uri.parse(it).lastPathSegment } ?: uri ?: return null
-        return Regex("[0-9A-Fa-f]{16}").find(name)?.value?.uppercase()
+        // Jan 1 batch item 6 audit: per-game Eden config
+        // (config/custom/<TITLEID>.ini) was only found when the
+        // ROM *filename* carried the 16-hex title id; otherwise
+        // the global config silently won (Hades showed global
+        // 4x, Chris's per-game is 2x). Search the whole decoded
+        // URI/path, not just the last segment. Settings are
+        // also editable in the sheet now, so a miss is fixable
+        // before sending instead of silently wrong.
+        val decoded = uri?.let { android.net.Uri.decode(it) } ?: return null
+        return Regex("(?<![0-9A-Fa-f])[0-9A-Fa-f]{16}(?![0-9A-Fa-f])").find(decoded)?.value?.uppercase()
     }
 
     fun titleId8(uri: String?): String? {

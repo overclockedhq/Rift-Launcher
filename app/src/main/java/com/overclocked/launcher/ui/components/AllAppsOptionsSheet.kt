@@ -316,18 +316,15 @@ fun AllAppsOptionsSheet(
                     onFocus = { focus = it },
                     bounds = bounds,
                 )
-                var contentBounds by remember { mutableStateOf<Rect?>(null) }
-                Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { contentBounds = it.boundsInRoot() }) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                     val indicator = bounds[focus]
-                    val origin = contentBounds
-                    if (indicator != null && origin != null && focus != SheetFocus.LAUNCH) {
-                        val x by animateFloatAsState(indicator.left - origin.left, tween(if (reduce) 0 else 250, easing = SheetEase), label = "fx")
-                        val y by animateFloatAsState(indicator.top - origin.top, tween(if (reduce) 0 else 250, easing = SheetEase), label = "fy")
+                    if (indicator != null && focus != SheetFocus.LAUNCH) {
+                        val x by animateFloatAsState(indicator.left, tween(if (reduce) 0 else 250, easing = SheetEase), label = "fx")
+                        val y by animateFloatAsState(indicator.top, tween(if (reduce) 0 else 250, easing = SheetEase), label = "fy")
                         val w by animateFloatAsState(indicator.width, tween(if (reduce) 0 else 250, easing = SheetEase), label = "fw")
                         val h by animateFloatAsState(indicator.height, tween(if (reduce) 0 else 250, easing = SheetEase), label = "fh")
                         Box(
                             Modifier
-                                .zIndex(2f)
                                 .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
                                 .size(with(LocalDensity.current) { w.toDp() }, with(LocalDensity.current) { h.toDp() })
                                 .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.15f), accent.copy(alpha = 0.03f))))
@@ -507,7 +504,6 @@ private fun TextAction(
     val preview = LocalSheetPreview.current
     Row(
         modifier
-            .then(if (focused) Modifier.border(2.dp, SheetInk, RoundedCornerShape(canvasPx(10f))) else Modifier)
             .height(canvasPx(68f))
             .widthIn(min = canvasPx(minWidth))
             .onFocusChanged { if (it.isFocused && !preview) onFocus() }
@@ -542,11 +538,11 @@ private fun EditColumn(
         AppIconTile(app.label, app.icon, canvasPx(48f), packageName = app.packageName)
         Spacer(Modifier.width(canvasPx(18f)))
         Column {
-            Text(if (customArt) "Custom artwork set" else "Stock icon", style = sans(canvasSp(26f), 600, SheetInk))
+            Text(if (customArt) "Custom artwork set" else "Stock icon", style = sans(canvasSp(22f), 600, SheetInk))
             Spacer(Modifier.height(canvasPx(4f)))
             Text(
                 if (customArt) "Shown on the squircle tile in All Apps and on Home." else "The app's own icon shows until you pick artwork.",
-                style = sans(canvasSp(19f), 400, SheetMuted),
+                style = sans(canvasSp(16f), 400, SheetMuted),
             )
         }
     }
@@ -554,7 +550,7 @@ private fun EditColumn(
     SheetRow(SheetFocus.META, SallyStrokeIcons.Edit, "Edit metadata", "Name and details Rift shows", null, false, accent, focus, bounds, onFocus, onMeta)
     SheetRow(SheetFocus.TREAT, SallyStrokeIcons.Swap, "Treat as", "Show this in your games or your apps", if (gameFlag) "Game" else "App", treatOpen, accent, focus, bounds, onFocus, onTreat)
     if (treatOpen) {
-        SegmentRow(SheetFocus.TREAT_SEG, listOf("App", "Game"), if (gameFlag) "Game" else "App", accent, focus, bounds, onFocus) {
+        SegmentRow(SheetFocus.TREAT_SEG, listOf("App", "Game"), if (gameFlag) "Game" else "App", accent, bounds, onFocus) {
             onSetGame(it == "Game")
         }
     }
@@ -580,7 +576,7 @@ private fun RightColumn(
     val catLabel = categorySheetLabel(category)
     SheetRow(SheetFocus.CATEGORY, SallyStrokeIcons.Tag, "Category", "Which All Apps filter this appears under", catLabel, categoryOpen, accent, focus, bounds, onFocus, onCategory)
     if (categoryOpen) {
-        SegmentRow(SheetFocus.CATEGORY_SEG, listOf("All", "Emulators", "Games", "Media", "Tools"), catLabel, accent, focus, bounds, onFocus) { pick ->
+        SegmentRow(SheetFocus.CATEGORY_SEG, listOf("All", "Emulators", "Games", "Media", "Tools"), catLabel, accent, bounds, onFocus) { pick ->
             onSetCategory(
                 when (pick) {
                     "Emulators" -> AppCategory.EMULATORS
@@ -601,9 +597,9 @@ private fun RightColumn(
 @Composable
 private fun SectionHead(title: String, note: String?) {
     Row(Modifier.fillMaxWidth().height(canvasPx(66f)).padding(horizontal = canvasPx(20f)), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = mono(canvasSp(17f), 500, SheetMuted, 0.12f))
+        Text(title, style = mono(canvasSp(14f), 500, SheetMuted, 0.12f))
         Spacer(Modifier.weight(1f))
-        if (note != null) Text(note, style = sans(canvasSp(19f), 400, SheetMuted))
+        if (note != null) Text(note, style = sans(canvasSp(16f), 400, SheetMuted))
     }
 }
 
@@ -631,24 +627,19 @@ private fun SheetRow(
             .onGloballyPositioned { bounds[id] = it.boundsInRoot() }
             .onFocusChanged { if (it.isFocused && !preview) onFocus(id) }
             .clickable(onClick = onClick)
-            .then(
-                if (focus == id) Modifier
-                    .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.15f), accent.copy(alpha = 0.03f))))
-                    .border(2.dp, SheetInk, RoundedCornerShape(canvasPx(10f)))
-                else Modifier
-            )
+            .then(if (focus == id) Modifier.background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.15f), accent.copy(alpha = 0.03f)))) else Modifier)
             .padding(horizontal = canvasPx(20f)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = if (danger) accent else SheetMuted, modifier = Modifier.size(canvasPx(26f)))
         Spacer(Modifier.width(canvasPx(18f)))
         Column(Modifier.weight(1f)) {
-            Text(title, style = sans(canvasSp(26f), 600, if (danger) accent else SheetInk))
+            Text(title, style = sans(canvasSp(22f), 600, if (danger) accent else SheetInk))
             Spacer(Modifier.height(canvasPx(4f)))
-            Text(desc, style = sans(canvasSp(19f), 400, SheetMuted))
+            Text(desc, style = sans(canvasSp(16f), 400, SheetMuted))
         }
         if (value != null) {
-            Text(value, style = sans(canvasSp(23f), 500, accent))
+            Text(value, style = sans(canvasSp(20f), 500, accent))
             Spacer(Modifier.width(canvasPx(8f)))
             Icon(SallyStrokeIcons.Down, null, tint = SheetMuted, modifier = Modifier.size(canvasPx(20f)).rotate(chev))
         } else {
@@ -663,7 +654,6 @@ private fun SegmentRow(
     options: List<String>,
     selected: String,
     accent: Color,
-    focus: SheetFocus,
     bounds: MutableMap<SheetFocus, Rect>,
     onFocus: (SheetFocus) -> Unit,
     onPick: (String) -> Unit,
@@ -676,7 +666,6 @@ private fun SegmentRow(
             .padding(start = canvasPx(64f))
             .onGloballyPositioned { bounds[id] = it.boundsInRoot() }
             .onFocusChanged { if (it.isFocused && !preview) onFocus(id) }
-            .then(if (focus == id) Modifier.border(2.dp, SheetInk, RoundedCornerShape(canvasPx(10f))) else Modifier)
             .focusable(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(canvasPx(30f)),
@@ -718,9 +707,10 @@ private fun FooterRow(pinToast: Boolean, appLabel: String, accent: Color) {
 
 @Composable
 private fun HintChip(key: String, label: String, color: Color) {
+    val ring = xboxHintColor(key) ?: color // Jan 1 item 4 canonical Xbox colors
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(canvasPx(32f)).border(1.5.dp, color, CircleShape), contentAlignment = Alignment.Center) {
-            Text(key, style = riftTitle(canvasSp(15f), 600, color))
+        Box(Modifier.size(canvasPx(32f)).border(1.5.dp, ring, CircleShape), contentAlignment = Alignment.Center) {
+            Text(key, style = riftTitle(canvasSp(15f), 600, ring))
         }
         Spacer(Modifier.width(canvasPx(8f)))
         Text(label, style = mono(canvasSp(14f), 500, SheetMuted, 0.06f))
