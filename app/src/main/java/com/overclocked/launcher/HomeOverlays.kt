@@ -197,6 +197,7 @@ import com.overclocked.launcher.data.QuickSettingsToggleDefaults
 import com.overclocked.launcher.data.SteamGridDb
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.data.tileSizeForCells
+import com.overclocked.launcher.ui.components.AddToPlaylistOverlay
 import com.overclocked.launcher.ui.components.AddWidgetPickerSheet
 import com.overclocked.launcher.ui.components.FOCUS_LOST_PREFIX
 import com.overclocked.launcher.ui.components.ArtworkFitSheet
@@ -501,35 +502,11 @@ internal fun LauncherUi.HomeOverlays() {
                 },
                 playlistPickerGame = overlayUi.playlistPickerGame,
                 playlists = playlists,
-                onPickPlaylist = { playlist ->
-                    overlayUi.playlistPickerGame?.let { game ->
-                        scope.launch {
-                            repository.addGameToPlaylist(playlist.id, game.id)
-                        }
-                        Toast.makeText(
-                            context,
-                            "Added to ${playlist.name}",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    overlayUi.playlistPickerGame = null
-                },
-                onCreatePlaylist = { name ->
-                    overlayUi.playlistPickerGame?.let { game ->
-                        scope.launch {
-                            val created = repository.addPlaylist(name)
-                            repository.addGameToPlaylist(created.id, game.id)
-                        }
-                        Toast.makeText(
-                            context,
-                            "Added to $name",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    overlayUi.playlistPickerGame = null
-                },
+                onPickPlaylist = { },
+                onCreatePlaylist = { },
                 onDismissPlaylist = { overlayUi.playlistPickerGame = null }
             )
+            AddToPlaylistOverlay()
             if (overlayUi.addPageDialogOpen) {
                 AddPageTemplateDialog(
                     onAddPage = { kind -> addHomePage(kind) },

@@ -3605,6 +3605,11 @@ class LauncherRepository(private val context: Context) {
         } ?: emptyList()
     }
 
+    private fun Preferences.storedPlaylists(): List<Playlist> =
+        this[playlistsKey]?.let {
+            runCatching { json.decodeFromString<List<Playlist>>(it) }.getOrNull()
+        } ?: emptyList()
+
     /** Create a playlist and return it. Names are trimmed; blank names are rejected by the caller. */
     suspend fun addPlaylist(name: String): Playlist {
         val playlist = Playlist(
@@ -3612,40 +3617,79 @@ class LauncherRepository(private val context: Context) {
             name = name.trim(),
             createdEpochMs = System.currentTimeMillis()
         )
-        val current = playlists.first().toMutableList()
-        current += playlist
-        context.launcherDataStore.edit { it[playlistsKey] = json.encodeToString(current) }
+        context.launcherDataStore.edit { prefs ->
+            prefs[playlistsKey] = json.encodeToString(prefs.storedPlaylists() + playlist)
+        }
         return playlist
     }
 
-    suspend fun renamePlaylist(playlistId: String, name: String) {
-        val current = playlists.first().map {
-            if (it.id == playlistId) it.copy(name = name.trim()) else it
+    /**
+     * Create a playlist that already contains [gameId]. Duplicate names
+     * are compared case-insensitively inside the same DataStore write.
+     */
+    suspend fun createPlaylistWithGame(name: String, gameId: String): CreatePlaylistOutcome {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return CreatePlaylistOutcome.Failed
+        var created: Playlist? = null
+        var duplicate: Playlist? = null
+        context.launcherDataStore.edit { prefs ->
+            val current = prefs.storedPlaylists()
+            val hit = current.firstOrNull { it.name.trim().equals(trimmed, ignoreCase = true) }
+            if (hit != null) {
+                duplicate = hit
+                return@edit
+            }
+            val playlist = Playlist(
+                id = "pl-${System.currentTimeMillis()}-${(0..9999).random()}",
+                name = trimmed,
+                gameIds = listOf(gameId),
+                createdEpochMs = System.currentTimeMillis(),
+            )
+            created = playlist
+            prefs[playlistsKey] = json.encodeToString(current + playlist)
         }
-        context.launcherDataStore.edit { it[playlistsKey] = json.encodeToString(current) }
+        duplicate?.let { return CreatePlaylistOutcome.Duplicate(it) }
+        created?.let { return CreatePlaylistOutcome.Created(it) }
+        return CreatePlaylistOutcome.Failed
+    }
+
+    suspend fun renamePlaylist(playlistId: String, name: String) {
+        context.launcherDataStore.edit { prefs ->
+            val current = prefs.storedPlaylists().map {
+                if (it.id == playlistId) it.copy(name = name.trim()) else it
+            }
+            prefs[playlistsKey] = json.encodeToString(current)
+        }
     }
 
     suspend fun deletePlaylist(playlistId: String) {
-        val current = playlists.first().filterNot { it.id == playlistId }
-        context.launcherDataStore.edit { it[playlistsKey] = json.encodeToString(current) }
+        context.launcherDataStore.edit { prefs ->
+            prefs[playlistsKey] = json.encodeToString(prefs.storedPlaylists().filterNot { it.id == playlistId })
+        }
     }
 
     /** Add a game to a playlist (no-op when already there). Returns false when the playlist is gone. */
     suspend fun addGameToPlaylist(playlistId: String, gameId: String): Boolean {
-        val current = playlists.first()
-        if (current.none { it.id == playlistId }) return false
-        val updated = current.map {
-            if (it.id == playlistId && gameId !in it.gameIds) it.copy(gameIds = it.gameIds + gameId) else it
+        var found = false
+        context.launcherDataStore.edit { prefs ->
+            val current = prefs.storedPlaylists()
+            if (current.none { it.id == playlistId }) return@edit
+            found = true
+            val updated = current.map {
+                if (it.id == playlistId && gameId !in it.gameIds) it.copy(gameIds = it.gameIds + gameId) else it
+            }
+            prefs[playlistsKey] = json.encodeToString(updated)
         }
-        context.launcherDataStore.edit { it[playlistsKey] = json.encodeToString(updated) }
-        return true
+        return found
     }
 
     suspend fun removeGameFromPlaylist(playlistId: String, gameId: String) {
-        val updated = playlists.first().map {
-            if (it.id == playlistId) it.copy(gameIds = it.gameIds - gameId) else it
+        context.launcherDataStore.edit { prefs ->
+            val updated = prefs.storedPlaylists().map {
+                if (it.id == playlistId) it.copy(gameIds = it.gameIds - gameId) else it
+            }
+            prefs[playlistsKey] = json.encodeToString(updated)
         }
-        context.launcherDataStore.edit { it[playlistsKey] = json.encodeToString(updated) }
     }
 
     /** Epoch ms each game id was first seen in a scan (v0.4.5 — "Recently Added"). */
