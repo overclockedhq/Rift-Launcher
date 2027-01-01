@@ -1001,6 +1001,13 @@ data class Playlist(
     val createdEpochMs: Long = 0
 )
 
+/** Result of creating a playlist that should also receive a game. */
+sealed class CreatePlaylistOutcome {
+    data class Created(val playlist: Playlist) : CreatePlaylistOutcome()
+    data class Duplicate(val playlist: Playlist) : CreatePlaylistOutcome()
+    data object Failed : CreatePlaylistOutcome()
+}
+
 /**
  * The play session in progress, if any: what was launched from the
  * launcher and when. Written when a game/app launches, read and cleared

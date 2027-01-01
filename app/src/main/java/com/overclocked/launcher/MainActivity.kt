@@ -8693,16 +8693,6 @@ internal fun HomeDetailAndPlaylistSheets(
             )
         }
     }
-    playlistPickerGame?.let { game ->
-        com.overclocked.launcher.ui.components.HomePlaylistPickerSheet(
-            gameTitle = game.title,
-            gameId = game.id,
-            playlists = playlists,
-            onPick = onPickPlaylist,
-            onCreate = onCreatePlaylist,
-            onDismiss = onDismissPlaylist
-        )
-    }
 }
 
 /** What a Y context menu was opened over (v0.2.3, bug 48). */
