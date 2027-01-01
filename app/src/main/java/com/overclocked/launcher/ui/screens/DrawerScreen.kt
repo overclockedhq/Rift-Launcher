@@ -331,11 +331,19 @@ fun AppDrawerTab(
             }
         }
 
+        // Dec 31 fix: xPressRequests is a session counter, so on entry it
+        // still holds presses from before All Apps opened. Seeding the
+        // handled count with the entry value stops the effect replaying a
+        // stale press as a jump-to-"A" with the letter bubble showing.
+        var handledXPressRequests by remember { mutableIntStateOf(xPressRequests) }
         androidx.compose.runtime.LaunchedEffect(xPressRequests) {
-            if (xPressRequests > 0 && filtered.isNotEmpty() && menuApp == null) {
+            if (xPressRequests > handledXPressRequests) {
+                handledXPressRequests = xPressRequests
+            if (filtered.isNotEmpty() && menuApp == null) {
                 val letter = scrubLetter ?: letterOf(focusedApp ?: filtered.getOrNull(focusedIndex))
                 jumpToLetter(letter, keepAlpha = true, showBubble = true)
                 scrubbing = true
+            }
             }
         }
 
@@ -618,7 +626,9 @@ fun AppDrawerTab(
                 AllAppsAlphabetRail(
                     letters = ALL_APPS_LETTERS,
                     present = firstIndexForLetter.keys,
-                    current = currentLetter,
+                    // No letter highlighted until the rail is actually
+                    // touched or deliberately navigated to (Dec 31).
+                    current = if (scrubbing || zone == AllAppsZone.ALPHA) currentLetter else null,
                     scrubbing = scrubbing,
                     scale = scale,
                     density = density,
@@ -640,7 +650,7 @@ fun AppDrawerTab(
 
             val shownLetter = bubbleLetter
             val shownApp = bubbleApp
-            if (shownLetter != null && shownApp != null) {
+            if (shownLetter != null && shownApp != null && (scrubbing || zone == AllAppsZone.ALPHA)) {
                 AllAppsLetterBubble(
                     letter = shownLetter,
                     appName = shownApp.label,
@@ -843,7 +853,7 @@ private fun AllAppsFilterTabs(
 private fun AllAppsAlphabetRail(
     letters: List<Char>,
     present: Set<Char>,
-    current: Char,
+    current: Char?,
     scrubbing: Boolean,
     scale: Float,
     density: Density,
@@ -857,7 +867,7 @@ private fun AllAppsAlphabetRail(
     fun px(v: Float) = (v * scale).dp
     fun sp(v: Float) = with(density) { (v * scale).dp.toSp() }
     val accent = LocalAccentColor.current
-    val center = letters.indexOf(current).coerceAtLeast(0)
+    val center = current?.let { letters.indexOf(it) } ?: -1
     var railTop by remember { mutableStateOf(0f) }
     var railHeight by remember { mutableStateOf(1f) }
     Box(
@@ -965,7 +975,7 @@ private fun AllAppsAlphabetRail(
                 ) {
                     Text(
                         text = letter.toString(),
-                        style = mono(sp(16f).value, if (i == center) 700 else 500, color),
+                        style = mono(sp(16f).value, if (live && i == center) 700 else 500, color),
                         modifier = Modifier.graphicsLayer {
                             translationX = animShift
                             scaleX = animScale

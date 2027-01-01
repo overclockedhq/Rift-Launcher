@@ -293,7 +293,7 @@ internal fun AchievementsRedesign(
                     if (shown.isEmpty()) {
                         Text("Nothing in this filter.", style = redesignBody(18f, 500, RedesignMuted))
                     } else {
-                        LazyVerticalGrid(columns = GridCells.Fixed(4), horizontalArrangement = Arrangement.spacedBy(canvasPx(12f)), verticalArrangement = Arrangement.spacedBy(canvasPx(12f)), modifier = Modifier.weight(1f)) {
+                        LazyVerticalGrid(columns = GridCells.Fixed(4), horizontalArrangement = Arrangement.spacedBy(canvasPx(16f)), verticalArrangement = Arrangement.spacedBy(canvasPx(16f)), modifier = Modifier.weight(1f)) {
                             itemsIndexed(shown, key = { _, item -> item.id }) { index, item ->
                                 AchievementCell(item, if (index == 0) firstFocus else null) { focusedAch = item }
                             }
@@ -325,7 +325,7 @@ private fun AchievementCell(item: RetroAchievements.RaAchievement, focus: FocusR
     var badge by remember(item.badgeName, item.unlocked) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     LaunchedEffect(item.badgeName, item.unlocked) {
         val url = RetroAchievements.badgeUrl(item.badgeName, item.unlocked)
-        badge = if (url == null) null else withContext(Dispatchers.IO) { RemoteImageCache.bitmap(context, url, 128)?.asImageBitmap() }
+        badge = if (url == null) null else withContext(Dispatchers.IO) { RemoteImageCache.bitmap(context, url, 256)?.asImageBitmap() }
     }
     var focused by remember { mutableStateOf(false) }
     Column(
@@ -334,11 +334,14 @@ private fun AchievementCell(item: RetroAchievements.RaAchievement, focus: FocusR
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
             .focusOutline(focused = focused)
             .clickable { onFocus() }
-            .padding(canvasPx(8f)),
+            .padding(canvasPx(12f)),
     ) {
-        Box(Modifier.size(canvasPx(66f)).clip(RoundedCornerShape(canvasPx(8f))).background(Color(0xFF1C1B21)), contentAlignment = Alignment.Center) {
+        // Size-up (Dec 31): 66 -> 140 canvas px icon, title 13 -> 20.
+        // Same cell, colors and layout; only scale changes.
+        Box(Modifier.size(canvasPx(140f)).clip(RoundedCornerShape(canvasPx(16f))).background(Color(0xFF1C1B21)), contentAlignment = Alignment.Center) {
             if (badge != null) Image(badge!!, item.title, Modifier.fillMaxSize().graphicsLayer { alpha = if (item.unlocked) 1f else 0.65f }, contentScale = ContentScale.Crop)
         }
-        Text(item.title, style = redesignTitle(13f, 600, if (item.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(canvasPx(10f)))
+        Text(item.title, style = redesignTitle(20f, 600, if (item.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

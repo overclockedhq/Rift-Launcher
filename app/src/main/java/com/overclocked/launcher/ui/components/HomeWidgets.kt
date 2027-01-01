@@ -106,6 +106,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -3389,6 +3390,15 @@ private fun JumpBackInHeroCard(
     val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
     var resumeFocused by remember { mutableStateOf(false) }
     var cardFocused by remember { mutableStateOf(false) }
+    // Dec 31 crack layering: the hero crack must paint in
+    // HomeWidgetCard's overlay slot (drawn after the focus-ring
+    // sibling), like the Home pin fixed in PR #268. Inside content()
+    // the ring halo painted over it. Hero bounds are captured so the
+    // overlay crack keeps the exact hero-area geometry in both the
+    // glass face and the non-glass HeroArea layouts.
+    var heroBounds by remember { mutableStateOf<Rect?>(null) }
+    var overlayOrigin by remember { mutableStateOf<Offset?>(null) }
+    val crackDensity = LocalDensity.current
     var railOffset by remember(alsoRecent.map { it.id }) { mutableIntStateOf(0) }
     LaunchedEffect(alsoRecent.size, cardFocused, editing, reduceEffects) {
         if (alsoRecent.size <= 4 || editing || reduceEffects) return@LaunchedEffect
@@ -3433,6 +3443,36 @@ private fun JumpBackInHeroCard(
         onLongClick = onPickUp,
         onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id)) },
         onFocusState = { resumeFocused = it },
+        overlay = {
+            if (resumeIndicator && resumeUi != null) {
+                Box(
+                    Modifier.fillMaxSize().onGloballyPositioned {
+                        overlayOrigin = it.positionInRoot()
+                    }
+                ) {
+                    val bounds = heroBounds
+                    val origin = overlayOrigin
+                    if (bounds != null && origin != null) {
+                        RunningIndicator(
+                            modifier = Modifier
+                                .offset(
+                                    x = with(crackDensity) { (bounds.left - origin.x).toDp() },
+                                    y = with(crackDensity) { (bounds.top - origin.y).toDp() },
+                                )
+                                .size(
+                                    with(crackDensity) { bounds.width.toDp() },
+                                    with(crackDensity) { bounds.height.toDp() },
+                                ),
+                            sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                            variant = IndicatorVariant.BANNER,
+                            focused = resumeFocused,
+                            seed = resumeKey ?: "jump",
+                            targetKey = resumeKey,
+                        )
+                    }
+                }
+            }
+        },
     ) {
         if (isGlassTheme() && game != null) {
             val cols = size.spanCols()
@@ -3456,6 +3496,12 @@ private fun JumpBackInHeroCard(
             Box(
                 Modifier
                     .fillMaxSize()
+                    .onGloballyPositioned {
+                        heroBounds = Rect(
+                            it.positionInRoot(),
+                            Size(it.size.width.toFloat(), it.size.height.toFloat()),
+                        )
+                    }
                     .then(if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier)
                     .focusGroup()
                     .focusProperties {
@@ -3491,16 +3537,8 @@ private fun JumpBackInHeroCard(
                         }
                     },
                 )
-                if (resumeIndicator && resumeUi != null) {
-                    RunningIndicator(
-                        modifier = Modifier.fillMaxSize(),
-                        sealStartMs = resumeUi.sealStartFor(resumeKey, null),
-                        variant = IndicatorVariant.BANNER,
-                        focused = resumeFocused,
-                        seed = resumeKey ?: "jump",
-                        targetKey = resumeKey,
-                    )
-                }
+                // Crack paints in the overlay slot above (Dec 31),
+                // after the focus ring, at these hero bounds.
             }
             return@HomeWidgetCard
         }
@@ -3538,7 +3576,16 @@ private fun JumpBackInHeroCard(
                 }
                 @Composable
                 fun HeroArea(modifier: Modifier, compactHero: Boolean) {
-                    Box(modifier.then(if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier)) {
+                    Box(
+                        modifier
+                            .onGloballyPositioned {
+                                heroBounds = Rect(
+                                    it.positionInRoot(),
+                                    Size(it.size.width.toFloat(), it.size.height.toFloat()),
+                                )
+                            }
+                            .then(if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier)
+                    ) {
                         val heroArt = lookArt?.art
                         if (heroArt != null) {
                             ArtworkImage(bitmap = heroArt, fit = ArtworkFit.DEFAULT, modifier = Modifier.fillMaxSize())
@@ -3547,17 +3594,9 @@ private fun JumpBackInHeroCard(
                             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(accent.copy(alpha = 0.28f), Color(0xFF1A1920)))))
                         }
                         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(0f to Color(0xCC121116), 0.45f to Color(0x80121116), 1f to Color(0xE6121116))))
-                        // Indicator after scrim (Dec 31) so gradient does not dim crack.
-                        if (resumeIndicator && resumeUi != null) {
-                            RunningIndicator(
-                                modifier = Modifier.fillMaxSize(),
-                                sealStartMs = resumeUi.sealStartFor(resumeKey, null),
-                                variant = IndicatorVariant.BANNER,
-                                focused = resumeFocused,
-                                seed = resumeKey ?: "jump",
-                                targetKey = resumeKey,
-                            )
-                        }
+                        // Crack paints in the overlay slot (Dec 31),
+                        // after the focus ring and this scrim, at the
+                        // captured HeroArea bounds.
                         if (resumeRunning && !compactHero) {
                             Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp).clip(RoundedCornerShape(999.dp)).background(accent).padding(horizontal = 9.dp, vertical = 4.dp)) {
                                 Text("RESUME", style = sans(9.5f, 800, accent.readableOn()), maxLines = 1)

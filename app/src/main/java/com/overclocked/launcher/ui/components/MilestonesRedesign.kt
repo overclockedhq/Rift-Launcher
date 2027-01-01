@@ -184,31 +184,33 @@ internal fun MilestonesRedesign(
                     onFinished = { playingUnlock = null },
                 )
             }
+            // Size-up (Dec 31): top stat row 78 -> 128 canvas px tall,
+            // type/rings scaled with it; game grid below keeps ~2.5 rows.
             Row(
-                Modifier.fillMaxWidth().height(canvasPx(78f)),
+                Modifier.fillMaxWidth().height(canvasPx(128f)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(Modifier.width(canvasPx(470f)), verticalAlignment = Alignment.CenterVertically) {
-                    ProgressRing(overallPercent, sizePx = 84f)
+                    ProgressRing(overallPercent, sizePx = 112f)
                     Spacer(Modifier.width(canvasPx(18f)))
                     Column {
                         Row(verticalAlignment = Alignment.Bottom) {
-                            Text("$unlocked", style = redesignTitle(44f, 600))
-                            Text(" / ${states.size}", style = redesignTitle(28f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
+                            Text("$unlocked", style = redesignTitle(60f, 600))
+                            Text(" / ${states.size}", style = redesignTitle(36f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(10f)))
                         }
-                        Text("milestone types unlocked", style = redesignBody(18f, 500, RedesignMuted))
+                        Text("milestone types unlocked", style = redesignBody(21f, 500, RedesignMuted))
                     }
                 }
                 StatDivider()
-                Row(Modifier.width(canvasPx(320f)), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.width(canvasPx(340f)), verticalAlignment = Alignment.CenterVertically) {
                     FlameMark()
                     Spacer(Modifier.width(canvasPx(14f)))
                     Column {
                         Row(verticalAlignment = Alignment.Bottom) {
-                            Text("$streak", style = redesignTitle(44f, 600))
-                            Text(" days", style = redesignTitle(28f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
+                            Text("$streak", style = redesignTitle(60f, 600))
+                            Text(" days", style = redesignTitle(36f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(10f)))
                         }
-                        Text("Current streak · Best $bestStreak", style = redesignBody(18f, 500, RedesignMuted))
+                        Text("Current streak · Best $bestStreak", style = redesignBody(20f, 500, RedesignMuted))
                     }
                 }
                 StatDivider()
@@ -216,23 +218,23 @@ internal fun MilestonesRedesign(
                     Column(Modifier.weight(1f)) {
                         Text(
                             if (next?.def?.id == "total-10") "NEXT CLOSEST · +${next.def.points} PTS" else "TIME WELL SPENT",
-                            style = redesignMono(15f, 700, accent),
+                            style = redesignMono(17f, 700, accent),
                         )
-                        Text("Time Well Spent", style = redesignTitle(29f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Time Well Spent", style = redesignTitle(36f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             timeSpent?.progressText?.ifBlank { null }?.let { "$it · ${timeSpent.remainingText}" }
                                 ?: "${"%.1f".format(hoursPlayed)} hrs played",
-                            style = redesignBody(18f, 500, RedesignMuted),
+                            style = redesignBody(21f, 500, RedesignMuted),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    ProgressRing(((timeSpent?.progressFraction ?: 1f) * 100).toInt(), sizePx = 64f)
+                    ProgressRing(((timeSpent?.progressFraction ?: 1f) * 100).toInt(), sizePx = 88f)
                 }
                 StatDivider()
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Text("%,d".format(points), style = redesignTitle(44f, 600))
-                    Text("Rift points", style = redesignBody(18f, 500, RedesignMuted))
+                    Text("%,d".format(points), style = redesignTitle(60f, 600))
+                    Text("Rift points", style = redesignBody(21f, 500, RedesignMuted))
                     Text("Milestones %,d · Achievements %,d".format(milestonePoints, raPoints), style = redesignMono(15f, 600, RedesignMuted))
                 }
             }
@@ -418,7 +420,7 @@ internal fun ProgressRing(percent: Int, modifier: Modifier = Modifier, animate: 
 @Composable
 private fun FlameMark() {
     val accent = LocalAccentColor.current
-    Canvas(Modifier.size(canvasPx(55f))) {
+    Canvas(Modifier.size(canvasPx(72f))) {
         val stroke = Stroke(width = size.minDimension * 0.08f, cap = StrokeCap.Round)
         val path = androidx.compose.ui.graphics.Path().apply {
             moveTo(size.width * 0.50f, size.height * 0.08f)
@@ -479,7 +481,7 @@ internal fun GameProgressCard(
 
 @Composable
 private fun StatDivider() {
-    Box(Modifier.padding(horizontal = canvasPx(28f)).width(canvasPx(1f)).height(canvasPx(92f)).background(RedesignLine))
+    Box(Modifier.padding(horizontal = canvasPx(28f)).width(canvasPx(1f)).height(canvasPx(116f)).background(RedesignLine))
 }
 
 @Composable
@@ -560,8 +562,8 @@ private fun MilestoneDetail(
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(4),
-                        horizontalArrangement = Arrangement.spacedBy(canvasPx(12f)),
-                        verticalArrangement = Arrangement.spacedBy(canvasPx(12f)),
+                        horizontalArrangement = Arrangement.spacedBy(canvasPx(16f)),
+                        verticalArrangement = Arrangement.spacedBy(canvasPx(16f)),
                         modifier = Modifier.weight(1f),
                     ) {
                         itemsIndexed(shown, key = { _, state -> state.def.id }) { index, state ->
@@ -572,33 +574,37 @@ private fun MilestoneDetail(
                                     .focusOutline(focused = focusedNow)
                                     .clickable { onFocus(state) }
                                     .onFocusChanged { focusedNow = it.isFocused || it.hasFocus; if (focusedNow) onFocus(state) }
-                                    .padding(canvasPx(8f)),
+                                    .padding(canvasPx(12f)),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                MilestoneBadge(state.def, state.unlocked, state.progressFraction, canvasPx(76f))
-                                Text(state.def.title, style = redesignTitle(14f, 600, if (state.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(if (state.unlocked) "Earned" else state.progressText, style = redesignBody(12f, 500, RedesignMuted), maxLines = 1)
+                                // Size-up (Dec 31): badge 76 -> 132 canvas px,
+                                // title 14 -> 19, progress 12 -> 16. Same layout.
+                                MilestoneBadge(state.def, state.unlocked, state.progressFraction, canvasPx(132f))
+                                Spacer(Modifier.height(canvasPx(10f)))
+                                Text(state.def.title, style = redesignTitle(19f, 600, if (state.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(canvasPx(4f)))
+                                Text(if (state.unlocked) "Earned" else state.progressText, style = redesignBody(16f, 500, RedesignMuted), maxLines = 1)
                             }
                         }
                     }
                 }
             }
             Box(Modifier.width(1.dp).fillMaxHeight().background(RedesignLine))
-            Column(Modifier.width(canvasPx(280f)).padding(start = canvasPx(18f))) {
+            Column(Modifier.width(canvasPx(340f)).padding(start = canvasPx(24f))) {
                 val item = focused ?: shown.firstOrNull()
                 if (item == null) {
                     Text("Select a milestone.", style = redesignBody(18f, 500, RedesignMuted))
                 } else {
-                    MilestoneBadge(item.def, item.unlocked, item.progressFraction, canvasPx(96f))
+                    MilestoneBadge(item.def, item.unlocked, item.progressFraction, canvasPx(132f))
+                    Spacer(Modifier.height(canvasPx(14f)))
+                    Text("+${item.def.points} pts", style = redesignTitle(24f, 700, LocalAccentColor.current))
+                    Text(item.def.title, style = redesignTitle(30f, 700))
                     Spacer(Modifier.height(canvasPx(10f)))
-                    Text("+${item.def.points} pts", style = redesignTitle(20f, 700, LocalAccentColor.current))
-                    Text(item.def.title, style = redesignTitle(24f, 700))
-                    Spacer(Modifier.height(canvasPx(8f)))
-                    Text(item.def.description, style = redesignBody(15f, 500, RedesignSecondary))
-                    Spacer(Modifier.height(canvasPx(12f)))
-                    Text("Progress  ${if (item.unlocked) "Earned" else item.progressText}", style = redesignBody(14f, 500, RedesignText))
-                    Text("Status  ${if (item.unlocked) "Earned" else "Locked"}", style = redesignBody(14f, 500, RedesignText))
-                    Text("Remaining  ${item.remainingText.ifBlank { if (item.unlocked) "None" else item.progressText }}", style = redesignBody(14f, 500, RedesignMuted))
+                    Text(item.def.description, style = redesignBody(18f, 500, RedesignSecondary))
+                    Spacer(Modifier.height(canvasPx(16f)))
+                    Text("Progress  ${if (item.unlocked) "Earned" else item.progressText}", style = redesignBody(17f, 500, RedesignText))
+                    Text("Status  ${if (item.unlocked) "Earned" else "Locked"}", style = redesignBody(17f, 500, RedesignText))
+                    Text("Remaining  ${item.remainingText.ifBlank { if (item.unlocked) "None" else item.progressText }}", style = redesignBody(17f, 500, RedesignMuted))
                 }
             }
         }
