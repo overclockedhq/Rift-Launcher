@@ -12,7 +12,13 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
+import com.overclocked.launcher.data.LauncherRepository
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -161,6 +167,15 @@ class LockScreenAccessibilityService : AccessibilityService() {
                         delay(1500)
                         clearPending(ctx)
                     }
+                    val repository = remember { LauncherRepository(ctx.applicationContext) }
+                    val uiScale by repository.uiScale.collectAsState(initial = LauncherRepository.DEFAULT_UI_SCALE)
+                    val baseDensity = LocalDensity.current
+                    CompositionLocalProvider(
+                        LocalDensity provides androidx.compose.ui.unit.Density(
+                            density = baseDensity.density * uiScale,
+                            fontScale = baseDensity.fontScale * uiScale,
+                        ),
+                    ) {
                     LockScreenContent(
                         onClose = { hideOverlay() },
                         // An overlay has no activity for requestDismissKeyguard:
@@ -170,6 +185,7 @@ class LockScreenAccessibilityService : AccessibilityService() {
                         useBackHandler = false,
                         dialogPicker = false,
                     )
+                    }
                 }
             }
             // ComposeView is final, so a thin root takes key events first:
@@ -183,7 +199,11 @@ class LockScreenAccessibilityService : AccessibilityService() {
                             event.keyCode == KeyEvent.KEYCODE_BUTTON_B ||
                             event.keyCode == KeyEvent.KEYCODE_ESCAPE)
                     ) {
-                        LockScreenCoordinator.dismissRequest?.invoke()
+                        if (LockScreenCoordinator.pickerOpen) {
+                            LockScreenCoordinator.closePicker?.invoke()
+                        } else {
+                            (LockScreenCoordinator.backRequest ?: LockScreenCoordinator.dismissRequest)?.invoke()
+                        }
                         return true
                     }
                     return super.dispatchKeyEvent(event)

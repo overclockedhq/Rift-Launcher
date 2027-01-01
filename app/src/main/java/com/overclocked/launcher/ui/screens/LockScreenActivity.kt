@@ -51,6 +51,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -129,6 +134,15 @@ class LockScreenActivity : ComponentActivity() {
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
         LockScreenCoordinator.register(this)
         setContent {
+            val repository = remember { LauncherRepository(applicationContext) }
+            val uiScale by repository.uiScale.collectAsState(initial = LauncherRepository.DEFAULT_UI_SCALE)
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides androidx.compose.ui.unit.Density(
+                    density = baseDensity.density * uiScale,
+                    fontScale = baseDensity.fontScale * uiScale,
+                ),
+            ) {
             LockScreenContent(
                 onClose = { finish() },
                 requestSystemUnlock = { onSuccess, onCancel ->
@@ -150,6 +164,7 @@ class LockScreenActivity : ComponentActivity() {
                 useBackHandler = true,
                 dialogPicker = true,
             )
+            }
         }
     }
 
@@ -238,9 +253,11 @@ internal fun LockScreenContent(
     val batterySamples by repository.batterySamples.collectAsState(initial = emptyList())
     val lockWidgets by repository.lockScreenWidgets.collectAsState(initial = emptyList())
     val notifications by LauncherNotificationListener.notifications.collectAsState()
-    val notificationsOn = remember {
-        LauncherNotificationListener.isEnabled(context)
+    var notificationsOn by remember {
+        mutableStateOf(LauncherNotificationListener.isEnabled(context))
     }
+    val privacySetting by repository.lockScreenPrivacy.collectAsState(initial = false)
+    val reduceEffects by repository.reduceEffects.collectAsState(initial = false)
 
     var installedApps by remember {
         mutableStateOf<List<com.overclocked.launcher.data.InstalledApp>>(emptyList())
@@ -265,6 +282,105 @@ internal fun LockScreenContent(
     }
     val batteryLevel = batteryPercent(context)
     val batteryCharging = isBatteryCharging(context)
+    var wifiLabel by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        fun refresh() {
+            wifiLabel = runCatching {
+                val net = cm?.activeNetwork ?: return@runCatching null
+                val caps = cm.getNetworkCapabilities(net) ?: return@runCatching null
+                when {
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                    else -> null
+                }
+            }.getOrNull()
+        }
+        refresh()
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) { refresh() }
+            override fun onLost(network: android.net.Network) { refresh() }
+            override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) { refresh() }
+        }
+        runCatching { cm?.registerDefaultNetworkCallback(callback) }
+        onDispose { runCatching { cm?.unregisterNetworkCallback(callback) } }
+    }
+    val ochqState by com.overclocked.launcher.data.Ochq.state.collectAsState()
+    val ochqCard by com.overclocked.launcher.data.Ochq.card.collectAsState()
+    val ochqSocial by com.overclocked.launcher.data.Ochq.social.collectAsState()
+    val gamerProfile by com.overclocked.launcher.data.GamerCardStore.profile.collectAsState()
+    var gamerStats by remember { mutableStateOf(com.overclocked.launcher.data.GamerCardStats.Snapshot()) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { com.overclocked.launcher.data.Ochq.init(context) }
+            runCatching { com.overclocked.launcher.data.GamerCardStore.init(context) }
+            gamerStats = runCatching { com.overclocked.launcher.data.GamerCardStats.load(context) }
+                .getOrDefault(com.overclocked.launcher.data.GamerCardStats.Snapshot())
+        }
+    }
+    val radio by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
+    val nowPlaying = remember(radio) {
+        val ready = radio as? com.overclocked.launcher.data.RiftRadio.State.Ready
+        when {
+            ready?.playing == true && ready.current != null -> LockNowPlaying(ready.current.title.ifBlank { "Rift Radio" }, true)
+            else -> null
+        }
+    }
+    val nexusGlance = remember(ochqState, ochqCard, ochqSocial, gamerProfile, gamerStats) {
+        val signed = ochqState.linked
+        val name = ochqCard?.displayName?.ifBlank { ochqCard?.username }
+            ?: ochqState.username
+            ?: gamerProfile.displayName.ifBlank { gamerStats.launcherUserName.ifBlank { "Player" } }
+        val score = ochqCard?.riftScore ?: gamerStats.riftScore
+        val friends = ochqSocial.friends
+        val online = friends.count { it.online }.takeIf { friends.isNotEmpty() }
+        val rank = if (ochqSocial.me != null && friends.isNotEmpty()) {
+            val ranked = (listOf(ochqSocial.me!!) + friends).sortedByDescending { it.riftScore }
+            ranked.indexOfFirst { it.username.equals(ochqSocial.me!!.username, true) }.takeIf { it >= 0 }?.plus(1)
+        } else null
+        val last = gamerStats.recent.firstOrNull()?.title
+        LockNexusGlance(
+            signedIn = signed,
+            name = name ?: "Player",
+            founder = ochqCard?.founder == true || ochqSocial.me?.founder == true,
+            level = null,
+            riftScore = score,
+            friendsOnline = online,
+            lastAchievement = last,
+            rank = rank,
+        )
+    }
+    val privacyPolicy = remember(privacySetting, now) { readLockPrivacyPolicy(context, privacySetting) }
+    val visibleNotes = remember(notifications, privacyPolicy) { filterLockNotifications(notifications, privacyPolicy) }
+    val hideContent = privacyPolicy.hidePrivateContent
+    var appMeta by remember { mutableStateOf<Map<String, LockAppMeta>>(emptyMap()) }
+    LaunchedEffect(visibleNotes) {
+        appMeta = withContext(Dispatchers.IO) {
+            visibleNotes.map { it.packageName }.distinct().associateWith { pkg ->
+                val label = runCatching {
+                    context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
+                }.getOrDefault(pkg)
+                val icon = runCatching {
+                    drawableToBitmap(context.packageManager.getApplicationIcon(pkg))
+                }.getOrNull()
+                LockAppMeta(label, icon)
+            }
+        }
+    }
+    val reducedMotion = reduceEffects || runCatching {
+        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }.getOrDefault(false)
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                notificationsOn = LauncherNotificationListener.isEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // v0.4.0: Jump back in uses the SAME source as home: ROM games, Steam /
     // PC folder games (shortcuts, manual adds, DroidDeck imports) and
@@ -307,8 +423,7 @@ internal fun LockScreenContent(
         if (dismissing) return
         dismissing = true
         scope.launch {
-            val h = context.resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(800f)
-            dragOffset.animateTo(-h, tween(280, easing = androidx.compose.animation.core.FastOutLinearInEasing))
+            delay(600)
             afterUnlock()
             onClose()
         }
@@ -341,16 +456,38 @@ internal fun LockScreenContent(
         dismiss { context.startActivity(intent) }
     }
 
+    var lockFocus by remember { mutableStateOf(LockFocus(LockFocusKind.UNLOCK)) }
+    var expandedPackage by remember { mutableStateOf<String?>(null) }
+    var showAllNotes by remember { mutableStateOf(false) }
+    var tabWidgets by remember { mutableStateOf(false) }
+    fun handleBack() {
+        if (lockPickerOpen) {
+            lockPickerOpen = false
+            return
+        }
+        if (lockFocus.kind != LockFocusKind.UNLOCK) {
+            lockFocus = LockFocus(LockFocusKind.UNLOCK)
+            expandedPackage = null
+            return
+        }
+        dismiss()
+    }
     if (useBackHandler) {
-        BackHandler { dismiss() }
+        BackHandler { handleBack() }
     }
     // The overlay host routes Back / B here (no back dispatcher there).
-    androidx.compose.runtime.DisposableEffect(Unit) {
+    androidx.compose.runtime.DisposableEffect(lockPickerOpen, lockFocus) {
         LockScreenCoordinator.dismissRequest = { dismiss() }
+        LockScreenCoordinator.backRequest = { handleBack() }
+        LockScreenCoordinator.pickerOpen = lockPickerOpen
+        LockScreenCoordinator.closePicker = { lockPickerOpen = false }
         onDispose {
             if (LockScreenCoordinator.dismissRequest != null) {
                 LockScreenCoordinator.dismissRequest = null
             }
+            LockScreenCoordinator.backRequest = null
+            LockScreenCoordinator.closePicker = null
+            LockScreenCoordinator.pickerOpen = false
         }
     }
 
@@ -372,6 +509,67 @@ internal fun LockScreenContent(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionDown, Key.DirectionUp, Key.DirectionLeft, Key.DirectionRight -> {
+                                lockFocus = moveLockFocus(
+                                    lockFocus,
+                                    event.key,
+                                    visibleNotes,
+                                    nexusGlance.signedIn,
+                                    lockWidgets,
+                                    tabWidgets,
+                                    showAllNotes,
+                                    expandedPackage,
+                                    hideContent,
+                                    notificationsOn,
+                                )
+                                if (lockFocus.kind == LockFocusKind.NOTE) {
+                                    val note = visibleNotes.firstOrNull { noteKey(it) == lockFocus.noteKey }
+                                    val group = note?.let { n -> groupLockNotifications(visibleNotes).firstOrNull { it.packageName == n.packageName } }
+                                    expandedPackage = lockExpandedPackage(group, visibleNotes, expandedPackage, showAllNotes, hideContent)
+                                } else if (lockFocus.kind != LockFocusKind.MORE) {
+                                    expandedPackage = null
+                                }
+                                true
+                            }
+                            Key.Enter, Key.DirectionCenter, Key.ButtonA -> {
+                                activateLockFocus(
+                                    lockFocus, visibleNotes, recentGame, lockWidgets,
+                                    onUnlock = { dismiss() },
+                                    onOpenNote = { pkg -> dismiss { repository.launchApp(pkg) } },
+                                    onLaunchGame = ::launchGame,
+                                    onNexus = {
+                                        dismiss {
+                                            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        }
+                                    },
+                                    onNow = { dismiss { com.overclocked.launcher.data.RiftRadio.openSheet() } },
+                                    onClear = { dismiss { LauncherNotificationListener.clearAllNotifications() } },
+                                    onMore = { showAllNotes = !showAllNotes; expandedPackage = null },
+                                    onTab = { tabWidgets = it },
+                                )
+                                true
+                            }
+                            Key.Back, Key.Escape, Key.ButtonB -> { handleBack(); true }
+                            Key.Spacebar -> { dismiss(); true }
+                            Key.ButtonX -> {
+                                if (lockFocus.kind == LockFocusKind.NOTE) {
+                                    visibleNotes.firstOrNull { noteKey(it) == lockFocus.noteKey }?.let { note ->
+                                        dismiss { LauncherNotificationListener.cancelNotification(note) }
+                                    }
+                                }
+                                true
+                            }
+                            Key.ButtonY -> { dismiss { LauncherNotificationListener.clearAllNotifications() }; true }
+                            Key.LeftBracket, Key.RightBracket -> {
+                                if (lockWidgets.isNotEmpty()) tabWidgets = !tabWidgets
+                                true
+                            }
+                            else -> false
+                        }
+                    }
                     .pointerInput(Unit) {
                         detectVerticalDragGestures(
                             onVerticalDrag = { _, dragAmount ->
@@ -384,6 +582,9 @@ internal fun LockScreenContent(
                                     if (dragOffset.value < -140f) dismiss()
                                     else dragOffset.animateTo(0f, tween(200))
                                 }
+                            },
+                            onDragCancel = {
+                                scope.launch { dragOffset.animateTo(0f, tween(200)) }
                             }
                         )
                     }
@@ -392,14 +593,50 @@ internal fun LockScreenContent(
                 LockScreenBody(
                     homeBackground = homeBackground, now = now, clock24Hour = clock24Hour,
                     batteryLevel = batteryLevel, batteryCharging = batteryCharging,
-                    notificationsOn = notificationsOn, notifications = notifications,
+                    notificationsOn = notificationsOn, notifications = visibleNotes,
                     lockWidgets = lockWidgets, games = games, playtime = playtime,
                     gameArtwork = gameArtwork, installedApps = installedApps,
                     batterySamples = batterySamples,
                     recentGame = recentGame, dragOffset = { dragOffset.value },
                     onLongPress = { lockPickerOpen = true },
                     onOpenNotification = { pkg -> dismiss { repository.launchApp(pkg) } },
-                    onLaunchGame = ::launchGame, onDismiss = { dismiss() }
+                    onLaunchGame = ::launchGame, onDismiss = { dismiss() },
+                    wifiLabel = wifiLabel,
+                    privacy = hideContent,
+                    nowPlaying = nowPlaying,
+                    nexus = nexusGlance,
+                    appMeta = appMeta,
+                    unlocking = dismissing,
+                    reducedMotion = reducedMotion,
+                    focus = lockFocus,
+                    expandedPackage = expandedPackage,
+                    showAll = showAllNotes,
+                    tabWidgets = tabWidgets,
+                    onFocus = { next ->
+                        lockFocus = next
+                        if (next.kind == LockFocusKind.NOTE) {
+                            val note = visibleNotes.firstOrNull { noteKey(it) == next.noteKey }
+                            val group = note?.let { n -> groupLockNotifications(visibleNotes).firstOrNull { it.packageName == n.packageName } }
+                            expandedPackage = lockExpandedPackage(group, visibleNotes, expandedPackage, showAllNotes, hideContent)
+                        } else if (next.kind != LockFocusKind.MORE) {
+                            expandedPackage = null
+                        }
+                    },
+                    onClearAll = { dismiss { LauncherNotificationListener.clearAllNotifications() } },
+                    onHideNote = { note -> dismiss { LauncherNotificationListener.cancelNotification(note) } },
+                    onToggleAll = { showAllNotes = !showAllNotes; expandedPackage = null },
+                    onToggleGroup = { pkg -> expandedPackage = if (expandedPackage == pkg) null else pkg },
+                    onTab = { tabWidgets = it },
+                    onOpenNexus = {
+                        dismiss {
+                            context.startActivity(
+                                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
+                    onOpenNowPlaying = {
+                        dismiss { com.overclocked.launcher.data.RiftRadio.openSheet() }
+                    },
                 )
                 if (lockPickerOpen) {
                     var selected by remember { mutableStateOf(lockWidgets) }
@@ -504,7 +741,7 @@ private fun LockWidgetPickerList(
     }
     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             Text(
-                "Which widgets appear on the lock screen, under the clock. The wallpaper stays visible above them.",
+                "Which widgets appear on the lock screen. The wallpaper stays visible.",
                 style = OverclockedTypography.bodyMedium,
                 color = OverclockedColors.TextMuted
             )
@@ -561,9 +798,8 @@ private fun LockWidgetPickerList(
 
 
 /**
- * v0.3.0: the lock screen's visible layout, split out of [LockScreen]
- * so the redesign render can draw it with sample data. Same layout,
- * gestures and widgets as before; only the styling changed.
+ * The lock screen's visible layout, shared by the activity, the
+ * accessibility overlay, and Paparazzi renders.
  */
 @Composable
 internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
@@ -586,296 +822,100 @@ internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
     onOpenNotification: (String) -> Unit,
     onLaunchGame: (GameEntry) -> Unit,
     onDismiss: () -> Unit,
-    previewBackground: androidx.compose.ui.graphics.painter.Painter? = null
+    previewBackground: androidx.compose.ui.graphics.painter.Painter? = null,
+    previewHome: androidx.compose.ui.graphics.painter.Painter? = null,
+    wifiLabel: String? = "Wi-Fi",
+    privacy: Boolean = false,
+    nowPlaying: LockNowPlaying? = null,
+    nexus: LockNexusGlance = LockNexusGlance(false, "", false, null, 0, null, null, null),
+    appMeta: Map<String, LockAppMeta> = emptyMap(),
+    unlocking: Boolean = false,
+    reducedMotion: Boolean = false,
+    settled: Boolean = false,
+    focus: LockFocus = LockFocus(LockFocusKind.UNLOCK),
+    expandedPackage: String? = null,
+    showAll: Boolean = false,
+    tabWidgets: Boolean = false,
+    onFocus: (LockFocus) -> Unit = {},
+    onClearAll: () -> Unit = {},
+    onHideNote: (com.overclocked.launcher.services.PostedNotification) -> Unit = {},
+    onToggleAll: () -> Unit = {},
+    onToggleGroup: (String) -> Unit = {},
+    onTab: (Boolean) -> Unit = {},
+    onOpenNexus: () -> Unit = {},
+    onOpenNowPlaying: () -> Unit = {},
+    unlockProgress: Float = 0f,
+    previewElapsedMs: Float = -1f,
+    previewUnlockMs: Float = -1f,
+    previewTickMs: Float = -1f,
 ) {
-    val context = LocalContext.current
-        HomeBackgroundLayer(background = homeBackground, modifier = Modifier.fillMaxSize(), previewImage = previewBackground)
-
-        // Soft gradient under the lower half only — legibility
-        // for the text, not a panel: no edges, no boxes.
-        // v0.2.1, item 16: the content column grew to 0.58f
-        // of the height (below), so the gradient grows with
-        // it to 0.62f and still covers all of the text.
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .fillMaxHeight(0.62f)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
-                    )
-                )
-        )
-
-        // All content lives on the lower half.
-        //
-        // v0.2.0, item 12 — "Swipe up to unlock" was clipped
-        // (only ~half the words visible). Two causes, both
-        // fixed here:
-        // 1. The middle Row's right column is vertically
-        //    scrollable with no height bound, so with several
-        //    widgets/notifications it grew unbounded and pushed
-        //    the hint Row below the bottom edge of this
-        //    half-height Column, where it was cut off. The Row
-        //    now takes weight(1f) — the remaining space, no
-        //    more — so the right column scrolls inside it and
-        //    the hint always has room.
-        // 2. The activity hides the system bars and draws
-        //    edge-to-edge (decorFitsSystemWindows = false),
-        //    so the old fixed 24dp bottom padding could still
-        //    land the hint under the gesture bar / screen edge.
-        //    navigationBarsPadding() adds the real bottom
-        //    safe-area inset on top of the fixed padding.
-        //
-        // v0.2.1, item 16 — the clock clipped halfway next.
-        // The v0.2.0 fix bounded the middle Row, but the
-        // left column was still a fixed 96sp clock inside a
-        // column that is only 0.5f of the screen tall: on the
-        // Odin 3 in landscape the Row gets ~115–180dp while
-        // date (~24dp) + clock line (~115dp) + battery
-        // (~20dp) need ~165dp, so the clock overflowed the
-        // Row bound and was cut. Three parts to the fix:
-        // (a) this Column grows to 0.58f of the height and
-        // the top/bottom paddings shrink, so the Row gets
-        // more room; (b) the clock font scales down from
-        // 96sp to fit the height the Row actually gets (see
-        // the left column below); (c) the left column
-        // scrolls as a backstop, so even with a huge system
-        // font nothing is unreachable. The wallpaper still
-        // owns the upper ~40% of the screen.
-        //
-        // v0.2.1, item 18 — long-press anywhere on this
-        // content opens the widget picker (same options as
-        // Settings → Lock screen widgets). It is a
-        // detectTapGestures long-press, so it only fires on
-        // a stationary hold: taps still reach the
-        // notifications/games below, and a vertical drag
-        // still goes to the outer swipe-up detector.
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .fillMaxHeight(0.58f)
-                .offset { IntOffset(0, dragOffset().roundToInt()) }
-                .navigationBarsPadding()
-                .padding(horizontal = 36.dp)
-                .padding(top = 16.dp, bottom = 12.dp)
-                .pointerInput(Unit) {
-                    detectTapGestures(onLongPress = { onLongPress() })
+    LockScreenRedesign(
+        homeBackground = homeBackground,
+        now = now,
+        clock24Hour = clock24Hour,
+        batteryLevel = batteryLevel,
+        batteryCharging = batteryCharging,
+        wifiLabel = wifiLabel,
+        notificationsOn = notificationsOn,
+        notifications = notifications,
+        privacy = privacy,
+        lockWidgets = lockWidgets,
+        games = games,
+        playtime = playtime,
+        gameArtwork = gameArtwork,
+        installedApps = installedApps,
+        batterySamples = batterySamples,
+        recentGame = recentGame,
+        nowPlaying = nowPlaying,
+        nexus = nexus,
+        appMeta = appMeta,
+        dragOffset = dragOffset,
+        unlocking = unlocking,
+        reducedMotion = reducedMotion,
+        settled = settled,
+        focus = focus,
+        expandedPackage = expandedPackage,
+        showAll = showAll,
+        tabWidgets = tabWidgets,
+        nowMs = now.toEpochMs(),
+        onLongPress = onLongPress,
+        onFocus = onFocus,
+        onOpenNotification = { note -> onOpenNotification(note.packageName) },
+        onLaunchGame = onLaunchGame,
+        onOpenNexus = onOpenNexus,
+        onOpenNowPlaying = onOpenNowPlaying,
+        onDismiss = onDismiss,
+        onClearAll = onClearAll,
+        onHideNote = onHideNote,
+        onToggleAll = onToggleAll,
+        onToggleGroup = onToggleGroup,
+        onTab = onTab,
+        widgetContent = { widget ->
+            if (privacy) {
+                Column {
+                    Text("Hidden while locked", color = Color(0xFFF2F1F5), fontSize = 21.sp)
+                    Text("Unlock to view details", color = Color(0xFFC5C3CD), fontSize = 18.sp)
                 }
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(48.dp)
-            ) {
-                // Left: date, big clock, battery.
-                //
-                // v0.2.1, item 16 — the clock size adapts to
-                // the height this column actually gets:
-                // BoxWithConstraints measures the bounded Row
-                // height, the non-clock content (date line +
-                // spacers + battery line, ~56dp with slack)
-                // is subtracted, and the remainder — divided
-                // by ~1.2x, the line-height of a font, and by
-                // the user's font scale — is the clock size,
-                // clamped to 48–96sp. So the full clock always
-                // renders at the biggest size that fits, and
-                // the AM/PM marker scales with it. The Column
-                // also scrolls, so if the size ever floors out
-                // (huge system font) the battery line is a
-                // short scroll away instead of clipped off.
-                BoxWithConstraints(modifier = Modifier.weight(1f)) {
-                    val clockFontSize = with(LocalDensity.current) {
-                        val availablePx = maxHeight.toPx() - 56.dp.toPx()
-                        (availablePx / 1.2f / fontScale)
-                            .coerceIn(48.sp.toPx(), 96.sp.toPx())
-                            .toSp()
-                    }
-                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                        Text(
-                            text = now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")),
-                            style = com.overclocked.launcher.controlcenter.sans(20f, 600, OverclockedColors.TextPrimary.copy(alpha = 0.88f)),
-                        color = OverclockedColors.TextPrimary.copy(alpha = 0.88f)
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
-                                text = if (clock24Hour) {
-                                    now.format(DateTimeFormatter.ofPattern("HH:mm"))
-                                } else {
-                                    now.format(DateTimeFormatter.ofPattern("h:mm"))
-                                },
-                                // Title font (Space Grotesk), with the redesign soft accent glow.
-                            style = com.overclocked.launcher.controlcenter.riftTitle(20f, 800).copy(
-                                fontSize = clockFontSize,
-                                letterSpacing = (-2).sp,
-                                shadow = androidx.compose.ui.graphics.Shadow(
-                                    LocalAccentColor.current.copy(alpha = 0.45f), blurRadius = 48f
-                                )
-                            ),
-                                color = OverclockedColors.TextPrimary
-                            )
-                            if (!clock24Hour) {
-                                Text(
-                                    text = now.format(DateTimeFormatter.ofPattern("a")),
-                                    style = com.overclocked.launcher.controlcenter.riftTitle(20f, 700).copy(
-                                    fontSize = (clockFontSize.value * 0.29f).coerceAtLeast(18f).sp
-                                ),
-                                    color = OverclockedColors.TextPrimary,
-                                    modifier = Modifier.padding(start = 8.dp, bottom = 14.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        if (batteryLevel >= 0) {
-                            // v0.3.0: the battery reads as a small glass chip.
-                            Text(
-                                text = if (batteryCharging) "$batteryLevel% · Charging" else "$batteryLevel%",
-                                style = com.overclocked.launcher.controlcenter.mono(13f, 600, OverclockedColors.TextPrimary),
-                                modifier = Modifier
-                                    .padding(top = 6.dp)
-                                    .glass(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 14.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Right: notifications, then the user's chosen
-                // widgets — bare text, no cards or outlines.
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    if (notificationsOn && notifications.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Kicker("Notifications")
-                            notifications.take(4).forEach { note ->
-                                val appLabel = remember(note.packageName) {
-                                    runCatching {
-                                        context.packageManager
-                                            .getApplicationLabel(
-                                                context.packageManager.getApplicationInfo(
-                                                    note.packageName, 0
-                                                )
-                                            ).toString()
-                                    }.getOrDefault(note.packageName)
-                                }
-                                Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .glass(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                                            .clickable {
-                                            onOpenNotification(note.packageName) }
-                                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                                ) {
-                                    Text(
-                                        text = appLabel,
-                                        style = androidx.compose.ui.text.TextStyle(
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = OverclockedColors.TextMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (note.title.isNotBlank()) {
-                                        Text(
-                                            text = note.title,
-                                            style = androidx.compose.ui.text.TextStyle(
-                                                fontSize = 16.sp,
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = OverclockedColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (note.text.isNotBlank()) {
-                                        Text(
-                                            text = note.text,
-                                            style = androidx.compose.ui.text.TextStyle(
-                                                fontSize = 15.sp
-                                            ),
-                                            color = OverclockedColors.TextPrimary,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    lockWidgets.forEach { widget ->
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .glass(androidx.compose.foundation.shape.RoundedCornerShape(16.dp), alpha = 0.85f)
-                                .padding(14.dp)
-                        ) { LockWidgetContent(
-                            widget = widget,
-                            games = games,
-                            playtime = playtime,
-                            gameArtwork = gameArtwork,
-                            installedApps = installedApps,
-                            batterySamples = batterySamples,
-                            recentGame = recentGame,
-                            onLaunchGame = onLaunchGame
-                        ) }
-                    }
-                }
-            }
-
-            // Swipe-up hint, tappable for stick / button users.
-            // Single line, never wrapped or ellipsized away:
-            // the bounded Row above guarantees it has room.
-            // v0.2.1, item 19 — the "⌃" up arrow is gone;
-            // the text already says to swipe up.
-            // (The middle Row now fills the remaining space
-            // with weight(1f), so the old weight(1f) Spacer
-            // that used to sit here is no longer needed.)
-            // v0.3.0: accent chevron, label and glowing bar, as in the redesign.
-            Column(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .clickable { onDismiss() }
-                    .padding(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text("⌃", style = com.overclocked.launcher.controlcenter.riftTitle(16f, 800, LocalAccentColor.current))
-                Text(
-                    text = "Swipe up to unlock",
-                    style = com.overclocked.launcher.controlcenter.sans(14f, 700, OverclockedColors.TextPrimary),
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Box(
-                    Modifier
-                        .width(128.dp)
-                        .height(4.dp)
-                        .glow(LocalAccentColor.current.copy(alpha = 0.6f), 10.dp)
-                        .background(LocalAccentColor.current, androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
+            } else {
+                LockWidgetContent(
+                    widget = widget,
+                    games = games,
+                    playtime = playtime,
+                    gameArtwork = gameArtwork,
+                    installedApps = installedApps,
+                    batterySamples = batterySamples,
+                    recentGame = recentGame,
+                    onLaunchGame = onLaunchGame,
                 )
             }
-        }
-
-        // v0.2.1, item 18 — long-press widget picker. Same
-        // seven options as Settings → Controls & panels →
-        // Lock screen widgets (see lockScreenWidgetOptions
-        // below), saved through the same repository flow, so
-        // the two pickers can never disagree. Untick to
-        // remove a widget; Save persists the whole list.
-        // The dialog is its own window, so while it is open
-        // the swipe-up detector and Back do nothing to the
-        // lock screen itself — Back just closes the dialog.
+        },
+        previewBackground = previewBackground,
+        previewHome = previewHome,
+        unlockProgress = unlockProgress,
+        previewElapsedMs = previewElapsedMs,
+        previewUnlockMs = previewUnlockMs,
+        previewTickMs = previewTickMs,
+    )
 }
 
 /**
