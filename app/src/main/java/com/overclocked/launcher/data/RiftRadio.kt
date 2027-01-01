@@ -684,6 +684,8 @@ object RiftRadio {
     private val USE_STARS_KEY = booleanPreferencesKey("radio_use_my_stars")
     private val MY_PACK_KEY = stringPreferencesKey("radio_my_pack")
     private val PACK_ANNOUNCED_KEY = stringPreferencesKey("radio_pack_announced")
+    private val REPEAT_KEY = stringPreferencesKey("radio_repeat")
+    private val DETECTED_BPM_KEY = stringPreferencesKey("radio_detected_bpm")
 
     // Playback memory (0.5.8): where the radio left off, so a
     // restart resumes there instead of at the first track. The
@@ -734,6 +736,14 @@ object RiftRadio {
 
     private val _sheetOpen = MutableStateFlow(false)
     val sheetOpen: StateFlow<Boolean> = _sheetOpen
+
+    /** Panel repeat mode (Off/All/One), persisted; loaded in init. */
+    private val _repeat = MutableStateFlow(RadioRepeat.OFF)
+    val repeat: StateFlow<RadioRepeat> = _repeat
+
+    /** BPM values detected from downloaded files, by track id (spec fix 3). */
+    private val _detectedBpm = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val detectedBpm: StateFlow<Map<String, Int>> = _detectedBpm
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val json = Json { ignoreUnknownKeys = true }
@@ -1036,6 +1046,14 @@ object RiftRadio {
             ratingsCache = RadioStarsLogic.parse(prefs[STARS_KEY])
             useMyStarsCache = prefs[USE_STARS_KEY] ?: true
             myPackCache = RadioMyPackLogic.parse(prefs[MY_PACK_KEY])
+            _repeat.value = runCatching { RadioRepeat.valueOf(prefs[REPEAT_KEY] ?: "") }
+                .getOrDefault(RadioRepeat.OFF)
+            _detectedBpm.value = (prefs[DETECTED_BPM_KEY] ?: "").split(',')
+                .mapNotNull { part ->
+                    val pieces = part.split(':')
+                    val bpm = pieces.getOrNull(1)?.toIntOrNull()
+                    if (pieces.size == 2 && bpm != null && bpm > 0) pieces[0] to bpm else null
+                }.toMap()
             refreshDownloaded()
             // A relaunch is not a user play intent: a persisted
             // user pause restores paused (see becomeReady).
@@ -1266,6 +1284,46 @@ object RiftRadio {
 
     fun openSheet() { _sheetOpen.value = true }
     fun closeSheet() { _sheetOpen.value = false }
+    fun toggleSheet() { _sheetOpen.value = !_sheetOpen.value }
+
+    /** Cycle the panel repeat toggle Off -> All -> One and persist it. */
+    fun cycleRepeat() {
+        val next = RadioPanelLogic.repeatAfter(_repeat.value)
+        _repeat.value = next
+        val context = appContext ?: return
+        scope.launch { context.downloadsDataStore.edit { it[REPEAT_KEY] = next.name } }
+    }
+
+    /**
+     * Detect BPM from a downloaded track file's metadata (Vorbis
+     * comment in the header) and cache it, for tracks whose
+     * manifest BPM is null (spec fix 3, e.g. Clouds). No-op when
+     * the manifest already has a BPM or a value is cached.
+     */
+    fun detectBpm(track: RadioTrack) {
+        if (RadioPanelLogic.bpmFor(track, _detectedBpm.value) != null) return
+        val context = appContext ?: return
+        scope.launch {
+            val bpm = withContext(Dispatchers.IO) {
+                val location = RiftStorage.find(context, RiftStorage.Folder.RADIO, radioLocalName(track, RadioMix.BED))
+                    ?: RiftStorage.find(context, RiftStorage.Folder.RADIO, radioLocalName(track, RadioMix.FULL))
+                    ?: return@withContext null
+                runCatching {
+                    context.contentResolver.openInputStream(RiftStorage.uriOf(location))?.use { input ->
+                        val header = ByteArray(65_536)
+                        val read = input.read(header)
+                        if (read <= 0) null
+                        else RadioPanelLogic.parseBpmMetadata(String(header, 0, read, Charsets.ISO_8859_1))
+                    }
+                }.getOrNull()
+            } ?: return@launch
+            _detectedBpm.value = _detectedBpm.value + (track.id to bpm)
+            context.downloadsDataStore.edit { prefs ->
+                prefs[DETECTED_BPM_KEY] = _detectedBpm.value.entries
+                    .joinToString(",") { "${it.key}:${it.value}" }
+            }
+        }
+    }
 
     /** The station's tracks across packs (empty until a manifest is known). */
     fun manifestTracks(): List<RadioTrack> = allTracks()
@@ -1809,8 +1867,21 @@ object RiftRadio {
         scope.launch { playTrack(nextTrack, currentMix()) }
     }
 
-    /** Control center Radio tile: previous track in the current order (wraps). */
+    /**
+     * Previous track in the current order (wraps). Panel rule:
+     * more than 3 seconds in, Prev restarts the current track.
+     */
     fun previous() {
+        val position = progress()?.first ?: 0
+        val currentTrack = current
+        if (currentTrack != null &&
+            RadioPanelLogic.prevAction(position) == RadioPanelLogic.PrevAction.RESTART
+        ) {
+            pauseReason = RadioPauseReason.NONE
+            persistUserPaused(false)
+            scope.launch { playTrack(currentTrack, currentMix()) }
+            return
+        }
         if (order.isEmpty()) return
         val index = order.indexOfFirst { it.id == current?.id }
         val prev = order[if (index <= 0) order.lastIndex else index - 1]
@@ -1825,6 +1896,24 @@ object RiftRadio {
         val d = mp.duration
         if (d <= 0) null else mp.currentPosition to d
     }.getOrNull()
+
+    /** Seek by [deltaMs] inside the current track (panel progress Left/Right, +/-5s). */
+    fun seekBy(deltaMs: Int) {
+        val (position, duration) = progress() ?: return
+        val target = RadioPanelLogic.seekTarget(position, deltaMs, duration)
+        runCatching { player?.seekTo(target) }
+        pendingStartMs = target
+        saveMemory()
+    }
+
+    /** Seek to a fraction of the current track (panel progress tap). */
+    fun seekToFraction(fraction: Float) {
+        val (_, duration) = progress() ?: return
+        val target = RadioPanelLogic.seekTarget(0, (duration * fraction.coerceIn(0f, 1f)).toInt(), duration)
+        runCatching { player?.seekTo(target) }
+        pendingStartMs = target
+        saveMemory()
+    }
 
     fun playTrackById(trackId: String) {
         val context = appContext ?: return
@@ -2222,12 +2311,24 @@ object RiftRadio {
             mp.setVolume(volume, volume)
             mp.setOnCompletionListener {
                 scope.launch {
-                    val nextTrack = RadioQueue.next(order, track.id)
-                    if (nextTrack != null) playTrack(nextTrack, currentMix())
-                    else {
-                        memorySaverJob?.cancel()
-                        updateReady(playing = false)
-                        persistMemory(track.id, 0)
+                    val isLast = order.lastOrNull()?.id == track.id
+                    when (RadioPanelLogic.completionAction(_repeat.value, isLast)) {
+                        RadioPanelLogic.CompletionAction.RESTART_SAME ->
+                            playTrack(track, currentMix())
+                        RadioPanelLogic.CompletionAction.NEXT -> {
+                            val nextTrack = RadioQueue.next(order, track.id)
+                            if (nextTrack != null) playTrack(nextTrack, currentMix())
+                            else {
+                                memorySaverJob?.cancel()
+                                updateReady(playing = false)
+                                persistMemory(track.id, 0)
+                            }
+                        }
+                        RadioPanelLogic.CompletionAction.STOP -> {
+                            memorySaverJob?.cancel()
+                            updateReady(playing = false)
+                            persistMemory(track.id, 0)
+                        }
                     }
                 }
             }

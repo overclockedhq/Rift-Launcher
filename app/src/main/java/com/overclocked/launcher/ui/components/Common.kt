@@ -373,16 +373,63 @@ fun StatusBarContent(
             is com.overclocked.launcher.data.RiftRadio.State.Off -> {}
             else -> {
                 val playing = (radioState as? com.overclocked.launcher.data.RiftRadio.State.Ready)?.playing == true
-                WhisperEqualizer(
-                    playing = playing,
-                    accent = accent,
-                    height = if (controlCenter) WhisperCc.eqHeight else WhisperHome.eqHeight,
-                    gap = if (controlCenter) WhisperCc.eqGap else WhisperHome.eqGap,
-                    barWidth = if (controlCenter) WhisperCc.eqBar else WhisperHome.eqBar,
-                    modifier = Modifier.pointerInput(Unit) {
-                        detectTapGestures(onTap = { com.overclocked.launcher.data.RiftRadio.openSheet() })
-                    },
+                // Sally panel spec: while the dropdown is open the
+                // equalizer icon is active — accent icon, 18% accent
+                // background, 3px accent underline, .94 press scale,
+                // 160-180ms transitions. Tapping toggles the panel.
+                val panelOpen by com.overclocked.launcher.data.RiftRadio.sheetOpen.collectAsState()
+                val reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
+                val bgAlpha by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (panelOpen) 0.18f else 0f,
+                    animationSpec = androidx.compose.animation.core.tween(if (reduce) 0 else 160),
+                    label = "radioEqBg",
                 )
+                val underlineScale by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (panelOpen) 1f else 0f,
+                    animationSpec = androidx.compose.animation.core.tween(
+                        if (reduce) 0 else 180,
+                        easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f),
+                    ),
+                    label = "radioEqUnderline",
+                )
+                val iconScale by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (panelOpen) 0.94f else 1f,
+                    animationSpec = androidx.compose.animation.core.tween(
+                        if (reduce) 0 else 160,
+                        easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f),
+                    ),
+                    label = "radioEqScale",
+                )
+                Box(
+                    modifier = Modifier
+                        .background(accent.copy(alpha = bgAlpha))
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onTap = { com.overclocked.launcher.data.RiftRadio.toggleSheet() }
+                            )
+                        }
+                        .padding(horizontal = canvasPx(10f), vertical = canvasPx(8f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    WhisperEqualizer(
+                        playing = playing,
+                        accent = accent,
+                        height = if (controlCenter) WhisperCc.eqHeight else WhisperHome.eqHeight,
+                        gap = if (controlCenter) WhisperCc.eqGap else WhisperHome.eqGap,
+                        barWidth = if (controlCenter) WhisperCc.eqBar else WhisperHome.eqBar,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        },
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(underlineScale)
+                            .height(canvasPx(3f))
+                            .background(accent)
+                    )
+                }
             }
         }
         MinuteClockText(
