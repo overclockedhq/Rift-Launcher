@@ -94,6 +94,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
@@ -3689,6 +3690,11 @@ private fun ConsoleGameGridTile(
         )
         return
     }
+    // Dec 31 crack layering: focusOutline draws its ring after the
+    // tile content (drawWithContent), so a crack inside the tile is
+    // painted over by the ring halo. Ring and crack are siblings
+    // here instead, crack last, mirroring the Home pin fix (#268).
+    Box(Modifier.zIndex(if (resumeFocused) 1f else 0f)) {
     Card(
         shape = com.overclocked.launcher.ui.theme.themeTileShape(12.dp),
         modifier = modifier
@@ -3705,8 +3711,7 @@ private fun ConsoleGameGridTile(
                 true
             }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .onFocusChanged { resumeFocused = it.isFocused }
-            .focusOutline(),
+            .onFocusChanged { resumeFocused = it.isFocused },
         colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -3784,18 +3789,7 @@ private fun ConsoleGameGridTile(
                     }
                 }
             }
-            if (resumeIndicator && resumeUi != null) {
-                com.overclocked.launcher.ui.components.RunningIndicator(
-                    modifier = Modifier.fillMaxSize(),
-                    sealStartMs = resumeUi.sealStartFor(resumeKey, null),
-                    focused = resumeFocused,
-                    seed = resumeKey,
-                    targetKey = resumeKey,
-                )
-                if (resumeFocused) {
-                    com.overclocked.launcher.ui.components.ResumeChip(Modifier.fillMaxSize())
-                }
-            }
+            // Crack + chip paint as siblings after the ring (below).
             if (isNew) {
                 // Variant A: NEW badge on recently added games.
                 val badgeAccent = LocalAccentColor.current
@@ -3829,6 +3823,22 @@ private fun ConsoleGameGridTile(
                 }
             }
         }
+    }
+    Box(Modifier.matchParentSize().focusOutline(focused = resumeFocused))
+    if (resumeIndicator && resumeUi != null) {
+        Box(Modifier.matchParentSize()) {
+            com.overclocked.launcher.ui.components.RunningIndicator(
+                modifier = Modifier.fillMaxSize(),
+                sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                focused = resumeFocused,
+                seed = resumeKey,
+                targetKey = resumeKey,
+            )
+            if (resumeFocused) {
+                com.overclocked.launcher.ui.components.ResumeChip(Modifier.fillMaxSize())
+            }
+        }
+    }
     }
 }
 
@@ -4000,6 +4010,10 @@ private fun OpenConsoleGameTile(
         label = "console-tile-scale"
     )
     val shape = RoundedCornerShape(14.dp)
+    // Dec 31 crack layering: same sibling order as the Card tile —
+    // column, then focus ring, then crack over the art area — so the
+    // ring halo cannot paint over the Resume crack.
+    Box(Modifier.zIndex(if (focused) 1f else 0f)) {
     Column(
         modifier
             .fillMaxWidth()
@@ -4014,7 +4028,6 @@ private fun OpenConsoleGameTile(
                 focused = it.isFocused
                 onResumeFocus(focused)
             }
-            .focusOutline(focused = focused, cornerRadius = 14.dp, outset = 4.dp)
             .foundationCombinedClickable(
                 indication = null,
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
@@ -4062,18 +4075,7 @@ private fun OpenConsoleGameTile(
                     modifier = Modifier.fillMaxSize().padding(10.dp)
                 )
             }
-            if (resumeIndicator && resumeUi != null) {
-                com.overclocked.launcher.ui.components.RunningIndicator(
-                    modifier = Modifier.fillMaxSize(),
-                    sealStartMs = resumeUi.sealStartFor(resumeKey, null),
-                    focused = resumeFocused,
-                    seed = resumeKey,
-                    targetKey = resumeKey,
-                )
-                if (resumeFocused) {
-                    com.overclocked.launcher.ui.components.ResumeChip(Modifier.fillMaxSize())
-                }
-            }
+            // Crack + chip paint as siblings after the ring (below).
             if (isNew) {
                 Box(
                     Modifier.align(Alignment.TopStart).padding(8.dp)
@@ -4116,6 +4118,34 @@ private fun OpenConsoleGameTile(
                 modifier = Modifier.padding(top = 2.dp)
             )
         }
+    }
+    Box(Modifier.matchParentSize().focusOutline(focused = focused, cornerRadius = 14.dp, outset = 4.dp))
+    if (resumeIndicator && resumeUi != null) {
+        // Same geometry as the art box: column padding 4.dp, then
+        // full-width aspect-ratio art, with the same focus scale.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(4.dp)
+                .aspectRatio(aspectRatio)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    clip = false
+                }
+        ) {
+            com.overclocked.launcher.ui.components.RunningIndicator(
+                modifier = Modifier.fillMaxSize(),
+                sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                focused = resumeFocused,
+                seed = resumeKey,
+                targetKey = resumeKey,
+            )
+            if (resumeFocused) {
+                com.overclocked.launcher.ui.components.ResumeChip(Modifier.fillMaxSize())
+            }
+        }
+    }
     }
 }
 
