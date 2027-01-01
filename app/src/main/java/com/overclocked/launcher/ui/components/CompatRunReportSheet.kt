@@ -1421,9 +1421,10 @@ private fun ReportDrivers(
     // clipped by the panel) and follows D-pad focus.
     val driverScroll = rememberScrollState()
     val driverScope = androidx.compose.runtime.rememberCoroutineScope()
+    val density = androidx.compose.ui.platform.LocalDensity.current
     LaunchedEffect(holder.focus) {
         val i = holder.focus.removePrefix("d").toIntOrNull() ?: return@LaunchedEffect
-        val rowPx = with(androidx.compose.ui.platform.LocalDensity.current) { px(52f).toPx() }
+        val rowPx = with(density) { px(52f).toPx() }
         driverScope.launch { driverScroll.animateScrollTo((i * rowPx).toInt()) }
     }
     Column(Modifier.fillMaxSize().padding(top = px(16f))) {
