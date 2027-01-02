@@ -15,7 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
  * never restarted, with no on-device evidence naming which step
  * dropped it. Every lock/unlock transition now records one line
  * here — lock snapshot (pause reason, wasPlayingBeforeLock),
- * each unlock trigger, the audio-focus result, the player state
+ * each unlock trigger, the keyguard and interactive state at
+ * decision time, the audio-focus result, the player state
  * before/after the start attempt, and the final outcome — to
  * logcat under [TAG] and to an in-memory ring the Settings →
  * Radio diagnostics readout renders (last [MAX_EVENTS]), so one
