@@ -83,6 +83,7 @@ internal data class CoverFlowDetailsModel(
     val progress: Float,
     val closing: Boolean,
     val settled: Boolean,
+    val progressProvider: () -> Float = { progress },
 )
 
 /** Collapse doubled apostrophes and decode apostrophe entities once. */
@@ -132,14 +133,6 @@ internal fun GamesCoverFlowDetails(
     val summary = rememberHqSummary(model.game)
     val title = gamesPlainText(model.game.title)
     val description = gamesPlainText(model.metadata?.description)
-    val openMs = if (model.closing) 480f else 620f
-    val elapsed = if (reduce) {
-        if (model.closing) 0f else openMs
-    } else {
-        if (model.closing) (1f - model.progress) * 480f else model.progress * 620f
-    }
-    val shown = if (model.closing) 1f - (elapsed / 480f).coerceIn(0f, 1f) else (elapsed / 620f).coerceIn(0f, 1f)
-
     fun px(v: Float) = v * scale
     val slotL = px(100f)
     val slotT = px(158f)
@@ -153,58 +146,52 @@ internal fun GamesCoverFlowDetails(
     val tx0 = startL - slotL
     val ty0 = startT - slotT
 
-    val glide = if (reduce) {
-        if (model.closing) 0f else 1f
-    } else if (model.closing) {
-        1f - CoverFlowGlideEase.transform((elapsed / 480f).coerceIn(0f, 1f))
-    } else {
-        CoverFlowGlideEase.transform((elapsed / 560f).coerceIn(0f, 1f))
+    fun elapsedNow(): Float {
+        val progress = model.progressProvider()
+        if (reduce) return if (model.closing) 0f else 620f
+        return if (model.closing) (1f - progress) * 480f else progress * 620f
     }
-    val liftY: Float
-    val liftRot: Float
-    if (reduce) {
-        liftY = 0f
-        liftRot = 0f
-    } else if (model.closing) {
-        val u = (elapsed / 480f).coerceIn(0f, 1f)
-        val ease = CoverFlowGlideEase.transform(u)
-        liftY = px(-12f) * sin(Math.PI * u).toFloat()
-        liftRot = -0.8f * sin(Math.PI * u).toFloat()
-        // ease is applied on the glide; the arc rides on top.
-        @Suppress("UNUSED_VARIABLE")
-        val unused = ease
-    } else if (elapsed <= 124f) {
-        val u = GamesTabEase.transform((elapsed / 124f).coerceIn(0f, 1f))
-        liftY = px(-18f) * u
-        liftRot = -1.6f * u
-    } else {
-        val u = GamesTabEase.transform(((elapsed - 124f) / (620f - 124f)).coerceIn(0f, 1f))
-        liftY = px(-18f) * (1f - u)
-        liftRot = -1.6f * (1f - u)
+    fun glideNow(): Float {
+        val elapsed = elapsedNow()
+        if (reduce) return if (model.closing) 0f else 1f
+        return if (model.closing) {
+            1f - CoverFlowGlideEase.transform((elapsed / 480f).coerceIn(0f, 1f))
+        } else {
+            CoverFlowGlideEase.transform((elapsed / 560f).coerceIn(0f, 1f))
+        }
     }
-    val shadow = if (reduce) {
-        if (model.closing) 0f else 1f
-    } else if (model.closing) {
-        1f - interval(elapsed, 0f, 400f, GamesTabEase)
-    } else {
-        interval(elapsed, 0f, 480f, GamesTabEase)
+    fun liftNow(): Pair<Float, Float> {
+        val elapsed = elapsedNow()
+        if (reduce) return 0f to 0f
+        if (model.closing) {
+            val u = (elapsed / 480f).coerceIn(0f, 1f)
+            return (px(-12f) * sin(Math.PI * u).toFloat()) to (-0.8f * sin(Math.PI * u).toFloat())
+        }
+        return if (elapsed <= 124f) {
+            val u = GamesTabEase.transform((elapsed / 124f).coerceIn(0f, 1f))
+            (px(-18f) * u) to (-1.6f * u)
+        } else {
+            val u = GamesTabEase.transform(((elapsed - 124f) / (620f - 124f)).coerceIn(0f, 1f))
+            (px(-18f) * (1f - u)) to (-1.6f * (1f - u))
+        }
     }
-    val haze = if (reduce) {
-        if (model.closing) 0f else 1f
-    } else if (model.closing) {
-        1f - interval(elapsed, 20f, 460f, GamesTabEase)
-    } else {
-        interval(elapsed, 0f, 480f, GamesTabEase)
+    fun shadowNow(): Float {
+        val elapsed = elapsedNow()
+        if (reduce) return if (model.closing) 0f else 1f
+        return if (model.closing) 1f - interval(elapsed, 0f, 400f, GamesTabEase) else interval(elapsed, 0f, 480f, GamesTabEase)
     }
-    val tint = if (reduce) {
-        if (model.closing) 0f else 1f
-    } else if (model.closing) {
-        1f - interval(elapsed, 0f, 380f, GamesTabEase)
-    } else {
-        interval(elapsed, 60f, 540f, GamesTabEase)
+    fun hazeNow(): Float {
+        val elapsed = elapsedNow()
+        if (reduce) return if (model.closing) 0f else 1f
+        return if (model.closing) 1f - interval(elapsed, 20f, 460f, GamesTabEase) else interval(elapsed, 0f, 480f, GamesTabEase)
     }
-
+    fun tintNow(): Float {
+        val elapsed = elapsedNow()
+        if (reduce) return if (model.closing) 0f else 1f
+        return if (model.closing) 1f - interval(elapsed, 0f, 380f, GamesTabEase) else interval(elapsed, 60f, 540f, GamesTabEase)
+    }
     fun layer(openStart: Float, openEnd: Float, closeStart: Float, closeEnd: Float): Float {
+        val elapsed = elapsedNow()
         if (reduce) return if (model.closing) 0f else 1f
         return if (model.closing) {
             1f - interval(elapsed, closeStart, closeEnd, GamesTabEase)
@@ -212,16 +199,14 @@ internal fun GamesCoverFlowDetails(
             interval(elapsed, openStart, openEnd, GamesTabEase)
         }
     }
-    val head = layer(120f, 400f, 60f, 180f)
-    val meta = layer(170f, 450f, 40f, 160f)
-    val actions = layer(220f, 500f, 20f, 140f)
-    val body = layer(280f, 580f, 0f, 120f)
 
     var tab by remember { mutableIntStateOf(0) }
     var focus by remember { mutableStateOf("launch") }
     val launchFocus = remember { FocusRequester() }
-    LaunchedEffect(model.settled, model.progress) {
-        if (model.progress > 0.98f && !model.closing) runCatching { launchFocus.requestFocus() }
+    LaunchedEffect(model.settled, model.closing) {
+        if (!model.closing && (model.settled || model.progressProvider() > 0.98f)) {
+            runCatching { launchFocus.requestFocus() }
+        }
     }
     var videoProgress by remember { mutableFloatStateOf(0f) }
     val tabs = listOf("About", "Compatibility", "Media")
@@ -290,7 +275,7 @@ internal fun GamesCoverFlowDetails(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = haze }
+                .graphicsLayer { alpha = hazeNow() }
                 .background(Color(0x9E121116)),
         )
         Box(
@@ -298,7 +283,7 @@ internal fun GamesCoverFlowDetails(
                 .offset { IntOffset(0, px(120f).roundToInt()) }
                 .width(with(density) { px(760f).toDp() })
                 .height(with(density) { px(886f).toDp() })
-                .graphicsLayer { alpha = tint }
+                .graphicsLayer { alpha = tintNow() }
                 .background(
                     Brush.radialGradient(
                         colors = listOf(Color(0x40467DAD), Color(0x1A2D4E74), Color.Transparent),
@@ -312,7 +297,7 @@ internal fun GamesCoverFlowDetails(
                 .offset { IntOffset(slotL.roundToInt(), (slotT + px(18f)).roundToInt()) }
                 .width(with(density) { slotW.toDp() })
                 .height(with(density) { slotH.toDp() })
-                .graphicsLayer { alpha = shadow }
+                .graphicsLayer { alpha = shadowNow() }
                 .background(
                     Brush.radialGradient(
                         listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent),
@@ -325,13 +310,15 @@ internal fun GamesCoverFlowDetails(
                 .width(with(density) { slotW.toDp() })
                 .height(with(density) { slotH.toDp() })
                 .graphicsLayer {
+                    val glide = glideNow()
+                    val lift = liftNow()
                     transformOrigin = TransformOrigin(0f, 0f)
                     translationX = lerp(tx0, 0f, glide)
-                    translationY = lerp(ty0, 0f, glide) + liftY
+                    translationY = lerp(ty0, 0f, glide) + lift.first
                     val s = lerp(startScale, 1f, glide)
                     scaleX = s
                     scaleY = s
-                    rotationZ = liftRot
+                    rotationZ = lift.second
                 },
         ) {
             if (art != null) {
@@ -352,6 +339,7 @@ internal fun GamesCoverFlowDetails(
                 Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
+                        val head = layer(120f, 400f, 60f, 180f)
                         alpha = head
                         translationX = px(24f) * (1f - head)
                     },
@@ -376,11 +364,13 @@ internal fun GamesCoverFlowDetails(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.graphicsLayer {
+                    val head = layer(120f, 400f, 60f, 180f)
                     alpha = head
                     translationX = px(24f) * (1f - head)
                 },
             )
             CoverFlowMetaLine(model.metadata, Modifier.graphicsLayer {
+                val meta = layer(170f, 450f, 40f, 160f)
                 alpha = meta
                 translationX = px(24f) * (1f - meta)
             })
@@ -400,6 +390,7 @@ internal fun GamesCoverFlowDetails(
                     if (first != null) onAddToPlaylist(first.id) else onCreatePlaylist("Cover Flow")
                 },
                 modifier = Modifier.graphicsLayer {
+                    val actions = layer(220f, 500f, 20f, 140f)
                     alpha = actions
                     translationX = px(24f) * (1f - actions)
                 },
@@ -408,6 +399,7 @@ internal fun GamesCoverFlowDetails(
             Spacer(Modifier.height(canvasPx(12f)))
             Column(
                 Modifier.graphicsLayer {
+                    val body = layer(280f, 580f, 0f, 120f)
                     alpha = body
                     translationY = px(18f) * (1f - body)
                 },
@@ -443,8 +435,6 @@ internal fun GamesCoverFlowDetails(
                 }
             }
         }
-        @Suppress("UNUSED_VARIABLE")
-        val keepShown = shown
     }
 }
 

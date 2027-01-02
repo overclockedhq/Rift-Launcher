@@ -98,6 +98,102 @@ internal fun GamesConsolePage(
     modifier: Modifier = Modifier,
 ) {
     val reduce = LocalReduceEffects.current
+    var shown by remember { mutableStateOf(model) }
+    var outgoing by remember { mutableStateOf<GamesConsolePageModel?>(null) }
+    var switchDir by remember { mutableIntStateOf(1) }
+    val switchT = remember { Animatable(1f) }
+    LaunchedEffect(model.system, preview?.timeMs, preview?.settled, reduce) {
+        if (preview?.timeMs != null && preview.settled != true && preview.overlayConsole) {
+            val from = model.systems.getOrNull(1) ?: model.systems.firstOrNull()
+            if (from != null && from.system != model.system) {
+                outgoing = model.copy(system = from.system, games = from.games, emulator = from.emulator)
+                switchDir = 1
+            }
+            shown = model
+            switchT.snapTo(gamesTabEaseProgress(preview.timeMs ?: 0f, 320f, false))
+            return@LaunchedEffect
+        }
+        if (model.system != shown.system) {
+            val from = model.systems.indexOfFirst { it.system == shown.system }
+            val to = model.systems.indexOfFirst { it.system == model.system }
+            switchDir = if (to >= from) 1 else -1
+            outgoing = shown
+            shown = model
+            switchT.snapTo(0f)
+            switchT.animateTo(1f, tween(if (reduce) 0 else 320, easing = GamesTabEase))
+            outgoing = null
+        } else {
+            shown = model
+        }
+    }
+    Box(modifier.fillMaxSize()) {
+        outgoing?.let { previous ->
+            GamesConsolePageBody(
+                model = previous,
+                sortMode = sortMode,
+                artMode = artMode,
+                viewMode = viewMode,
+                preview = preview,
+                switchT = { 1f - switchT.value },
+                switchDir = switchDir,
+                outgoing = true,
+                onSort = onSort,
+                onArt = onArt,
+                onView = onView,
+                onSwitchConsole = onSwitchConsole,
+                onLaunch = onLaunch,
+                onDetails = onDetails,
+                onOpenOptions = onOpenOptions,
+                onPickFolder = onPickFolder,
+                onClose = onClose,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        GamesConsolePageBody(
+            model = shown,
+            sortMode = sortMode,
+            artMode = artMode,
+            viewMode = viewMode,
+            preview = preview,
+            switchT = { switchT.value },
+            switchDir = switchDir,
+            outgoing = false,
+            onSort = onSort,
+            onArt = onArt,
+            onView = onView,
+            onSwitchConsole = onSwitchConsole,
+            onLaunch = onLaunch,
+            onDetails = onDetails,
+            onOpenOptions = onOpenOptions,
+            onPickFolder = onPickFolder,
+            onClose = onClose,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun GamesConsolePageBody(
+    model: GamesConsolePageModel,
+    sortMode: LibrarySortMode,
+    artMode: LibraryArtMode,
+    viewMode: String,
+    preview: GamesTabPreview?,
+    switchT: () -> Float,
+    switchDir: Int,
+    outgoing: Boolean,
+    onSort: (LibrarySortMode) -> Unit,
+    onArt: (LibraryArtMode) -> Unit,
+    onView: (String) -> Unit,
+    onSwitchConsole: (GameSystem) -> Unit,
+    onLaunch: (GameEntry) -> Unit,
+    onDetails: (GameEntry) -> Unit,
+    onOpenOptions: () -> Unit,
+    onPickFolder: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val reduce = LocalReduceEffects.current
     val accent = LocalAccentColor.current
     val row = model.systems.firstOrNull { it.system == model.system } ?: return
     var gameIndex by remember(model.system) { mutableIntStateOf(0) }
@@ -116,32 +212,19 @@ internal fun GamesConsolePage(
             .ifEmpty { model.games }
             .take(3)
     }
-    val enter = remember { Animatable(if (preview != null) 1f else 0f) }
-    var shownSystem by remember { mutableStateOf(model.system) }
-    var switchDir by remember { mutableIntStateOf(1) }
-    LaunchedEffect(model.system, preview?.timeMs, reduce) {
-        if (model.system != shownSystem) {
-            val from = model.systems.indexOfFirst { it.system == shownSystem }
-            val to = model.systems.indexOfFirst { it.system == model.system }
-            switchDir = if (to >= from) 1 else -1
-            shownSystem = model.system
-        }
-        if (preview?.timeMs != null) enter.snapTo(gamesTabEaseProgress(preview.timeMs, 320f, preview.settled))
-        else if (reduce || preview != null) enter.snapTo(1f)
-        else {
-            enter.snapTo(0f)
-            enter.animateTo(1f, tween(320, easing = GamesTabEase))
-        }
-    }
     val switchScale = canvasScale()
     val switchDensity = androidx.compose.ui.platform.LocalDensity.current.density
     Box(
         modifier
             .fillMaxSize()
             .graphicsLayer {
-                val u = enter.value
+                val u = switchT()
                 alpha = u
-                translationX = (1f - u) * 24f * switchDir * switchScale * switchDensity
+                translationX = if (outgoing) {
+                    -(1f - u) * 24f * switchDir * switchScale * switchDensity
+                } else {
+                    (1f - u) * 24f * switchDir * switchScale * switchDensity
+                }
             }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount != 0) return@onPreviewKeyEvent false
@@ -184,8 +267,12 @@ internal fun GamesConsolePage(
                 .width(canvasPx(570f))
                 .height(canvasPx(208f))
                 .graphicsLayer {
-                    val u = enter.value
-                    translationX = (1f - u) * 48f * switchDir * switchScale * switchDensity
+                    val u = switchT()
+                    translationX = if (outgoing) {
+                        -(1f - u) * 28f * switchDir * switchScale * switchDensity
+                    } else {
+                        (1f - u) * 48f * switchDir * switchScale * switchDensity
+                    }
                     val s = 0.96f + 0.04f * u
                     scaleX = s
                     scaleY = s

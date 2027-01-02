@@ -372,7 +372,11 @@ fun CoverFlowLibrary(
         menuAnim.snapTo(if (detailMenuOpen) 1f else 0f)
     }
     LaunchedEffect(selected != null) { onDetailOpenChanged(selected != null) }
-    SideEffect { onDetailMotion(open.value, detailClosing) }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { open.value to detailClosing }.collect { (progress, closing) ->
+            onDetailMotion(progress, closing)
+        }
+    }
     // Bug 19 + R2 Bug 1: focus-independent Y fallback.
     // Baseline guards the stale count on first composition;
     // the toggle only acts while a detail is open (browsing
@@ -618,7 +622,7 @@ fun CoverFlowLibrary(
         var frozenGeo by remember { mutableStateOf<CfGeo?>(null) }
         var frozenAreaH by remember { mutableStateOf<Float?>(null) }
         SideEffect {
-            if (selected == null && open.value == 0f) {
+            if (selected == null && !detailClosing) {
                 frozenGeo = geo
                 frozenAreaH = areaH
                 // 0.5.9 jump fix: freeze the travelling cover's
@@ -636,7 +640,7 @@ fun CoverFlowLibrary(
                 }
             }
         }
-        val detailActive = selected != null || open.value > 0f
+        val detailActive = selected != null || detailClosing
         val effectiveGeo = if (detailActive) frozenGeo ?: geo else geo
         val effectiveAreaH = if (detailActive) frozenAreaH ?: areaH else areaH
         // Pixels of drag per game: about half a cover, so the row moves under the finger.
@@ -657,7 +661,7 @@ fun CoverFlowLibrary(
                 // ghosting covers and the caption through the
                 // detail — the filmed double-exposure frame).
                 .graphicsLayer {
-                    if (!(glassFlow && (selected != null || open.value > 0f))) {
+                    if (!(glassFlow && (selected != null || detailClosing))) {
                         alpha = (1f - open.value / 0.55f).coerceIn(0f, 1f)
                     }
                 }
@@ -667,7 +671,7 @@ fun CoverFlowLibrary(
                     .fillMaxWidth()
                     .height(with(density) { effectiveAreaH.toDp() })
                     .graphicsLayer {
-                        if (glassFlow && (selected != null || open.value > 0f)) {
+                        if (glassFlow && (selected != null || detailClosing)) {
                             val closing = detailClosing
                             val elapsed = if (closing) (1f - open.value) * 480f else open.value * 620f
                             val raw = if (closing) {
@@ -801,7 +805,7 @@ fun CoverFlowLibrary(
             val game = games[centered]
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 40.dp).graphicsLayer {
-                    if (glassFlow && (selected != null || open.value > 0f)) {
+                    if (glassFlow && (selected != null || detailClosing)) {
                         val closing = detailClosing
                         val elapsed = if (closing) (1f - open.value) * 480f else open.value * 620f
                         if (closing) {
@@ -901,9 +905,10 @@ fun CoverFlowLibrary(
                         beaten = game.id in beatenGameIds,
                         playlists = playlists,
                         startRect = frozenStartRect,
-                        progress = open.value,
+                        progress = 0f,
+                        progressProvider = { open.value },
                         closing = detailClosing,
-                        settled = initiallySelected && open.value >= 1f && !detailClosing,
+                        settled = initiallySelected && !detailClosing,
                     ),
                     onLaunch = { onLaunchGame(game) },
                     onToggleFavorite = { onToggleFavorite(game) },

@@ -452,16 +452,17 @@ private fun GamesHeaderFrame(
         }
         outgoing.snapTo(1f)
     }
-    val alpha = if (incoming.value < 1f || outgoing.value < 1f) {
-        if (title != shownTitle) outgoing.value else incoming.value
-    } else 1f
     Row(
         modifier.drawBehind {
             drawLine(GamesTabLine, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1f)
         },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).graphicsLayer { this.alpha = alpha }) {
+        Column(Modifier.weight(1f).graphicsLayer {
+            this.alpha = if (incoming.value < 1f || outgoing.value < 1f) {
+                if (title != shownTitle) outgoing.value else incoming.value
+            } else 1f
+        }) {
             Text(
                 shownTitle,
                 style = redesignTitle(78f, 700, GamesTabText).copy(

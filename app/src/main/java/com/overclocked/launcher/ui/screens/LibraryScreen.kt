@@ -1033,9 +1033,12 @@ fun LibraryScreen(
         }
         val paneOrder = listOf("consoles", "list", "cover", "playlists", "reforge-Grid", "reforge-Cover Flow", "console", "milestones", "achievements")
         var lastPaneOrder by remember { mutableIntStateOf(0) }
+        var paneDirection by remember { mutableIntStateOf(1) }
         val paneIndex = paneOrder.indexOf(paneKey).coerceAtLeast(0)
-        val paneDirection = if (paneIndex >= lastPaneOrder) 1 else -1
-        SideEffect { lastPaneOrder = paneIndex }
+        if (paneIndex != lastPaneOrder) {
+            paneDirection = if (paneIndex > lastPaneOrder) 1 else -1
+            lastPaneOrder = paneIndex
+        }
         val gamesContentMotion = Modifier
         val hazeOn = glassLibrary && !shelfOpen && fullDetailGame == null && (
             allGamesActive || listActive || playlistsActive || coverFlowActive || pickerActive || overlaySystem != null ||
