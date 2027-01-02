@@ -1593,7 +1593,7 @@ private fun androidx.compose.foundation.layout.BoxScope.CommentBar(
                     // Hardware/IME key-event backspace (some IMEs
                     // send KEYCODE_DEL instead of deleteSurroundingText).
                     if (ev.type == KeyEventType.KeyDown &&
-                        (ev.key == Key.Backspace || ev.nativeKeyCode == android.view.KeyEvent.KEYCODE_DEL)
+                        (ev.key == Key.Backspace || ev.key.nativeKeyCode == android.view.KeyEvent.KEYCODE_DEL)
                     ) {
                         val v = holder.commentValue
                         val sel = v.selection
