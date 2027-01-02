@@ -673,7 +673,7 @@ class MainActivity : ComponentActivity() {
  * app, Settings, the library, the drawer) always lands on the home page
  * — never a stale screen, the drawer, or Settings.
  */
-internal enum class Screen { HOME, LIBRARY, APPS, SETTINGS, ARTWORK, PLATFORMS, SOCIAL }
+internal enum class Screen { HOME, LIBRARY, APPS, SETTINGS, ARTWORK, PLATFORMS, SOCIAL, REFORGE }
 
 /**
  * A removal waiting on the user's confirmation (v0.1.3, item 6): the
@@ -5324,6 +5324,12 @@ fun LauncherApp(
     }
 
     fun launchPackage(packageName: String, trackAs: String? = "app:$packageName") {
+        // ReFORGE is a physical in-Rift app tile, not a separate APK:
+        // its synthetic package id routes to the internal screen.
+        if (packageName == com.overclocked.launcher.ui.components.REFORGE_PACKAGE_ID) {
+            screen = Screen.REFORGE
+            return
+        }
         if (resumeUi.diveInProgress()) return
         // Rift Resume: tapping the still-running session's own
         // app (All Apps, pinned app, app-game) resumes it. The
