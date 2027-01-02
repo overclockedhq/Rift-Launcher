@@ -266,7 +266,14 @@ fun GameDetailScreen(
         )
     ) {
         val dialogView = androidx.compose.ui.platform.LocalView.current
-        androidx.compose.runtime.SideEffect {
+        // Status-bar bounce fix (Chris Jan 1 video): Dialog is its
+        // own window — MainActivity immersive does not apply to it.
+        // Hide system bars on THIS window once (DisposableEffect,
+        // not SideEffect: re-running setLayout/decorFits on every
+        // recomposition — e.g. LT/RT tab switch — relayouts insets
+        // and bounces the screen). Transient-by-swipe matches
+        // MainActivity.applyImmersive / Control Center handle.
+        androidx.compose.runtime.DisposableEffect(dialogView) {
             val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
             if (window != null) {
                 androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -276,7 +283,20 @@ fun GameDetailScreen(
                 )
                 window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF121116.toInt()))
                 window.setDimAmount(0f)
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+                val controller = androidx.core.view.WindowCompat
+                    .getInsetsController(window, window.decorView)
+                controller.systemBarsBehavior =
+                    androidx.core.view.WindowInsetsControllerCompat
+                        .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
             }
+            onDispose { }
         }
         BoxWithConstraints(
             Modifier
@@ -1329,7 +1349,14 @@ private fun CyberGameDetailScreen(
         var detailHasFocus by remember { mutableStateOf(false) }
         val detailHasFocusState = androidx.compose.runtime.rememberUpdatedState(detailHasFocus)
         val editOpenState = androidx.compose.runtime.rememberUpdatedState(editOpen)
-        androidx.compose.runtime.SideEffect {
+        // Status-bar bounce fix (Chris Jan 1 video): Dialog is its
+        // own window — MainActivity immersive does not apply to it.
+        // Hide system bars on THIS window once (DisposableEffect,
+        // not SideEffect: re-running setLayout/decorFits on every
+        // recomposition — e.g. LT/RT tab switch — relayouts insets
+        // and bounces the screen). Transient-by-swipe matches
+        // MainActivity.applyImmersive / Control Center handle.
+        androidx.compose.runtime.DisposableEffect(dialogView) {
             val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
             if (window != null) {
                 androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -1340,7 +1367,20 @@ private fun CyberGameDetailScreen(
                 window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF121116.toInt()))
                 window.setDimAmount(0f)
                 dialogView.alpha = 1f
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+                val controller = androidx.core.view.WindowCompat
+                    .getInsetsController(window, window.decorView)
+                controller.systemBarsBehavior =
+                    androidx.core.view.WindowInsetsControllerCompat
+                        .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
             }
+            onDispose { }
         }
         LaunchedEffect(game.id) {
             repeat(20) {
