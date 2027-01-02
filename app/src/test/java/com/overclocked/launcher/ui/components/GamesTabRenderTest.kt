@@ -132,6 +132,11 @@ class GamesTabRenderTest {
         GamesTabPreview(settled = true, view = 3, playlistFlip = true, motionMs = 150f),
     )
 
+    @Test fun reforgePopPeak() = shoot(
+        "games-tab-reforge-pop-55",
+        GamesTabPreview(settled = true, section = 1, view = 1, reforgeDetailId = "spiderman-remastered-android", reforgeComplete = true, motionMs = 55f),
+    )
+
     @Test fun reforgePopEarly() = shoot(
         "games-tab-reforge-pop-70",
         GamesTabPreview(settled = true, section = 1, view = 1, reforgeDetailId = "spiderman-remastered-android", reforgeComplete = true, motionMs = 70f),

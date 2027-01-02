@@ -236,14 +236,21 @@ internal fun GamesPlaylistsMagazine(
             if (ms < 130f) {
                 leavingIndex = -1
                 flipIn.snapTo(0f)
+                detail.snapTo(0f)
             } else {
                 leavingIndex = shownIndex
                 shownIndex = index
                 flipIn.snapTo(GamesTabEase.transform(((ms - 130f) / 480f).coerceIn(0f, 1f)))
+                detail.snapTo(ms - 130f)
             }
             return@LaunchedEffect
         }
         if (index == shownIndex) return@LaunchedEffect
+        if (leavingIndex >= 0 || flipOut.value > 0f) {
+            flipOut.snapTo(0f)
+            flipIn.snapTo(1f)
+            leavingIndex = -1
+        }
         val forward = (index - shownIndex + issues.size) % issues.size
         flipDir = if (forward <= issues.size / 2) 1 else -1
         page = 0
@@ -458,6 +465,24 @@ private fun GamesPlaylistCoverStage(
             alpha = if (!closing && openT() >= 0.98f) 0f else 1f
         },
     ) {
+        if (leaving != null) {
+            GamesPlaylistLeft(
+                issue = leaving,
+                accent = accent,
+                detailMs = { 1400f },
+                zone = zone,
+                tocIndex = tocIndex,
+                onOpen = onOpen,
+                onOpenGame = onOpenGame,
+                modifier = Modifier
+                    .offset(x = canvasPx(56f), y = canvasPx(GamesContentTopPx + 30f - GamesTabBarTopPx - GamesTabBarHeightPx))
+                    .width(canvasPx(532f))
+                    .height(canvasPx(680f))
+                    .graphicsLayer {
+                        alpha = sideAlpha() * enter() * (1f - flipOut())
+                    },
+            )
+        }
         GamesPlaylistLeft(
             issue = issue,
             accent = accent,
@@ -471,7 +496,7 @@ private fun GamesPlaylistCoverStage(
                 .width(canvasPx(532f))
                 .height(canvasPx(680f))
                 .graphicsLayer {
-                    alpha = sideAlpha() * enter() * (1f - flipOut())
+                    alpha = sideAlpha() * enter() * if (leaving != null) 1f else (1f - flipOut())
                     translationY = (1f - enter()) * 14f * scale * density
                 },
         )
@@ -507,7 +532,7 @@ private fun GamesPlaylistCoverStage(
                         translationX = -17f * scale * density
                         translationY = 7f * scale * density
                         val rise = GamesTabEase.transform(((detailMs() - 150f) / 650f).coerceIn(0f, 1f))
-                        alpha = 0.9f * sideAlpha() * (1f - flipOut()) * flipIn() * rise
+                        alpha = 0.9f * sideAlpha() * (if (leaving != null) 1f else (1f - flipOut())) * flipIn() * rise
                         translationY = ((1f - rise) * 70f + 7f) * scale * density
                     },
             )
@@ -523,33 +548,10 @@ private fun GamesPlaylistCoverStage(
                         translationX = 20f * scale * density
                         translationY = 5f * scale * density
                         val rise = GamesTabEase.transform(((detailMs() - 190f) / 650f).coerceIn(0f, 1f))
-                        alpha = sideAlpha() * (1f - flipOut()) * flipIn() * rise
+                        alpha = sideAlpha() * (if (leaving != null) 1f else (1f - flipOut())) * flipIn() * rise
                         translationY = ((1f - rise) * 70f + 5f) * scale * density
                     },
             )
-            if (leaving != null) {
-                GamesPlaylistCover(
-                    issue = leaving,
-                    gameArtwork = gameArtwork,
-                    gameHeroArtwork = gameHeroArtwork,
-                    userName = userName,
-                    detailMs = detailMs,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val motion = playlistCoverMotion(enter(), 0f, flipOut().coerceAtLeast(0.001f), 1f, flipDir, false)
-                            alpha = motion.alpha
-                            translationX = motion.tx * scale * density
-                            translationY = motion.ty * scale * density
-                            rotationZ = motion.rz
-                            rotationY = motion.ry
-                            transformOrigin = TransformOrigin(0.5f, 0.5f)
-                            cameraDistance = 18f * density
-                            scaleX = motion.scale
-                            scaleY = motion.scale
-                        },
-                )
-            }
             GamesPlaylistCover(
                 issue = issue,
                 gameArtwork = gameArtwork,
@@ -577,6 +579,29 @@ private fun GamesPlaylistCoverStage(
                         scaleY = motion.scale
                     },
             )
+            if (leaving != null) {
+                GamesPlaylistCover(
+                    issue = leaving,
+                    gameArtwork = gameArtwork,
+                    gameHeroArtwork = gameHeroArtwork,
+                    userName = userName,
+                    detailMs = detailMs,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val motion = playlistCoverMotion(enter(), 0f, flipOut().coerceAtLeast(0.001f), 1f, flipDir, false)
+                            alpha = motion.alpha
+                            translationX = motion.tx * scale * density
+                            translationY = motion.ty * scale * density
+                            rotationZ = motion.rz
+                            rotationY = motion.ry
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            cameraDistance = 18f * density
+                            scaleX = motion.scale
+                            scaleY = motion.scale
+                        },
+                )
+            }
         }
     }
 }
@@ -1218,7 +1243,7 @@ private fun playlistCoverMotion(enter: Float, openT: Float, flipOut: Float, flip
             t < 0.82f -> 25f * dir + (-4f * dir - 25f * dir) * ((t - 0.45f) / 0.37f)
             else -> -4f * dir + 4f * dir * ((t - 0.82f) / 0.18f)
         }
-        return PlaylistCoverMotion(if (t <= 0f) 0f else 1f, tx, 0f, rz, ry, 1f)
+        return PlaylistCoverMotion((t / 0.45f).coerceIn(0f, 1f), tx, 0f, rz, ry, 1f)
     }
     val u = enter
     val ty = when {

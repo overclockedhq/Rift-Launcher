@@ -137,17 +137,12 @@ internal fun reforgeClean(text: String): String = gamesPlainText(text)
     .replace(Regex("\\bdump\\b", RegexOption.IGNORE_CASE), "game file")
     .replace(Regex("\\bdumped\\b", RegexOption.IGNORE_CASE), "extracted")
 
-/** Prototype completion pop: scale .96 → 1.02 → 1 over 420ms, easing on each half. */
+/** Prototype completion pop: one 420ms ease, then .96 → 1.02 → 1 across the two halves. */
 internal fun reforgePopScale(ms: Float): Float {
     if (ms <= 0f) return 0.96f
     if (ms >= 420f) return 1f
-    return if (ms < 210f) {
-        val u = GamesTabEase.transform(ms / 210f)
-        0.96f + 0.06f * u
-    } else {
-        val u = GamesTabEase.transform((ms - 210f) / 210f)
-        1.02f - 0.02f * u
-    }
+    val t = GamesTabEase.transform(ms / 420f)
+    return if (t < 0.5f) 0.96f + 0.06f * (t / 0.5f) else 1.02f - 0.02f * ((t - 0.5f) / 0.5f)
 }
 
 internal fun reforgeDate(raw: String): String {
@@ -737,12 +732,12 @@ private fun GamesReforgeDetail(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
-                val u = flight()
+                val ms = flightMs()
                 alpha = if (closing) {
-                    val elapsed = (1f - u) * 300f
+                    val elapsed = ((480f - ms) / 480f) * 300f
                     if (elapsed <= 220f) 1f else (1f - (elapsed - 220f) / 80f).coerceIn(0f, 1f)
                 } else {
-                    GamesTabEase.transform(((u * 480f) / 280f).coerceIn(0f, 1f))
+                    GamesTabEase.transform((ms / 280f).coerceIn(0f, 1f))
                 }
             }
             .padding(horizontal = canvasPx(GamesSidePx), vertical = canvasPx(8f)),
