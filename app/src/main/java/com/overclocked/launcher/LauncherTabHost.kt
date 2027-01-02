@@ -687,17 +687,9 @@ internal fun LauncherUi.LauncherTabHost(targetScreen: Screen, screenStateHolder:
                                     pageContent = homeScreenContent,
                                     continuousContent = { homeScreenContent(0) }
                                 )
-                                // ReFORGE physical app tile (Jan 1): sits on
-                                // Home like an app, opens the internal
-                                // full-screen hub. Not a separate APK.
-                                if (!homeEditing) {
-                                    com.overclocked.launcher.ui.components.ReforgeHomeTile(
-                                        onOpen = { screen = Screen.REFORGE },
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(end = 28.dp, bottom = dockClearance + 16.dp)
-                                    )
-                                }
+                                // ReFORGE lives in the Games tab now
+                                // (Games/ReFORGE/Milestones/Achievements);
+                                // the floating home tile is gone.
                             }
                         }
                         // Library host. New library features belong in this branch or a Library section file.

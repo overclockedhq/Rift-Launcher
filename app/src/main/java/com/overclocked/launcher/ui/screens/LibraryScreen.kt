@@ -217,6 +217,7 @@ import com.overclocked.launcher.ui.theme.readableOn
  */
 enum class LibrarySubTab(val label: String) {
     GAMES("Games"),
+    REFORGE("ReFORGE"),
     MILESTONES("Milestones"),
     ACHIEVEMENTS("Achievements")
 }
@@ -560,10 +561,13 @@ fun LibraryScreen(
     // Games and Milestones — switched by the top bar or a swipe.
     var subTab by remember { mutableStateOf(LibrarySubTab.GAMES) }
     val gamesSection = when (subTab) {
-        LibrarySubTab.MILESTONES -> 1
-        LibrarySubTab.ACHIEVEMENTS -> 2
+        LibrarySubTab.REFORGE -> 1
+        LibrarySubTab.MILESTONES -> 2
+        LibrarySubTab.ACHIEVEMENTS -> 3
         else -> 0
     }
+    // ReFORGE Grid/Cover Flow, switched from the top bar like Games views.
+    var reforgeView by remember { mutableStateOf("Grid") }
     // 0.5.6 library polish (option B): Playlists is a third Games
     // view next to Console / Cover Flow. It is a local view flag,
     // not a persisted GamesViewMode — Console/Cover Flow keep
@@ -829,7 +833,7 @@ fun LibraryScreen(
             false
         } else {
             when {
-                subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS ->
+                subTab == LibrarySubTab.REFORGE || subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS ->
                     subViewEntryClaim?.invoke() == true || runCatching { gamesPillFocus.requestFocus(); true }.getOrDefault(false)
                 linkedSystems.isEmpty() || systemsWithGames.isEmpty() ->
                     runCatching { emptyCardFocus.requestFocus(); true }.getOrDefault(false)
@@ -968,7 +972,7 @@ fun LibraryScreen(
         val glassLibrary = isGlassTheme(LocalRiftTheme.current)
         val hazeOn = glassLibrary && overlaySystem == null && !coverDetailOpen && !shelfOpen && fullDetailGame == null && (
             allGamesActive || listActive || playlistsActive || coverFlowActive ||
-                subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS
+                subTab == LibrarySubTab.REFORGE || subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS
             )
         if (hazeOn) {
             val haze = if (coverFlowActive) {
@@ -1237,6 +1241,16 @@ fun LibraryScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = if (isGlassTheme(LocalRiftTheme.current)) com.overclocked.launcher.ui.components.canvasPx(196f) else 96.dp)
+            )
+        } else if (subTab == LibrarySubTab.REFORGE) {
+            com.overclocked.launcher.ui.components.ReforgeScreen(
+                ctx = androidx.compose.ui.platform.LocalContext.current,
+                onBack = { subTab = LibrarySubTab.GAMES },
+                embedded = true,
+                view = reforgeView,
+                onViewChange = { reforgeView = it },
+                scanRoots = listOfNotNull(parentRomFolder) + romFolders.values.flatten(),
+                onRegisterEntryClaim = { subViewEntryClaim = it },
             )
         } else if (isGlassTheme(LocalRiftTheme.current) && (subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS)) {
             // These pages own a weighted card grid. Nesting that grid in a
@@ -1762,6 +1776,7 @@ fun LibraryScreen(
         val useCombinedTabs = isGlassTheme(LocalRiftTheme.current)
         if (!coverDetailOpen && !shelfOpen && overlaySystem == null && useCombinedTabs) {
             val headerTitle = when {
+                subTab == LibrarySubTab.REFORGE -> "ReFORGE"
                 subTab == LibrarySubTab.MILESTONES -> "Milestones"
                 subTab == LibrarySubTab.ACHIEVEMENTS -> "Achievements"
                 playlistsView -> "Playlists"
@@ -1770,6 +1785,7 @@ fun LibraryScreen(
                 else -> "Games"
             }
             val headerSubtitle = when {
+                subTab == LibrarySubTab.REFORGE -> "Recomp downloads · own copy required"
                 subTab == LibrarySubTab.MILESTONES -> "Your history, one milestone at a time"
                 subTab == LibrarySubTab.ACHIEVEMENTS -> "RetroAchievements"
                 playlistsView -> "Every playlist is an issue"
@@ -1779,20 +1795,30 @@ fun LibraryScreen(
             }
             com.overclocked.launcher.ui.components.GamesTopBar(
                 section = gamesSection,
-                view = gamesView,
-                viewsDimmed = subTab != LibrarySubTab.GAMES,
+                view = if (subTab == LibrarySubTab.REFORGE) {
+                    if (reforgeView == "Cover Flow") 1 else 0
+                } else gamesView,
+                viewsDimmed = subTab != LibrarySubTab.GAMES && subTab != LibrarySubTab.REFORGE,
+                // Slide morph Games 4 <-> ReFORGE 2 (Cover Flow stays);
+                // Milestones/Achievements keep Joe's fade-disappear.
+                reforgeViews = subTab == LibrarySubTab.REFORGE,
                 focusRequester = gamesPillFocus,
                 title = headerTitle,
                 subtitle = headerSubtitle,
                 onDown = { claimEntry() },
                 onSection = { index ->
                     subTab = when (index) {
-                        1 -> LibrarySubTab.MILESTONES
-                        2 -> LibrarySubTab.ACHIEVEMENTS
+                        1 -> LibrarySubTab.REFORGE
+                        2 -> LibrarySubTab.MILESTONES
+                        3 -> LibrarySubTab.ACHIEVEMENTS
                         else -> LibrarySubTab.GAMES
                     }
                 },
                 onView = { index ->
+                    if (subTab == LibrarySubTab.REFORGE) {
+                        reforgeView = if (index == 1) "Cover Flow" else "Grid"
+                        return@GamesTopBar
+                    }
                     subTab = LibrarySubTab.GAMES
                     when (index) {
                         1 -> { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.LIST) }
@@ -1906,7 +1932,7 @@ fun LibraryScreen(
                     }
                 } else null
             }
-            val switcherVisible = subTab == LibrarySubTab.GAMES && games.isNotEmpty()
+            val switcherVisible = (subTab == LibrarySubTab.GAMES && games.isNotEmpty()) || subTab == LibrarySubTab.REFORGE
             Spacer(
                 Modifier
                     .fillMaxWidth()
@@ -1926,6 +1952,12 @@ fun LibraryScreen(
                     onClick = { subTab = LibrarySubTab.GAMES },
                     compact = true,
                     focusRequester = gamesPillFocus,
+                    focusProperties = { pickerTargetFocus?.let { down = it } }
+                )
+                com.overclocked.launcher.ui.components.SegPill(
+                    "ReFORGE", subTab == LibrarySubTab.REFORGE,
+                    onClick = { subTab = LibrarySubTab.REFORGE },
+                    compact = true,
                     focusProperties = { pickerTargetFocus?.let { down = it } }
                 )
                 com.overclocked.launcher.ui.components.SegPill(
@@ -1959,7 +1991,7 @@ fun LibraryScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
             Spacer(modifier = Modifier.weight(1f))
-            if (subTab != LibrarySubTab.GAMES) {
+            if (subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS) {
                 // Mockup B: the right end of the tab row always has
                 // a job — on the progress tabs it is the Rift
                 // points pill (total only; the breakdown lives in
@@ -1983,6 +2015,23 @@ fun LibraryScreen(
                         "Rift points",
                         style = com.overclocked.launcher.controlcenter.sans(12f, 600, OverclockedColors.TextMuted),
                         maxLines = 1
+                    )
+                }
+            }
+            if (subTab == LibrarySubTab.REFORGE) {
+                com.overclocked.launcher.ui.components.SegTrack {
+                    com.overclocked.launcher.ui.components.SegPill(
+                        "Grid", reforgeView == "Grid",
+                        onClick = { reforgeView = "Grid" },
+                        focusRequester = consolePillFocus,
+                        focusProperties = { left = gamesPillFocus }
+                    )
+                    com.overclocked.launcher.ui.components.SegPill(
+                        "Cover Flow", reforgeView == "Cover Flow",
+                        onClick = { reforgeView = "Cover Flow" },
+                        focusProperties = {
+                            right = androidx.compose.ui.focus.FocusRequester.Cancel
+                        }
                     )
                 }
             }
