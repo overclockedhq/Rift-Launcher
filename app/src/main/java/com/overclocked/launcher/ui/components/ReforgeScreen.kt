@@ -19,6 +19,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,10 +42,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,11 +64,20 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.overclocked.launcher.data.ReforgeCatalog
 import com.overclocked.launcher.data.ReforgeEntry
 import com.overclocked.launcher.data.ReforgeScan
@@ -378,7 +387,7 @@ fun ReforgeScreen(
             }
         }
     }
-    selected?.let { e -> ReforgeDetail(e, accent) { selected = null } }
+    selected?.let { e -> ReforgeDetail(ctx, e, e.id in owned, accent) { selected = null } }
 }
 
 @Composable
@@ -562,53 +571,374 @@ private fun ReforgeCoverArt(ctx: Context, e: ReforgeEntry, accent: Color, focuse
 }
 
 @Composable
-private fun ReforgeDetail(e: ReforgeEntry, accent: Color, onClose: () -> Unit) {
+private fun ReforgeDetail(
+    ctx: Context,
+    e: ReforgeEntry,
+    owned: Boolean,
+    accent: Color,
+    onClose: () -> Unit,
+) {
     val uri = LocalUriHandler.current
-    AlertDialog(
-        onDismissRequest = onClose,
-        containerColor = RedesignBg,
-        title = { Text(e.title, style = redesignTitle(32f, 700)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("${e.console} · ${e.version}", style = redesignMono(17f, 600, accent))
-                Spacer(Modifier.height(canvasPx(12f)))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(RedesignLine))
-                Spacer(Modifier.height(canvasPx(12f)))
-                if (e.notes.isNotBlank()) Text(e.notes, style = redesignBody(20f, 500, RedesignSecondary))
-                Spacer(Modifier.height(canvasPx(12f)))
-                Text("Own copy: ${e.ownCopySource}", style = redesignBody(19f, 500, RedesignMuted))
-                if (e.guideVersion.isNotBlank() || e.guideFiles.isNotBlank()) {
-                    Text("Required: ${e.guideVersion} ${e.guideFiles}".trim(), style = redesignBody(19f, 500, RedesignMuted))
-                }
-                e.setupSteps.forEachIndexed { i, s ->
-                    Text("${i + 1}. $s", style = redesignBody(19f, 500, RedesignSecondary))
-                }
+    val reduce = LocalReduceEffects.current
+    val isRomHack = e.category.contains("rom", ignoreCase = true)
+
+    // Catalog copy repeats itself (screenshot Jan 1 10:36 PM PT: the
+    // own-copy line three times — Own copy / Required / setup step 3).
+    // Say it once, in the YOU BRING spec row; drop every echo.
+    fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+    val own = e.ownCopySource.trim()
+    val required = listOf(e.guideVersion, e.guideFiles)
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinctBy { norm(it) }
+        .joinToString(" · ")
+        .takeUnless {
+            it.isBlank() || norm(it) == norm(own) ||
+                (own.isNotBlank() && norm(it).contains(norm(own))) ||
+                (it.isNotBlank() && norm(own).contains(norm(it)))
+        } ?: ""
+    val steps = e.setupSteps
+        .map { step ->
+            val s = step.trim()
+            when {
+                own.isNotBlank() && s.endsWith(own) ->
+                    s.removeSuffix(own).trim().removeSuffix(":").trim() + "."
+                else -> s
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { if (e.downloadUrl.isNotBlank()) uri.openUri(e.downloadUrl) }) {
-                Text(
-                    if (e.category.contains("rom", true)) "Get official patch" else "Download",
-                    style = redesignTitle(22f, 700, accent),
-                )
-            }
-        },
-        dismissButton = {
-            Row {
-                if (e.sourceRepo.isNotBlank()) {
-                    TextButton(onClick = { uri.openUri(e.sourceRepo) }) {
-                        Text("Source", style = redesignBody(20f, 600, RedesignMuted))
-                    }
-                }
-                if (e.article.isNotBlank()) {
-                    TextButton(onClick = { uri.openUri("https://overclockedhq.com" + e.article) }) {
-                        Text("Coverage", style = redesignBody(20f, 600, RedesignMuted))
-                    }
-                }
-                TextButton(onClick = onClose) {
-                    Text("Close", style = redesignBody(20f, 600, RedesignMuted))
-                }
-            }
-        },
+        }
+        .filter { it.isNotBlank() && norm(it) != norm(own) }
+        .distinctBy { norm(it) }
+    val notes = e.notes.trim().takeUnless { norm(it) == norm(own) } ?: ""
+
+    val actions = buildList {
+        add(if (isRomHack) "Get official patch" else "Download")
+        if (e.sourceRepo.isNotBlank()) add("Source")
+        if (e.article.isNotBlank()) add("Coverage")
+        add("Close")
+    }
+    var focusIdx by remember { mutableStateOf(0) }
+    fun activate(label: String) {
+        when (label) {
+            "Download", "Get official patch" ->
+                if (e.downloadUrl.isNotBlank()) uri.openUri(e.downloadUrl)
+            "Source" -> uri.openUri(e.sourceRepo)
+            "Coverage" -> uri.openUri("https://overclockedhq.com" + e.article)
+            "Close" -> onClose()
+        }
+    }
+
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val enter by animateFloatAsState(
+        if (entered) 1f else 0f,
+        tween(if (reduce) 100 else 280, easing = RedesignEase),
+        label = "reforge-detail-enter",
     )
+    val rootFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
+
+    // Sally detail sheet (Game Details / Options language): flat
+    // RedesignBg, hairlines, quiet mono labels, box art left at its
+    // console's true aspect, Download the only filled button.
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        val dialogView = LocalView.current
+        // Dialogs own their window: hide the bars once, on entry only.
+        // Re-running this per recomposition bounces the sheet (the
+        // Jan 1 Game Details status-bar lesson).
+        DisposableEffect(dialogView) {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(
+                    android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                    android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                )
+                window.setBackgroundDrawable(
+                    android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
+                )
+                window.setDimAmount(0f)
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            android.view.WindowManager.LayoutParams
+                                .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+                val controller = androidx.core.view.WindowCompat
+                    .getInsetsController(window, window.decorView)
+                controller.systemBarsBehavior =
+                    androidx.core.view.WindowInsetsControllerCompat
+                        .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+            onDispose { }
+        }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.62f * enter))
+                .focusRequester(rootFocus)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { onClose() }
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (ev.key) {
+                        Key.DirectionRight, Key.DirectionDown -> {
+                            focusIdx = (focusIdx + 1) % actions.size; true
+                        }
+                        Key.DirectionLeft, Key.DirectionUp -> {
+                            focusIdx = (focusIdx - 1 + actions.size) % actions.size; true
+                        }
+                        Key.ButtonA, Key.Enter, Key.DirectionCenter -> {
+                            activate(actions[focusIdx]); true
+                        }
+                        Key.ButtonB, Key.Escape, Key.Back -> { onClose(); true }
+                        else -> false
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                Modifier
+                    .width(canvasPx(1560f))
+                    .height(canvasPx(880f))
+                    .graphicsLayer {
+                        alpha = enter
+                        translationY = (1f - enter) * 24f
+                        val s = 0.99f + 0.01f * enter
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .clip(RoundedCornerShape(canvasPx(14f)))
+                    .background(RedesignBg)
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(canvasPx(14f)))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { /* sheet swallows scrim clicks */ },
+            ) {
+                // ---- Left rail: the box, stationary, true aspect ----
+                Column(
+                    Modifier.width(canvasPx(500f)).fillMaxHeight()
+                        .padding(horizontal = canvasPx(44f), vertical = canvasPx(40f)),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(e.console.uppercase(), style = redesignMono(15f, 600, RedesignMuted), maxLines = 1)
+                        Text(
+                            if (isRomHack) "ROM HACK PATCH" else "RECOMP",
+                            style = redesignMono(15f, 600, RedesignMuted),
+                            maxLines = 1,
+                        )
+                    }
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth()
+                            .padding(vertical = canvasPx(28f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val artW = minOf(412f, 600f * e.boxAspect.coerceIn(0.45f, 1.6f))
+                        ReforgeCoverArt(ctx, e, accent, focused = false, Modifier.width(canvasPx(artW)))
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(RedesignLine))
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = canvasPx(22f)),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("STATUS", style = redesignMono(14f, 600, RedesignMuted))
+                            Spacer(Modifier.height(canvasPx(8f)))
+                            Text(
+                                if (owned) "You have this" else "Own copy required",
+                                style = redesignTitle(25f, 600, if (owned) RedesignOk else RedesignText),
+                                maxLines = 1,
+                            )
+                        }
+                        Box(Modifier.width(1.dp).height(canvasPx(52f)).background(RedesignLine))
+                        Column(Modifier.weight(1f).padding(start = canvasPx(28f))) {
+                            Text("VERSION", style = redesignMono(14f, 600, RedesignMuted))
+                            Spacer(Modifier.height(canvasPx(8f)))
+                            Text(e.version, style = redesignTitle(25f, 600, accent), maxLines = 1)
+                        }
+                    }
+                }
+
+                Box(Modifier.width(1.dp).fillMaxHeight().background(RedesignLine))
+
+                // ---- Right: title, spec rows, setup, actions ----
+                Column(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .padding(horizontal = canvasPx(48f), vertical = canvasPx(40f)),
+                ) {
+                    Text(
+                        e.console.uppercase() + " · " + e.version +
+                            if (owned) " · YOU HAVE THIS" else "",
+                        style = redesignMono(16f, 700, if (owned) RedesignOk else accent),
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.height(canvasPx(10f)))
+                    Text(
+                        e.title,
+                        style = redesignTitle(50f, 700),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (notes.isNotBlank()) {
+                        Spacer(Modifier.height(canvasPx(12f)))
+                        Text(
+                            notes,
+                            style = redesignBody(21f, 500, RedesignSecondary),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Spacer(Modifier.height(canvasPx(24f)))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(RedesignLine))
+
+                    Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    ) {
+                        if (own.isNotBlank()) ReforgeSpecRow("YOU BRING", own)
+                        if (required.isNotBlank()) ReforgeSpecRow("REQUIRED", required)
+                        if (e.project.isNotBlank() && norm(e.project) != norm(e.title)) {
+                            ReforgeSpecRow("PROJECT", e.project)
+                        }
+                        if (e.sizeBytes > 0) {
+                            val mb = e.sizeBytes / (1024.0 * 1024.0)
+                            ReforgeSpecRow(
+                                "DOWNLOAD SIZE",
+                                if (mb >= 1024) "%.2f GB".format(mb / 1024) else "%.0f MB".format(mb),
+                            )
+                        }
+
+                        if (steps.isNotEmpty()) {
+                            Spacer(Modifier.height(canvasPx(26f)))
+                            Text("SETUP", style = redesignMono(15f, 700, RedesignMuted))
+                            steps.forEachIndexed { i, step ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .padding(vertical = canvasPx(14f)),
+                                ) {
+                                    Text(
+                                        "%02d".format(i + 1),
+                                        style = redesignMono(17f, 700, accent),
+                                        modifier = Modifier.width(canvasPx(56f)),
+                                    )
+                                    Text(
+                                        step,
+                                        style = redesignBody(21f, 500, RedesignSecondary),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (i < steps.lastIndex) {
+                                    Box(
+                                        Modifier.fillMaxWidth().height(1.dp)
+                                            .background(RedesignLine)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(RedesignLine))
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = canvasPx(24f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(canvasPx(34f)),
+                    ) {
+                        val downloadScale by animateFloatAsState(
+                            if (focusIdx == 0 && !reduce) 1.03f else 1f,
+                            tween(180, easing = RedesignEase),
+                            label = "reforge-download-scale",
+                        )
+                        actions.forEachIndexed { i, label ->
+                            val focused = i == focusIdx
+                            if (i == 0) {
+                                // Download: the only filled button (Play's rule).
+                                Box(
+                                    Modifier
+                                        .graphicsLayer {
+                                            scaleX = downloadScale
+                                            scaleY = downloadScale
+                                        }
+                                        .clip(RoundedCornerShape(canvasPx(999f)))
+                                        .background(accent)
+                                        .border(
+                                            if (focused) 2.dp else 1.dp,
+                                            if (focused) Color.White else Color.Transparent,
+                                            RoundedCornerShape(canvasPx(999f)),
+                                        )
+                                        .clickable { focusIdx = i; activate(label) }
+                                        .padding(
+                                            horizontal = canvasPx(38f),
+                                            vertical = canvasPx(16f),
+                                        ),
+                                ) {
+                                    Text(label, style = redesignTitle(24f, 700, Color.White), maxLines = 1)
+                                }
+                            } else {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        label,
+                                        style = redesignTitle(
+                                            24f, 600,
+                                            if (focused) RedesignText else RedesignTabIdle,
+                                        ),
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .clickable { focusIdx = i; activate(label) }
+                                            .padding(bottom = canvasPx(6f)),
+                                    )
+                                    Box(
+                                        Modifier.width(canvasPx(44f)).height(canvasPx(3.5f))
+                                            .background(
+                                                if (focused) accent else Color.Transparent,
+                                                RoundedCornerShape(canvasPx(3f)),
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "A  Select    B  Close",
+                            style = redesignMono(15f, 600, RedesignMuted),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Spec row: quiet mono label, value, hairline under — Sally tables. */
+@Composable
+private fun ReforgeSpecRow(label: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = canvasPx(15f)),
+    ) {
+        Text(
+            label,
+            style = redesignMono(15f, 700, RedesignMuted),
+            modifier = Modifier.width(canvasPx(190f)).padding(top = canvasPx(3f)),
+        )
+        Text(
+            value,
+            style = redesignBody(21f, 500, RedesignSecondary),
+            modifier = Modifier.weight(1f),
+        )
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(RedesignLine))
 }
