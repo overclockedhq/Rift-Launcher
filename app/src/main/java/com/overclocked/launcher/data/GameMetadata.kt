@@ -80,7 +80,31 @@ data class GameMetadata(
 
     /** Genres for display: the list when present, else the single Wikipedia phrase. */
     val displayGenres: List<String>
-        get() = genres.ifEmpty { listOfNotNull(genre) }
+        get() = dedupeGenreTokens(genres.ifEmpty { listOfNotNull(genre) })
+}
+
+/**
+ * Split scraped genre strings on commas and drop later tokens that
+ * repeat an earlier token or slash-separated piece, ignoring case.
+ * "Shooter / TPV, Racing, Driving, Shooter" becomes
+ * "Shooter / TPV, Racing, Driving".
+ */
+fun dedupeGenreTokens(raw: List<String>): List<String> {
+    val seen = linkedSetOf<String>()
+    val out = mutableListOf<String>()
+    for (entry in raw) {
+        for (commaPart in entry.split(',')) {
+            val token = commaPart.trim()
+            if (token.isEmpty()) continue
+            val key = token.lowercase()
+            val pieces = token.split('/').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+            if (key in seen || (pieces.size == 1 && pieces[0] in seen)) continue
+            out += token
+            seen += key
+            pieces.forEach { seen += it }
+        }
+    }
+    return out
 }
 
 /** Bumped when the scraper starts collecting something new, so already-scraped games refresh once (B76: spines). */

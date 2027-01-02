@@ -2400,6 +2400,7 @@ fun LibraryScreen(
             playtime = playtime["game:${game.id}"],
             artworkPath = gameArtwork[game.id],
             heroArtworkPath = gameHeroArtwork[game.id],
+            artworkFit = gameArtworkFit[game.id] ?: com.overclocked.launcher.data.ArtworkFit.DEFAULT,
             onPlay = { fullDetailGame = null; onLaunchGame(game) },
             onFetchMetadata = { onFetchGameMetadata(game) },
             onSaveMetadata = { metadata -> onSaveGameMetadata(game, metadata) },

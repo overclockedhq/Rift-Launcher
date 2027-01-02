@@ -1210,6 +1210,7 @@ internal fun LauncherUi.LauncherScaffold() {
                         playtime = playtime["game:${game.id}"],
                         artworkPath = gameArtwork[game.id],
                         heroArtworkPath = gameHeroArtwork[game.id],
+                        artworkFit = gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT,
                         onPlay = { fullLayoutDetailGame = null; launchGame(game) },
                         onFetchMetadata = { fetchMetadataFor(game, force = true) },
                         onSaveMetadata = { metadata ->
