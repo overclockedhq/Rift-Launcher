@@ -7,6 +7,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.audiofx.Equalizer
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -408,9 +409,10 @@ object RadioMemoryLogic {
     fun autoResumeDecision(
         reason: RadioPauseReason,
         keyguardLocked: Boolean,
+        screenInteractive: Boolean = true,
     ): AutoResumeDecision = when {
         !shouldAutoResume(reason) -> AutoResumeDecision.SKIP
-        keyguardLocked -> AutoResumeDecision.DEFER_KEYGUARD
+        keyguardLocked || !screenInteractive -> AutoResumeDecision.DEFER_KEYGUARD
         else -> AutoResumeDecision.RESUME
     }
 
@@ -489,17 +491,49 @@ object RadioMemoryLogic {
         else -> currentFlag
     }
 
-    /** What an unlock trigger (USER_PRESENT / focus / foreground) should do. */
+    /** How long to wait before re-sampling keyguard/interactive after a resume. */
+    const val UNLOCK_SETTLE_MS: Long = 400L
+
+    /** What an unlock trigger (USER_PRESENT / settled foreground) should do. */
     enum class UnlockDecision { FORCE_START, SKIP_USER_PAUSE, SKIP_NO_FLAG, DEFER_KEYGUARD }
+
+    enum class ForceStartGate {
+        START,
+        SKIP_LOCKED_OR_SCREEN_OFF,
+        SKIP_ALREADY_STARTED,
+        SKIP_USER_PAUSE,
+        SKIP_NO_FLAG,
+    }
+
+    /**
+     * Force-start is allowed only after a settle re-check:
+     * keyguard down, screen interactive, user still wants
+     * playback, lock flag set, and this unlock has not already
+     * consumed its one force-start.
+     */
+    fun forceStartAfterSettle(
+        wasPlayingBeforeLock: Boolean,
+        reason: RadioPauseReason,
+        keyguardLocked: Boolean,
+        screenInteractive: Boolean,
+        alreadyForceStartedThisUnlock: Boolean,
+    ): ForceStartGate = when {
+        reason == RadioPauseReason.USER -> ForceStartGate.SKIP_USER_PAUSE
+        alreadyForceStartedThisUnlock -> ForceStartGate.SKIP_ALREADY_STARTED
+        !wasPlayingBeforeLock -> ForceStartGate.SKIP_NO_FLAG
+        keyguardLocked || !screenInteractive -> ForceStartGate.SKIP_LOCKED_OR_SCREEN_OFF
+        else -> ForceStartGate.START
+    }
 
     fun unlockDecision(
         wasPlayingBeforeLock: Boolean,
         reason: RadioPauseReason,
         keyguardLocked: Boolean,
+        screenInteractive: Boolean = true,
     ): UnlockDecision = when {
         reason == RadioPauseReason.USER -> UnlockDecision.SKIP_USER_PAUSE
         !wasPlayingBeforeLock -> UnlockDecision.SKIP_NO_FLAG
-        keyguardLocked -> UnlockDecision.DEFER_KEYGUARD
+        keyguardLocked || !screenInteractive -> UnlockDecision.DEFER_KEYGUARD
         else -> UnlockDecision.FORCE_START
     }
 
@@ -577,6 +611,185 @@ object RadioMemoryLogic {
         if (positionMs <= 0) return 0
         if (durationMs <= 0) return positionMs
         return if (positionMs >= durationMs - 2_000) -1 else positionMs
+    }
+}
+
+/**
+ * User playback intent and the lock/screen gates that decide
+ * whether Rift Radio may start or resume. Pure: the unit tests
+ * drive events without Android.
+ *
+ * [userWantsPlayback] is true only after an explicit user play
+ * (or a restore that was not a user pause). A user pause clears
+ * it. Automatic triggers — transient focus regain, lifecycle
+ * resume, power disconnect, charging/notification blade — may
+ * resume only when that intent is set, playback was active when
+ * a transient loss happened (for focus regain), and the device
+ * is unlocked with the screen on. The one exception: playback
+ * that was already running when the device locked may continue.
+ */
+object RadioPlaybackIntent {
+
+    data class Snapshot(
+        val userWantsPlayback: Boolean = false,
+        val playing: Boolean = false,
+        val playingWhenFocusLost: Boolean = false,
+        val playingWhenLocked: Boolean = false,
+        val keyguardLocked: Boolean = false,
+        val screenInteractive: Boolean = true,
+    )
+
+    enum class Event {
+        USER_PLAY,
+        USER_PAUSE,
+        FOCUS_LOSS_TRANSIENT,
+        FOCUS_GAIN,
+        POWER_DISCONNECTED,
+        LIFECYCLE_RESUME,
+        STARTUP_AUTOPLAY,
+    }
+
+    enum class Command { NONE, START, PAUSE }
+
+    data class Decision(
+        val command: Command,
+        val snapshot: Snapshot,
+        val why: String,
+    )
+
+    fun deviceBlocksAutoplay(keyguardLocked: Boolean, screenInteractive: Boolean): Boolean =
+        keyguardLocked || !screenInteractive
+
+    /**
+     * Automatic start/resume is allowed when the user wants
+     * playback and the device is unlocked with the screen on.
+     * While locked or screen-off, only already-running playback
+     * that was active at lock may continue.
+     */
+    fun mayAutoStart(snapshot: Snapshot): Boolean {
+        if (!snapshot.userWantsPlayback) return false
+        if (!deviceBlocksAutoplay(snapshot.keyguardLocked, snapshot.screenInteractive)) return true
+        return snapshot.playing && snapshot.playingWhenLocked
+    }
+
+    fun reduce(snapshot: Snapshot, event: Event): Decision = when (event) {
+        Event.USER_PLAY -> Decision(
+            Command.START,
+            snapshot.copy(userWantsPlayback = true, playing = true, playingWhenFocusLost = false),
+            "user-play",
+        )
+        Event.USER_PAUSE -> Decision(
+            Command.PAUSE,
+            snapshot.copy(
+                userWantsPlayback = false,
+                playing = false,
+                playingWhenFocusLost = false,
+                playingWhenLocked = false,
+            ),
+            "user-pause",
+        )
+        Event.FOCUS_LOSS_TRANSIENT -> onFocusLossTransient(snapshot)
+        Event.FOCUS_GAIN -> onFocusGain(snapshot)
+        Event.POWER_DISCONNECTED -> Decision(
+            Command.NONE,
+            snapshot,
+            if (deviceBlocksAutoplay(snapshot.keyguardLocked, snapshot.screenInteractive)) {
+                "power-disconnect-blocked-locked-or-screen-off"
+            } else {
+                "power-disconnect-ignored"
+            },
+        )
+        Event.LIFECYCLE_RESUME -> onLifecycleResume(snapshot)
+        Event.STARTUP_AUTOPLAY -> onStartupAutoplay(snapshot)
+    }
+
+    fun onFocusLossTransient(snapshot: Snapshot): Decision {
+        val active = snapshot.playing && snapshot.userWantsPlayback
+        return Decision(
+            if (active) Command.PAUSE else Command.NONE,
+            snapshot.copy(
+                playing = if (active) false else snapshot.playing,
+                playingWhenFocusLost = active,
+            ),
+            if (active) "focus-loss-transient-pause" else "focus-loss-transient-ignored-not-playing",
+        )
+    }
+
+    fun onFocusGain(snapshot: Snapshot): Decision {
+        if (!snapshot.playingWhenFocusLost) {
+            return Decision(Command.NONE, snapshot, "focus-gain-skip-not-playing-at-loss")
+        }
+        if (!snapshot.userWantsPlayback) {
+            return Decision(
+                Command.NONE,
+                snapshot.copy(playingWhenFocusLost = false),
+                "focus-gain-skip-user-pause",
+            )
+        }
+        if (!mayAutoStart(snapshot.copy(playing = false))) {
+            return Decision(Command.NONE, snapshot, "focus-gain-skip-locked-or-screen-off")
+        }
+        return Decision(
+            Command.START,
+            snapshot.copy(playing = true, playingWhenFocusLost = false),
+            "focus-gain-resume",
+        )
+    }
+
+    fun onLifecycleResume(snapshot: Snapshot): Decision {
+        if (deviceBlocksAutoplay(snapshot.keyguardLocked, snapshot.screenInteractive)) {
+            return Decision(Command.NONE, snapshot, "lifecycle-resume-skip-locked-or-screen-off")
+        }
+        if (!snapshot.userWantsPlayback) {
+            return Decision(Command.NONE, snapshot, "lifecycle-resume-skip-user-pause")
+        }
+        if (snapshot.playing) {
+            return Decision(Command.NONE, snapshot, "lifecycle-resume-already-playing")
+        }
+        if (!snapshot.playingWhenLocked && !snapshot.playingWhenFocusLost) {
+            return Decision(Command.NONE, snapshot, "lifecycle-resume-skip-no-pending-resume")
+        }
+        return Decision(
+            Command.START,
+            snapshot.copy(playing = true, playingWhenLocked = false, playingWhenFocusLost = false),
+            "lifecycle-resume",
+        )
+    }
+
+    fun onStartupAutoplay(snapshot: Snapshot): Decision {
+        if (!snapshot.userWantsPlayback) {
+            return Decision(Command.NONE, snapshot, "startup-skip-user-pause")
+        }
+        if (deviceBlocksAutoplay(snapshot.keyguardLocked, snapshot.screenInteractive)) {
+            return Decision(
+                Command.NONE,
+                snapshot.copy(playingWhenLocked = true),
+                "startup-skip-locked-or-screen-off",
+            )
+        }
+        return Decision(
+            Command.START,
+            snapshot.copy(playing = true),
+            "startup-autoplay",
+        )
+    }
+
+    fun withDevice(
+        snapshot: Snapshot,
+        keyguardLocked: Boolean,
+        screenInteractive: Boolean,
+    ): Snapshot {
+        val nowBlocked = deviceBlocksAutoplay(keyguardLocked, screenInteractive)
+        val wasBlocked = deviceBlocksAutoplay(snapshot.keyguardLocked, snapshot.screenInteractive)
+        val playingWhenLocked = when {
+            nowBlocked && !wasBlocked -> snapshot.playing && snapshot.userWantsPlayback
+            else -> snapshot.playingWhenLocked
+        }
+        return snapshot.copy(
+            keyguardLocked = keyguardLocked,
+            screenInteractive = screenInteractive,
+            playingWhenLocked = playingWhenLocked,
+        )
     }
 }
 
@@ -797,6 +1010,14 @@ object RiftRadio {
     private var wasPlayingBeforeLock: Boolean = false
 
     /**
+     * True when playback was active at the last transient
+     * focus loss. AUDIOFOCUS_GAIN may resume only while this
+     * is set — a notification sound after a user pause must
+     * not restart the radio.
+     */
+    private var playingWhenFocusLost: Boolean = false
+
+    /**
      * Uptime deadline of the post-unlock guard window: focus
      * losses arriving before it are stale lock-ordering
      * callbacks and are ignored (see
@@ -806,6 +1027,18 @@ object RiftRadio {
 
     /** Deferred backgrounding re-check armed inside the guard window. */
     private var guardRecheckJob: Job? = null
+
+    /** Settle re-check before an unlock force-start. */
+    private var unlockSettleJob: Job? = null
+
+    /**
+     * This unlock already consumed its one force-start.
+     * Cleared when Rift backgrounds again.
+     */
+    private var forceStartedThisUnlock: Boolean = false
+
+    /** A force-start is in flight; a second trigger must not start again. */
+    private var forceStartInFlight: Boolean = false
 
     // ---- Prefs ----
 
@@ -928,7 +1161,7 @@ object RiftRadio {
                 val first = RadioQueue.order(pool, shuffleFlow(context).first(), Random.Default, tierOf = ::effectiveTier).first()
                 pauseReason = RadioPauseReason.NONE
                 persistUserPaused(false)
-                playTrack(first, currentMix())
+                playTrack(first, currentMix(), userInitiated = true)
             }
         }
     }
@@ -960,7 +1193,7 @@ object RiftRadio {
                 val first = RadioQueue.order(pool, shuffleFlow(context).first(), Random.Default, tierOf = ::effectiveTier).first()
                 pauseReason = RadioPauseReason.NONE
                 persistUserPaused(false)
-                playTrack(first, currentMix())
+                playTrack(first, currentMix(), userInitiated = true)
             }
         }
     }
@@ -1001,7 +1234,7 @@ object RiftRadio {
         val ready = _state.value as? State.Ready ?: return
         val position = runCatching { player?.currentPosition ?: pendingStartMs }.getOrDefault(pendingStartMs)
         when {
-            ready.playing -> playTrack(track, mix, position)
+            ready.playing -> playTrack(track, mix, position, userInitiated = true)
             player != null -> prepareAndMaybePlay(track, mix, position, autoplay = false)
             else -> pendingStartMs = position
         }
@@ -1126,11 +1359,11 @@ object RiftRadio {
             guardRecheckJob?.cancel()
             guardRecheckJob = scope.launch {
                 delay(unlockGuardUntilUptimeMs - SystemClock.uptimeMillis())
-                val stillBackgrounded = isKeyguardLocked() || !windowFocused
+                val stillBackgrounded = deviceBlocksAutoplay() || !windowFocused
                 RadioDiagnostics.record(
                     "background-recheck",
                     "stillBackgrounded=$stillBackgrounded keyguard=${isKeyguardLocked()} " +
-                        "windowFocused=$windowFocused",
+                        "interactive=${isScreenInteractive()} windowFocused=$windowFocused",
                 )
                 if (stillBackgrounded) onRiftBackgrounded()
             }
@@ -1141,6 +1374,10 @@ object RiftRadio {
         // a fresh attempt then.
         autoResumeRetryJob?.cancel()
         autoResumeRetryJob = null
+        unlockSettleJob?.cancel()
+        unlockSettleJob = null
+        forceStartedThisUnlock = false
+        forceStartInFlight = false
         val before = pauseReason
         val midTrack = hasMidTrackPlayer()
         pauseReason = RadioMemoryLogic.backgroundReason(
@@ -1166,7 +1403,9 @@ object RiftRadio {
         RadioDiagnostics.record(
             "lock",
             "playing=${ready.playing} reason=$before->$pauseReason " +
-                "wasPlayingBeforeLock=$wasPlayingBeforeLock track=${current?.id} ${playerStateSummary()}",
+                "wasPlayingBeforeLock=$wasPlayingBeforeLock " +
+                "keyguard=${isKeyguardLocked()} interactive=${isScreenInteractive()} " +
+                "track=${current?.id} ${playerStateSummary()}",
         )
         refreshDiagSnapshot()
         if (!ready.playing) {
@@ -1212,7 +1451,21 @@ object RiftRadio {
      * playing playback (reason NONE) is left untouched.
      */
     fun onRiftForegrounded() {
-        autoResume("foreground")
+        val decision = RadioPlaybackIntent.reduce(
+            playbackSnapshot(),
+            RadioPlaybackIntent.Event.LIFECYCLE_RESUME,
+        )
+        logIntent(decision, "foreground")
+        RadioDiagnostics.record(
+            "lifecycle",
+            "foreground sampled keyguard=${isKeyguardLocked()} interactive=${isScreenInteractive()} " +
+                "— settle ${RadioMemoryLogic.UNLOCK_SETTLE_MS}ms before any force-start",
+        )
+        // Never force-start on the first foreground sample: a
+        // charging blade / lock-screen wake can resume the
+        // activity while the keyguard is still up, and the
+        // first keyguard read can land before the state settles.
+        scheduleUnlockSettle("foreground")
     }
 
     /**
@@ -1223,18 +1476,110 @@ object RiftRadio {
      * is its own resume trigger, not just a bar re-hide.
      */
     fun onWindowFocusRegained() {
-        autoResume("focus")
+        RadioDiagnostics.record(
+            "lifecycle",
+            "focus sampled keyguard=${isKeyguardLocked()} interactive=${isScreenInteractive()} " +
+                "— coalesced into unlock settle, no independent force-start",
+        )
+        scheduleUnlockSettle("focus")
     }
 
     /** The keyguard was dismissed (ACTION_USER_PRESENT): the definitive unlock signal. */
     fun onUserPresent() {
-        autoResume("user-present")
+        RadioDiagnostics.record(
+            "lifecycle",
+            "user-present sampled keyguard=${isKeyguardLocked()} interactive=${isScreenInteractive()}",
+        )
+        scheduleUnlockSettle("user-present")
+    }
+
+    /**
+     * Wait [RadioMemoryLogic.UNLOCK_SETTLE_MS], then re-read
+     * keyguard and interactive. Force-start only if both say
+     * the user is actually in an unlocked, interactive session.
+     */
+    private fun scheduleUnlockSettle(trigger: String) {
+        unlockSettleJob?.cancel()
+        unlockSettleJob = scope.launch {
+            delay(RadioMemoryLogic.UNLOCK_SETTLE_MS)
+            val locked = isKeyguardLocked()
+            val interactive = isScreenInteractive()
+            val gate = RadioMemoryLogic.forceStartAfterSettle(
+                wasPlayingBeforeLock = wasPlayingBeforeLock,
+                reason = pauseReason,
+                keyguardLocked = locked,
+                screenInteractive = interactive,
+                alreadyForceStartedThisUnlock = forceStartedThisUnlock || forceStartInFlight,
+            )
+            RadioDiagnostics.record(
+                "settle",
+                "trigger=$trigger gate=$gate keyguard=$locked interactive=$interactive " +
+                    "wasPlayingBeforeLock=$wasPlayingBeforeLock reason=$pauseReason " +
+                    "alreadyStarted=$forceStartedThisUnlock inFlight=$forceStartInFlight " +
+                    playerStateSummary(),
+            )
+            refreshDiagSnapshot()
+            if (gate != RadioMemoryLogic.ForceStartGate.START) return@launch
+            autoResume(trigger)
+        }
     }
 
     private fun isKeyguardLocked(): Boolean {
+        val context = appContext ?: return true
+        val keyguard = context.getSystemService(KeyguardManager::class.java) ?: return true
+        return runCatching { keyguard.isKeyguardLocked }.getOrDefault(true)
+    }
+
+    private fun isScreenInteractive(): Boolean {
         val context = appContext ?: return false
-        val keyguard = context.getSystemService(KeyguardManager::class.java) ?: return false
-        return runCatching { keyguard.isKeyguardLocked }.getOrDefault(false)
+        val power = context.getSystemService(PowerManager::class.java) ?: return false
+        return runCatching { power.isInteractive }.getOrDefault(false)
+    }
+
+    /** Keyguard up or screen off: automatic start/resume is blocked. */
+    private fun deviceBlocksAutoplay(): Boolean =
+        RadioPlaybackIntent.deviceBlocksAutoplay(isKeyguardLocked(), isScreenInteractive())
+
+    private fun playbackSnapshot(): RadioPlaybackIntent.Snapshot {
+        val playing = (_state.value as? State.Ready)?.playing == true
+        return RadioPlaybackIntent.Snapshot(
+            userWantsPlayback = pauseReason != RadioPauseReason.USER,
+            playing = playing,
+            playingWhenFocusLost = playingWhenFocusLost,
+            playingWhenLocked = wasPlayingBeforeLock,
+            keyguardLocked = isKeyguardLocked(),
+            screenInteractive = isScreenInteractive(),
+        )
+    }
+
+    private fun logIntent(decision: RadioPlaybackIntent.Decision, trigger: String) {
+        RadioDiagnostics.record(
+            "intent",
+            "trigger=$trigger command=${decision.command} why=${decision.why} " +
+                "userWants=${decision.snapshot.userWantsPlayback} playing=${decision.snapshot.playing} " +
+                "focusLostPlaying=${decision.snapshot.playingWhenFocusLost} " +
+                "playingWhenLocked=${decision.snapshot.playingWhenLocked} " +
+                "keyguard=${decision.snapshot.keyguardLocked} " +
+                "interactive=${decision.snapshot.screenInteractive} " +
+                "reason=$pauseReason ${playerStateSummary()}",
+        )
+    }
+
+    /**
+     * Automatic start/resume gate. User Play is not routed
+     * through here. Logs every decision under RiftRadioDiag.
+     */
+    private fun allowAutomaticStart(trigger: String): Boolean {
+        val snapshot = playbackSnapshot()
+        val allowed = RadioPlaybackIntent.mayAutoStart(snapshot)
+        RadioDiagnostics.record(
+            "auto-start-gate",
+            "trigger=$trigger allowed=$allowed userWants=${snapshot.userWantsPlayback} " +
+                "playing=${snapshot.playing} playingWhenLocked=${snapshot.playingWhenLocked} " +
+                "keyguard=${snapshot.keyguardLocked} interactive=${snapshot.screenInteractive} " +
+                "reason=$pauseReason",
+        )
+        return allowed
     }
 
     // ---- Unlock force-start + diagnostics (round 3) ----
@@ -1258,6 +1603,9 @@ object RiftRadio {
         RadioDiagnostics.updateSnapshot(
             "state=${_state.value::class.simpleName} playing=${ready?.playing} " +
                 "reason=$pauseReason wasPlayingBeforeLock=$wasPlayingBeforeLock " +
+                "focusLostPlaying=$playingWhenFocusLost " +
+                "keyguard=${isKeyguardLocked()} interactive=${isScreenInteractive()} " +
+                "forceStartedThisUnlock=$forceStartedThisUnlock " +
                 "track=${current?.id} ${playerStateSummary()}",
         )
     }
@@ -1369,6 +1717,10 @@ object RiftRadio {
         autoResumeRetryJob = null
         guardRecheckJob?.cancel()
         guardRecheckJob = null
+        unlockSettleJob?.cancel()
+        unlockSettleJob = null
+        forceStartedThisUnlock = false
+        forceStartInFlight = false
         // Turning the radio off is an explicit user stop: the
         // lock flag clears with it.
         clearWasPlayingBeforeLock("radio-off")
@@ -1413,6 +1765,32 @@ object RiftRadio {
             pendingStartMs = choice.startAtMs
             _state.value = State.Ready(current = choice.track, playing = false, downloadedIds = downloadedIds)
             if (autoplay && pauseReason != RadioPauseReason.USER) {
+                delay(RadioMemoryLogic.UNLOCK_SETTLE_MS)
+                val startup = RadioPlaybackIntent.reduce(
+                    playbackSnapshot().copy(userWantsPlayback = true),
+                    RadioPlaybackIntent.Event.STARTUP_AUTOPLAY,
+                )
+                logIntent(startup, "startup")
+                RadioDiagnostics.record(
+                    "startup",
+                    "settle recheck keyguard=${isKeyguardLocked()} interactive=${isScreenInteractive()}",
+                )
+                if (startup.command != RadioPlaybackIntent.Command.START || deviceBlocksAutoplay()) {
+                    // Locked or screen off: prepare paused and
+                    // owe the resume to the unlock triggers.
+                    prepareAndMaybePlay(choice.track, currentMix(), choice.startAtMs, autoplay = false)
+                    pauseReason = RadioPauseReason.BACKGROUND
+                    wasPlayingBeforeLock = true
+                    persistWasPlayingBeforeLock()
+                    Log.d(TAG, "startup autoplay deferred reason=BACKGROUND track=${choice.track.id}")
+                    RadioDiagnostics.record(
+                        "startup",
+                        "autoplay deferred track=${choice.track.id} " +
+                            "keyguard=${isKeyguardLocked()} interactive=${isScreenInteractive()} " +
+                            playerStateSummary(),
+                    )
+                    return@launch
+                }
                 playTrack(choice.track, currentMix(), choice.startAtMs)
                 // A start that could not play yet (audio focus
                 // denied behind the keyguard on a relaunch) is
@@ -1864,7 +2242,7 @@ object RiftRadio {
         // Skipping is a user play intent: it clears a user pause.
         pauseReason = RadioPauseReason.NONE
         persistUserPaused(false)
-        scope.launch { playTrack(nextTrack, currentMix()) }
+        scope.launch { playTrack(nextTrack, currentMix(), userInitiated = true) }
     }
 
     /**
@@ -1879,7 +2257,7 @@ object RiftRadio {
         ) {
             pauseReason = RadioPauseReason.NONE
             persistUserPaused(false)
-            scope.launch { playTrack(currentTrack, currentMix()) }
+            scope.launch { playTrack(currentTrack, currentMix(), userInitiated = true) }
             return
         }
         if (order.isEmpty()) return
@@ -1887,7 +2265,7 @@ object RiftRadio {
         val prev = order[if (index <= 0) order.lastIndex else index - 1]
         pauseReason = RadioPauseReason.NONE
         persistUserPaused(false)
-        scope.launch { playTrack(prev, currentMix()) }
+        scope.launch { playTrack(prev, currentMix(), userInitiated = true) }
     }
 
     /** Control center Radio tile: (position ms, duration ms) of the current track, or null. */
@@ -1936,7 +2314,7 @@ object RiftRadio {
             } else {
                 persistUserPaused(false)
             }
-            playTrack(track, currentMix())
+            playTrack(track, currentMix(), userInitiated = true)
         }
     }
 
@@ -1973,6 +2351,11 @@ object RiftRadio {
         }
         fadeJob?.cancel()
         val wasPlaying = (_state.value as? State.Ready)?.playing == true
+        if (reason == RadioPauseReason.DUCK) {
+            playingWhenFocusLost = wasPlaying && pauseReason != RadioPauseReason.USER
+        } else if (reason == RadioPauseReason.NONE) {
+            playingWhenFocusLost = false
+        }
         val before = pauseReason
         pauseReason = if (reason == RadioPauseReason.USER) {
             // A user pause ends any pending unlock retry and
@@ -1980,7 +2363,10 @@ object RiftRadio {
             // automatically.
             autoResumeRetryJob?.cancel()
             autoResumeRetryJob = null
+            unlockSettleJob?.cancel()
+            unlockSettleJob = null
             clearWasPlayingBeforeLock("user-pause")
+            playingWhenFocusLost = false
             RadioPauseReason.USER
         } else {
             RadioMemoryLogic.reasonAfterAutoPause(pauseReason, wasPlaying, reason)
@@ -2002,7 +2388,13 @@ object RiftRadio {
         autoResumeRetryJob?.cancel()
         autoResumeRetryJob = null
         pauseReason = RadioPauseReason.NONE
+        playingWhenFocusLost = false
         persistUserPaused(false)
+        val decision = RadioPlaybackIntent.reduce(
+            playbackSnapshot().copy(userWantsPlayback = true),
+            RadioPlaybackIntent.Event.USER_PLAY,
+        )
+        logIntent(decision, "user-play")
         resumePlayback()
     }
 
@@ -2024,32 +2416,83 @@ object RiftRadio {
      */
     private fun autoResume(trigger: String) {
         val locked = isKeyguardLocked()
-        val decision = RadioMemoryLogic.unlockDecision(wasPlayingBeforeLock, pauseReason, locked)
+        val interactive = isScreenInteractive()
+        if (trigger == "focus-gain" && !playingWhenFocusLost && !wasPlayingBeforeLock) {
+            RadioDiagnostics.record(
+                "trigger",
+                "trigger=$trigger decision=SKIP_FOCUS_GAIN_NOT_PLAYING_AT_LOSS " +
+                    "reason=$pauseReason playingWhenFocusLost=$playingWhenFocusLost " +
+                    "keyguard=$locked interactive=$interactive ${playerStateSummary()}",
+            )
+            refreshDiagSnapshot()
+            return
+        }
+        if (pauseReason == RadioPauseReason.USER) {
+            RadioDiagnostics.record(
+                "trigger",
+                "trigger=$trigger decision=SKIP_USER_PAUSE reason=$pauseReason " +
+                    "keyguard=$locked interactive=$interactive ${playerStateSummary()}",
+            )
+            refreshDiagSnapshot()
+            return
+        }
+        val settleGate = RadioMemoryLogic.forceStartAfterSettle(
+            wasPlayingBeforeLock = wasPlayingBeforeLock,
+            reason = pauseReason,
+            keyguardLocked = locked,
+            screenInteractive = interactive,
+            alreadyForceStartedThisUnlock = forceStartedThisUnlock || forceStartInFlight,
+        )
+        val decision = RadioMemoryLogic.unlockDecision(
+            wasPlayingBeforeLock, pauseReason, locked, interactive,
+        )
         RadioDiagnostics.record(
             "trigger",
-            "trigger=$trigger decision=$decision reason=$pauseReason " +
+            "trigger=$trigger decision=$decision gate=$settleGate reason=$pauseReason " +
                 "wasPlayingBeforeLock=$wasPlayingBeforeLock keyguard=$locked " +
+                "interactive=$interactive playingWhenFocusLost=$playingWhenFocusLost " +
+                "alreadyStarted=$forceStartedThisUnlock inFlight=$forceStartInFlight " +
                 "state=${_state.value::class.simpleName} track=${current?.id} ${playerStateSummary()}",
         )
         refreshDiagSnapshot()
         when (decision) {
             RadioMemoryLogic.UnlockDecision.SKIP_USER_PAUSE -> Unit
-            RadioMemoryLogic.UnlockDecision.DEFER_KEYGUARD -> scheduleAutoResumeRetry(trigger)
+            RadioMemoryLogic.UnlockDecision.DEFER_KEYGUARD -> {
+                RadioDiagnostics.record(
+                    "trigger",
+                    "trigger=$trigger deferred keyguard=$locked interactive=$interactive " +
+                        "— waiting for USER_PRESENT or a settled unlocked resume",
+                )
+            }
             RadioMemoryLogic.UnlockDecision.FORCE_START -> {
+                if (settleGate != RadioMemoryLogic.ForceStartGate.START) {
+                    RadioDiagnostics.record(
+                        "force-start",
+                        "trigger=$trigger skipped gate=$settleGate keyguard=$locked interactive=$interactive",
+                    )
+                    return
+                }
+                if (!allowAutomaticStart(trigger)) return
                 if (!forceStartPlayback(trigger)) scheduleAutoResumeRetry(trigger)
             }
             RadioMemoryLogic.UnlockDecision.SKIP_NO_FLAG -> {
                 // Legacy path: a duck/background pause with no
                 // lock flag (transient focus loss while Rift
                 // stayed foreground) still auto-resumes.
-                val legacy = RadioMemoryLogic.autoResumeDecision(pauseReason, locked)
+                val legacy = RadioMemoryLogic.autoResumeDecision(pauseReason, locked, interactive)
                 when (legacy) {
                     RadioMemoryLogic.AutoResumeDecision.SKIP -> Unit
-                    RadioMemoryLogic.AutoResumeDecision.DEFER_KEYGUARD ->
-                        scheduleAutoResumeRetry(trigger)
+                    RadioMemoryLogic.AutoResumeDecision.DEFER_KEYGUARD -> {
+                        RadioDiagnostics.record(
+                            "legacy-resume",
+                            "trigger=$trigger deferred keyguard=$locked interactive=$interactive",
+                        )
+                    }
                     RadioMemoryLogic.AutoResumeDecision.RESUME -> {
-                        val started = resumePlayback()
+                        if (!allowAutomaticStart(trigger)) return
+                        val started = resumePlayback(automatic = true)
                         pauseReason = RadioMemoryLogic.reasonAfterResumeAttempt(pauseReason, started)
+                        if (started) playingWhenFocusLost = false
                         RadioDiagnostics.record(
                             "legacy-resume",
                             "trigger=$trigger started=$started reason=$pauseReason ${playerStateSummary()}",
@@ -2077,68 +2520,83 @@ object RiftRadio {
      * "start() didn't throw" is not treated as playing.
      */
     private fun forceStartPlayback(trigger: String): Boolean {
+        val locked = isKeyguardLocked()
+        val interactive = isScreenInteractive()
+        val gate = RadioMemoryLogic.forceStartAfterSettle(
+            wasPlayingBeforeLock = wasPlayingBeforeLock,
+            reason = pauseReason,
+            keyguardLocked = locked,
+            screenInteractive = interactive,
+            alreadyForceStartedThisUnlock = forceStartedThisUnlock || forceStartInFlight,
+        )
+        RadioDiagnostics.record(
+            "force-start",
+            "trigger=$trigger gate=$gate keyguard=$locked interactive=$interactive " +
+                "reason=$pauseReason wasPlayingBeforeLock=$wasPlayingBeforeLock",
+        )
+        if (gate != RadioMemoryLogic.ForceStartGate.START) return false
+        if (!allowAutomaticStart(trigger)) return false
         if (_state.value is State.Off) {
             RadioDiagnostics.record("force-start", "trigger=$trigger outcome=off")
             return false
         }
-        val track = current ?: run {
-            RadioDiagnostics.record("force-start", "trigger=$trigger outcome=no-track-cued")
-            scope.launch {
-                val context = appContext ?: return@launch
-                val memory = readMemory(context)
-                val choice = RadioMemoryLogic.chooseStartTrack(
-                    RadioSourceLogic.pool(sourceCache, allTracks(), myPackCache), downloadedIds,
-                    memory.trackId, memory.positionMs, Random.Default,
-                ) ?: return@launch
-                playTrack(choice.track, currentMix(), choice.startAtMs)
+        forceStartInFlight = true
+        try {
+            val track = current ?: run {
+                RadioDiagnostics.record("force-start", "trigger=$trigger outcome=no-track-cued")
+                scope.launch {
+                    val context = appContext ?: return@launch
+                    val memory = readMemory(context)
+                    val choice = RadioMemoryLogic.chooseStartTrack(
+                        RadioSourceLogic.pool(sourceCache, allTracks(), myPackCache), downloadedIds,
+                        memory.trackId, memory.positionMs, Random.Default,
+                    ) ?: return@launch
+                    playTrack(choice.track, currentMix(), choice.startAtMs)
+                }
+                return false
             }
-            return false
-        }
-        val before = playerStateSummary()
-        val focusGranted = requestFocus()
-        RadioDiagnostics.record(
-            "force-start",
-            "trigger=$trigger focusGranted=$focusGranted before=[$before] track=${track.id}",
-        )
-        if (!focusGranted) return false
-        val mp = player
-        if (mp == null) {
-            // Player was released (track change / stop while
-            // locked): re-prepare at the saved spot. The
-            // prepare success hook confirms playback and
-            // clears the flag; the retry covers failure.
-            RadioDiagnostics.record("force-start", "trigger=$trigger outcome=reprepare-no-player")
-            scope.launch { playTrack(track, currentMix(), pendingStartMs) }
-            return false
-        }
-        fadeJob?.cancel()
-        val startThrew = runCatching { mp.start() }.isFailure
-        val confirmed = !startThrew && runCatching { mp.isPlaying }.getOrDefault(false)
-        if (!confirmed) {
-            // start() threw (error/stopped state) or the
-            // player is not actually playing: re-prepare from
-            // the saved spot instead of retrying start() on a
-            // dead player forever.
-            val position = runCatching { mp.currentPosition }.getOrDefault(pendingStartMs)
+            val before = playerStateSummary()
+            val focusGranted = requestFocus()
             RadioDiagnostics.record(
                 "force-start",
-                "trigger=$trigger outcome=reprepare startThrew=$startThrew " +
-                    "after=[${playerStateSummary()}] seekMs=$position",
+                "trigger=$trigger focusGranted=$focusGranted keyguard=${isKeyguardLocked()} " +
+                    "interactive=${isScreenInteractive()} before=[$before] track=${track.id}",
             )
-            scope.launch { playTrack(track, currentMix(), position) }
-            return false
+            if (!focusGranted) return false
+            val mp = player
+            if (mp == null) {
+                RadioDiagnostics.record("force-start", "trigger=$trigger outcome=reprepare-no-player")
+                scope.launch { playTrack(track, currentMix(), pendingStartMs) }
+                return false
+            }
+            fadeJob?.cancel()
+            val startThrew = runCatching { mp.start() }.isFailure
+            val confirmed = !startThrew && runCatching { mp.isPlaying }.getOrDefault(false)
+            if (!confirmed) {
+                val position = runCatching { mp.currentPosition }.getOrDefault(pendingStartMs)
+                RadioDiagnostics.record(
+                    "force-start",
+                    "trigger=$trigger outcome=reprepare startThrew=$startThrew " +
+                        "after=[${playerStateSummary()}] seekMs=$position",
+                )
+                scope.launch { playTrack(track, currentMix(), position) }
+                return false
+            }
+            startMemorySaver()
+            fadeIn()
+            updateReady(playing = true)
+            pauseReason = RadioPauseReason.NONE
+            onPlaybackConfirmed("unlock-$trigger")
+            RadioDiagnostics.record(
+                "force-start",
+                "trigger=$trigger outcome=playing keyguard=${isKeyguardLocked()} " +
+                    "interactive=${isScreenInteractive()} after=[${playerStateSummary()}]",
+            )
+            refreshDiagSnapshot()
+            return true
+        } finally {
+            forceStartInFlight = false
         }
-        startMemorySaver()
-        fadeIn()
-        updateReady(playing = true)
-        pauseReason = RadioPauseReason.NONE
-        onPlaybackConfirmed("unlock-$trigger")
-        RadioDiagnostics.record(
-            "force-start",
-            "trigger=$trigger outcome=playing after=[${playerStateSummary()}]",
-        )
-        refreshDiagSnapshot()
-        return true
     }
 
     /**
@@ -2151,6 +2609,7 @@ object RiftRadio {
         if (wasPlayingBeforeLock) {
             unlockGuardUntilUptimeMs = SystemClock.uptimeMillis() + RadioMemoryLogic.UNLOCK_GUARD_MS
             RadioDiagnostics.record("guard-armed", "why=$why guardMs=${RadioMemoryLogic.UNLOCK_GUARD_MS}")
+            forceStartedThisUnlock = true
         }
         clearWasPlayingBeforeLock(why)
     }
@@ -2164,6 +2623,14 @@ object RiftRadio {
      */
     private fun scheduleAutoResumeRetry(trigger: String) {
         if (autoResumeRetryJob?.isActive == true) return
+        if (forceStartedThisUnlock) return
+        if (deviceBlocksAutoplay()) {
+            RadioDiagnostics.record(
+                "retry",
+                "trigger=$trigger skipped keyguard=${isKeyguardLocked()} interactive=${isScreenInteractive()}",
+            )
+            return
+        }
         if (!wasPlayingBeforeLock && !RadioMemoryLogic.shouldAutoResume(pauseReason)) return
         autoResumeRetryJob = scope.launch {
             repeat(14) { attempt ->
@@ -2181,17 +2648,22 @@ object RiftRadio {
                     return@launch
                 }
                 val locked = isKeyguardLocked()
-                val decision = RadioMemoryLogic.unlockDecision(wasPlayingBeforeLock, pauseReason, locked)
+                val interactive = isScreenInteractive()
+                val decision = RadioMemoryLogic.unlockDecision(
+                    wasPlayingBeforeLock, pauseReason, locked, interactive,
+                )
                 RadioDiagnostics.record(
                     "retry",
-                    "trigger=$trigger attempt=$attempt decision=$decision keyguard=$locked ${playerStateSummary()}",
+                    "trigger=$trigger attempt=$attempt decision=$decision keyguard=$locked " +
+                        "interactive=$interactive ${playerStateSummary()}",
                 )
                 when (decision) {
                     RadioMemoryLogic.UnlockDecision.FORCE_START ->
                         if (forceStartPlayback("retry-$trigger")) return@launch
                     RadioMemoryLogic.UnlockDecision.SKIP_NO_FLAG -> {
                         if (!RadioMemoryLogic.shouldAutoResume(pauseReason)) return@launch
-                        val started = resumePlayback()
+                        if (!allowAutomaticStart("retry-$trigger")) return@launch
+                        val started = resumePlayback(automatic = true)
                         pauseReason = RadioMemoryLogic.reasonAfterResumeAttempt(pauseReason, started)
                         if (started) return@launch
                     }
@@ -2215,7 +2687,8 @@ object RiftRadio {
      * leaves the player silent re-prepares from the saved
      * spot and returns false so the retry can confirm.
      */
-    private fun resumePlayback(): Boolean {
+    private fun resumePlayback(automatic: Boolean = false): Boolean {
+        if (automatic && !allowAutomaticStart("resume-playback")) return false
         if (_state.value is State.Off) return false
         val track = current ?: run {
             // Nothing cued (e.g. the current track was deleted):
@@ -2268,8 +2741,13 @@ object RiftRadio {
         return mixFlow(context).first()
     }
 
-    private suspend fun playTrack(track: RadioTrack, mix: RadioMix, startAtMs: Int = 0) {
-        prepareAndMaybePlay(track, mix, startAtMs, autoplay = true)
+    private suspend fun playTrack(
+        track: RadioTrack,
+        mix: RadioMix,
+        startAtMs: Int = 0,
+        userInitiated: Boolean = false,
+    ) {
+        prepareAndMaybePlay(track, mix, startAtMs, autoplay = true, userInitiated = userInitiated)
     }
 
     /**
@@ -2281,8 +2759,27 @@ object RiftRadio {
      * is (re)attached to the new player's audio session either
      * way, and the start is persisted as playback memory.
      */
-    private suspend fun prepareAndMaybePlay(track: RadioTrack, mix: RadioMix, startAtMs: Int, autoplay: Boolean) {
+    private suspend fun prepareAndMaybePlay(
+        track: RadioTrack,
+        mix: RadioMix,
+        startAtMs: Int,
+        autoplay: Boolean,
+        userInitiated: Boolean = false,
+    ) {
         val context = appContext ?: return
+        var startPlayback = autoplay
+        if (startPlayback && !userInitiated && deviceBlocksAutoplay()) {
+            val playingNow = (_state.value as? State.Ready)?.playing == true
+            if (!(playingNow && wasPlayingBeforeLock)) {
+                RadioDiagnostics.record(
+                    "prepare",
+                    "autoplay blocked track=${track.id} keyguard=${isKeyguardLocked()} " +
+                        "interactive=${isScreenInteractive()} playingNow=$playingNow " +
+                        "wasPlayingBeforeLock=$wasPlayingBeforeLock",
+                )
+                startPlayback = false
+            }
+        }
         val location = withContext(Dispatchers.IO) {
             RiftStorage.find(context, RiftStorage.Folder.RADIO, radioLocalName(track, mix))
                 ?: RiftStorage.find(context, RiftStorage.Folder.RADIO, radioLocalName(track, RadioMix.BED))
@@ -2292,7 +2789,7 @@ object RiftRadio {
             Log.w(TAG, "Track ${track.id} is not downloaded")
             return
         }
-        if (autoplay && !requestFocus()) return
+        if (startPlayback && !requestFocus()) return
         // The radio may have been turned off while the file was
         // being located; don't resurrect playback after Off.
         if (!enabledFlow(context).first()) return
@@ -2353,15 +2850,15 @@ object RiftRadio {
                 runCatching { mp.release() }
                 val nextTrack = RadioQueue.next(order, track.id)
                 if (nextTrack != null && nextTrack.id != track.id) {
-                    prepareAndMaybePlay(nextTrack, mix, startAtMs = 0, autoplay = autoplay)
+                    prepareAndMaybePlay(nextTrack, mix, startAtMs = 0, autoplay = startPlayback, userInitiated = userInitiated)
                 } else {
-                    prepareAndMaybePlay(track, mix, startAtMs = 0, autoplay = autoplay)
+                    prepareAndMaybePlay(track, mix, startAtMs = 0, autoplay = startPlayback, userInitiated = userInitiated)
                 }
                 return
             }
             if (seekMs > 0) mp.seekTo(seekMs)
             attachLoFi(mp, loFiFlow(context).first())
-            if (autoplay) mp.start()
+            if (startPlayback) mp.start()
         } catch (e: Exception) {
             Log.w(TAG, "Could not play ${track.id}: ${e.message}")
             releaseLoFi()
@@ -2371,7 +2868,7 @@ object RiftRadio {
         player = mp
         current = track
         pendingStartMs = seekMs
-        if (autoplay) {
+        if (startPlayback) {
             pauseReason = RadioPauseReason.NONE
             _state.value = State.Ready(current = track, playing = true, downloadedIds = downloadedIds)
             startMemorySaver()
@@ -2530,13 +3027,45 @@ object RiftRadio {
             .setOnAudioFocusChangeListener { change ->
                 RadioDiagnostics.record("focus-change", "change=$change ${playerStateSummary()}")
                 when (change) {
-                    // Transient loss ducks (auto-resumes on regain);
-                    // permanent loss pauses with no auto-resume, as
-                    // before. pauseWith never overwrites a user
-                    // pause, so focus events can't unpause either.
-                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> pauseWith(RadioPauseReason.DUCK)
+                    // Transient loss ducks (auto-resumes on regain
+                    // only if playback was active at the loss);
+                    // CAN_DUCK keeps playing and still records
+                    // that fact for the matching GAIN. Permanent
+                    // loss pauses with no auto-resume. pauseWith
+                    // never overwrites a user pause.
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                        val loss = RadioPlaybackIntent.reduce(
+                            playbackSnapshot(),
+                            RadioPlaybackIntent.Event.FOCUS_LOSS_TRANSIENT,
+                        )
+                        logIntent(loss, "focus-loss-transient")
+                        playingWhenFocusLost = loss.snapshot.playingWhenFocusLost
+                        if (loss.command == RadioPlaybackIntent.Command.PAUSE) {
+                            pauseWith(RadioPauseReason.DUCK)
+                        }
+                    }
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                        val playing = (_state.value as? State.Ready)?.playing == true
+                        playingWhenFocusLost = playing && pauseReason != RadioPauseReason.USER
+                        RadioDiagnostics.record(
+                            "focus-change",
+                            "can-duck playing=$playing playingWhenFocusLost=$playingWhenFocusLost " +
+                                "reason=$pauseReason",
+                        )
+                    }
                     AudioManager.AUDIOFOCUS_LOSS -> pauseWith(RadioPauseReason.NONE)
-                    AudioManager.AUDIOFOCUS_GAIN -> autoResume("focus-gain")
+                    AudioManager.AUDIOFOCUS_GAIN -> {
+                        val gain = RadioPlaybackIntent.reduce(
+                            playbackSnapshot(),
+                            RadioPlaybackIntent.Event.FOCUS_GAIN,
+                        )
+                        logIntent(gain, "focus-gain")
+                        if (gain.command == RadioPlaybackIntent.Command.START) {
+                            autoResume("focus-gain")
+                        } else if (!wasPlayingBeforeLock) {
+                            playingWhenFocusLost = false
+                        }
+                    }
                 }
             }
             .build()
