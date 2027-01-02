@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -354,6 +355,10 @@ fun CoverFlowLibrary(
     val position = remember { Animatable(initialPosition ?: target.toFloat()) }
     var selected by remember { mutableStateOf<Int?>(if (initiallySelected) start else null) }
     val open = remember { Animatable(if (initiallySelected) 1f else 0f) }
+    var detailClosing by remember { mutableStateOf(false) }
+    val glassFlow = com.overclocked.launcher.ui.theme.isGlassTheme()
+    val reduceFlow = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
+    val flowScale = canvasScale()
     // Dec 19 Y menu: the detail morphs in place into the manage
     // layer over the same art (.55s mockup morph); B morphs back.
     var detailMenuOpen by remember { mutableStateOf(false) }
@@ -507,16 +512,27 @@ fun CoverFlowLibrary(
                 position.animateTo(index.toFloat(), spring(dampingRatio = 0.9f, stiffness = 600f))
             }
             detailMenuOpen = false
+            detailClosing = false
             selected = index
-            open.animateTo(1f, tween(560, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
+            if (glassFlow) {
+                open.animateTo(1f, tween(if (reduceFlow) 0 else 620, easing = LinearEasing))
+            } else {
+                open.animateTo(1f, tween(560, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
+            }
             if (selected != null) open.snapTo(1f)
         }
     }
     fun closeDetail() {
         detailMenuOpen = false
         scope.launch {
-            open.animateTo(0f, tween(440, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
+            detailClosing = true
+            if (glassFlow) {
+                open.animateTo(0f, tween(if (reduceFlow) 0 else 480, easing = LinearEasing))
+            } else {
+                open.animateTo(0f, tween(440, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
+            }
             selected = null
+            detailClosing = false
             menuAnim.snapTo(0f)
             kotlinx.coroutines.delay(30)
             runCatching { carouselFocus.requestFocus() }
@@ -638,7 +654,22 @@ fun CoverFlowLibrary(
                 // by mid-transition (it used to linger at 3%,
                 // ghosting covers and the caption through the
                 // detail — the filmed double-exposure frame).
-                .graphicsLayer { alpha = (1f - open.value / 0.55f).coerceIn(0f, 1f) }
+                .graphicsLayer {
+                    if (glassFlow && (selected != null || open.value > 0f)) {
+                        val closing = detailClosing
+                        val elapsed = if (closing) (1f - open.value) * 480f else open.value * 620f
+                        val fade = if (closing) {
+                            ((elapsed - 100f) / 340f).coerceIn(0f, 1f)
+                        } else {
+                            1f - (elapsed / 280f).coerceIn(0f, 1f)
+                        }
+                        alpha = fade
+                        translationX = (1f - fade) * 36f * flowScale * density.density
+                    } else {
+                        alpha = (1f - open.value / 0.55f).coerceIn(0f, 1f)
+                        translationX = 0f
+                    }
+                }
         ) {
             Box(
                 Modifier
@@ -823,7 +854,44 @@ fun CoverFlowLibrary(
         // and focus behavior above are untouched; only this
         // opened-game view changes.
         val sel = selected
-        if (sel != null) {
+        if (sel != null && glassFlow) {
+            val game = games[sel]
+            val topInsetPx = contentBounds?.top ?: 0f
+            val leftInsetPx = contentBounds?.left ?: 0f
+            val rootW = contentBounds?.let { leftInsetPx + it.width } ?: wPx
+            val rootH = if (rootHeightPx > 0) rootHeightPx.toFloat() else hPx
+            val backdropHost = LocalCoverDetailBackdrop.current
+            SideEffect { backdropHost?.frame = null }
+            Box(
+                Modifier
+                    .offset { IntOffset((-leftInsetPx).roundToInt(), (-topInsetPx).roundToInt()) }
+                    .requiredSize(with(density) { rootW.toDp() }, with(density) { rootH.toDp() }),
+            ) {
+                GamesCoverFlowDetails(
+                    model = CoverFlowDetailsModel(
+                        game = game,
+                        metadata = gameMetadata[game.id],
+                        artworkPath = gameArtwork[game.id],
+                        emulatorLabel = emulatorLabelFor(game),
+                        favorite = isFavorite(game),
+                        beaten = game.id in beatenGameIds,
+                        playlists = playlists,
+                        startRect = frozenStartRect,
+                        progress = open.value,
+                        closing = detailClosing,
+                        settled = initiallySelected && open.value >= 1f && !detailClosing,
+                    ),
+                    onLaunch = { onLaunchGame(game) },
+                    onToggleFavorite = { onToggleFavorite(game) },
+                    onToggleBeaten = { onToggleBeaten(game) },
+                    onAddToPlaylist = { playlistId -> onAddToPlaylist(playlistId, game) },
+                    onCreatePlaylist = { name -> onCreatePlaylist(name, game) },
+                    onOpenOptions = { onOpenGameMenu(game) },
+                    onBack = { closeDetail() },
+                    onWatch = { onFetchMetadata(game) },
+                )
+            }
+        } else if (sel != null) {
             val game = games[sel]
             val p = open.value
             // True window insets of this content area, measured

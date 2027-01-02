@@ -18,7 +18,9 @@ import java.io.File
 import com.overclocked.launcher.data.ArtworkFit
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameSystem
+import com.overclocked.launcher.data.GameMetadata
 import com.overclocked.launcher.data.PlaytimeEntry
+import com.overclocked.launcher.data.ReforgeCatalog
 
 /** Paparazzi host for the Sally Games tab at the 832 x 468 glass canvas. */
 @Composable
@@ -65,7 +67,10 @@ internal fun GamesTabPreviewHost(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .padding(top = canvasPx(GamesContentTopPx), bottom = canvasPx(GamesFooterHeightPx)),
+                    .padding(
+                        top = canvasPx(if (preview.reforgeDetailId != null) 120f else GamesContentTopPx),
+                        bottom = canvasPx(GamesFooterHeightPx),
+                    ),
             ) {
                 GamesContentTransition(
                     key = contentKey,
@@ -105,35 +110,29 @@ internal fun GamesTabPreviewHost(
                                 onClose = {},
                             )
                         }
+                        preview.coverDetails -> {
+                            Box(Modifier.fillMaxSize())
+                        }
                         preview.view == 2 -> {
+                            val ordered = games.sortedBy { it.title.lowercase() }
+                            val alan = ordered.indexOfFirst { it.title == "Alan Wake" }.coerceAtLeast(0)
                             Box(Modifier.fillMaxSize().background(Color.Transparent))
                             CoverFlowLibrary(
-                                games = games.sortedBy { it.title.lowercase() },
+                                games = ordered,
                                 gameArtwork = gameArtwork,
-                                gameMetadata = emptyMap(),
+                                gameMetadata = alanWakeMetadata(),
                                 emulatorLabelFor = { it.system.defaultEmulator },
                                 playtime = playtime,
                                 isFavorite = { false },
                                 onLaunchGame = {},
                                 onToggleFavorite = {},
                                 onFetchMetadata = {},
+                                initialIndex = if (preview.coverDetails) alan else 0,
+                                initiallySelected = false,
                             )
                         }
                         preview.section == 1 -> {
-                            val fade = if (preview.timeMs != null) 1f - gamesTabEaseProgress(preview.timeMs, 260f, false) else 0f
-                            Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade }) {
-                                GamesConsolesOverview(
-                                    rows = rows,
-                                    playtime = playtime,
-                                    gameArtwork = gameArtwork,
-                                    gameHeroArtwork = gameArtwork,
-                                    focusRequesters = requesters,
-                                    initialSystem = rows.first().system,
-                                    preview = preview.copy(settled = true, section = 0, timeMs = null),
-                                    onOpen = {},
-                                    onOpenOptions = {},
-                                )
-                            }
+                            GamesReforgePreview(preview)
                         }
                         preview.view == 3 -> {
                             Box(Modifier.fillMaxSize().background(Color.Transparent))
@@ -193,12 +192,16 @@ internal fun GamesTabPreviewHost(
             }
             GamesSharedChrome(
                 section = preview.section,
-                view = preview.view,
+                view = if (preview.section == 1) 1 else preview.view,
                 reforgeViews = preview.section == 1,
                 title = title,
                 subtitle = subtitle,
                 counts = counts,
                 hints = when {
+                    preview.coverDetails -> listOf("A" to "Launch", "B" to "Back to Cover Flow", "Y" to "Options")
+                    preview.reforgeDownloading -> listOf("B" to "Back to shelf", "X" to "Cancel download")
+                    preview.reforgeDetailId != null -> listOf("A" to "Download", "B" to "Back", "X" to "Source")
+                    preview.section == 1 -> listOf("A" to "Open", "B" to "Back", "X" to "Platform", "Y" to "A–Z / Newest", "LT RT" to "Switch tabs")
                     preview.overlayConsole -> listOf("+" to "Navigate", "A" to "Launch", "Y" to "Details", "X" to "Sort", "B" to "Back", "LT RT" to "Tabs")
                     preview.view == 3 && preview.playlistOpen -> listOf("+" to "Navigate", "A" to "Details", "Y" to "Options", "B" to "Back to cover", "LT RT" to "Tabs")
                     preview.view == 3 -> listOf("+" to "Flip issues", "A" to "Open issue", "Y" to "Options", "B" to "Back", "LT RT" to "Tabs")
@@ -211,7 +214,34 @@ internal fun GamesTabPreviewHost(
                 viewFocus = viewFocus,
                 preview = preview,
                 tightCounts = preview.view == 3,
+                headerHidden = preview.coverDetails || preview.reforgeDetailId != null,
+                sortLabel = preview.view == 2 && preview.section == 0 && !preview.coverDetails,
             )
+            if (preview.coverDetails) {
+                val alan = games.first { it.id == "g10" }
+                GamesCoverFlowDetails(
+                    model = CoverFlowDetailsModel(
+                        game = alan,
+                        metadata = alanWakeMetadata()[alan.id],
+                        artworkPath = gameArtwork[alan.id],
+                        emulatorLabel = alan.system.defaultEmulator,
+                        favorite = false,
+                        beaten = false,
+                        playlists = emptyList(),
+                        startRect = null,
+                        progress = 1f,
+                        closing = false,
+                        settled = true,
+                    ),
+                    onLaunch = {},
+                    onToggleFavorite = {},
+                    onToggleBeaten = {},
+                    onAddToPlaylist = {},
+                    onCreatePlaylist = {},
+                    onOpenOptions = {},
+                    onBack = {},
+                )
+            }
             if (preview.view == 3 && preview.section == 0) {
                 GamesPlaylistsMagazine(
                     games = games,
@@ -230,4 +260,52 @@ internal fun GamesTabPreviewHost(
             }
         }
     }
+}
+
+private fun alanWakeMetadata(): Map<String, GameMetadata> = mapOf(
+    "g10" to GameMetadata(
+        description = "IN DARKNESS, FIGHT WITH LIGHT. When the wife of the best-selling writer Alan Wake disappears on their vacation, his search turns up pages from a thriller he doesn''t even remember writing. A dark presence stalks the small town of Bright Falls, pushing Wake to the brink of sanity in his fight to unravel the mystery and save his love. With the body of an action game and the mind of a psychological thriller, Alan Wake's intense atmosphere, deep and multilayered story, and exceptionally tense combat sequences provide players with an entertaining and original gaming experience.",
+        releaseYear = 2010,
+        publisher = "Microsoft",
+        genres = listOf("Adventure / Survival Horror", "Adventure"),
+        players = "1 player",
+        videoUrl = "preview://alan-wake",
+        screenshots = listOf(File("src/test/resources/preview/alan-wake-gameplay.jpg").absolutePath),
+    ),
+)
+
+@Composable
+private fun GamesReforgePreview(preview: GamesTabPreview) {
+    val catalog = remember {
+        val file = File("src/test/resources/preview/recomps-hub.json")
+        if (file.isFile) ReforgeCatalog.parse(file.readText()) else emptyList()
+    }
+    val artRoot = File("src/test/resources/preview/reforge")
+    val entries = catalog.map { entry ->
+        val local = File(artRoot, entry.id + ".jpg")
+        if (local.isFile) entry.copy(art = local.absolutePath) else entry
+    }
+    GamesReforgeView(
+        model = ReforgeShelfModel(
+            entries = entries,
+            owned = setOf("riders-rebuilt"),
+            installed = emptySet(),
+            checked = ReforgeCatalog.checked.ifBlank { "2027-01-02" },
+            filter = preview.reforgeFilter,
+            platform = "",
+            sortNewest = true,
+            scanLine = "We see you have this — 1 ready to reforge · 40 folder(s) unreadable",
+            scanOk = true,
+            view = "Cover Flow",
+            settled = true,
+            previewDetailId = preview.reforgeDetailId,
+            previewDownloading = preview.reforgeDownloading,
+        ),
+        onFilter = {},
+        onPlatform = {},
+        onSort = {},
+        onRescan = {},
+        onChangeFolder = {},
+        onAllowScan = {},
+    )
 }

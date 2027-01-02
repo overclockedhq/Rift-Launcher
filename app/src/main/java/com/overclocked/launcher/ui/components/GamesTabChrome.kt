@@ -90,9 +90,12 @@ internal fun GamesSharedChrome(
     viewFocus: FocusRequester,
     preview: GamesTabPreview? = null,
     tightCounts: Boolean = false,
+    headerHidden: Boolean = false,
+    sortLabel: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val reduce = LocalReduceEffects.current
+    val density = LocalDensity.current
     val hideFilters = section >= 2
     val filterProgress = remember { Animatable(if (hideFilters) 0f else 1f) }
     val previewHide = preview?.timeMs != null && preview.section >= 2 && (preview.tabFrom ?: 0) < 2
@@ -137,18 +140,35 @@ internal fun GamesSharedChrome(
                 .height(canvasPx(GamesTabBarHeightPx))
                 .padding(horizontal = canvasPx(GamesSidePx)),
         )
+        val headerScale = canvasScale()
+        val headerHide = remember { Animatable(if (headerHidden) 0f else 1f) }
+        LaunchedEffect(headerHidden, reduce, preview?.settled) {
+            if (preview?.settled == true || reduce) {
+                headerHide.snapTo(if (headerHidden) 0f else 1f)
+            } else if (headerHidden) {
+                headerHide.animateTo(0f, tween(200, easing = GamesTabEase))
+            } else {
+                kotlinx.coroutines.delay(120)
+                headerHide.animateTo(1f, tween(320, easing = GamesTabEase))
+            }
+        }
         GamesHeaderFrame(
             title = title,
             subtitle = subtitle,
             counts = counts,
             preview = preview,
             tightCounts = tightCounts,
+            sortLabel = sortLabel,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(top = canvasPx(GamesHeaderTopPx))
                 .fillMaxWidth()
                 .height(canvasPx(GamesHeaderHeightPx))
-                .padding(horizontal = canvasPx(GamesSidePx)),
+                .padding(horizontal = canvasPx(GamesSidePx))
+                .graphicsLayer {
+                    alpha = headerHide.value
+                    translationY = -12f * (1f - headerHide.value) * headerScale * density.density
+                },
         )
         if (section < 2) {
             GamesHintFooter(
@@ -360,6 +380,7 @@ private fun GamesHeaderFrame(
     counts: List<GamesHeaderCount>,
     preview: GamesTabPreview?,
     tightCounts: Boolean = false,
+    sortLabel: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val reduce = LocalReduceEffects.current
@@ -418,7 +439,17 @@ private fun GamesHeaderFrame(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(canvasPx(10f)))
-            Text(shownSubtitle, style = redesignBody(27f, 500, GamesTabMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(shownSubtitle, style = redesignBody(27f, 500, GamesTabMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (sortLabel) {
+                    Spacer(Modifier.width(canvasPx(14f)))
+                    Box(Modifier.width(canvasPx(1f)).height(canvasPx(22f)).background(GamesTabLine))
+                    Spacer(Modifier.width(canvasPx(14f)))
+                    Text("SORT", style = redesignMono(21f, 600, GamesTabText), maxLines = 1)
+                    Spacer(Modifier.width(canvasPx(8f)))
+                    Text("A–Z", style = redesignMono(21f, 600, Color(0xFFF08A86)), maxLines = 1)
+                }
+            }
         }
         Row(Modifier.graphicsLayer { this.alpha = alpha }, verticalAlignment = Alignment.CenterVertically) {
             shownCounts.forEachIndexed { index, count ->

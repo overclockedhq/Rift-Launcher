@@ -878,6 +878,7 @@ fun LibraryScreen(
     // Dec 12 takeover: while a Cover Flow game's detail is open the
     // header hides and Cover Flow gets the full height (see below).
     var coverDetailOpen by remember { mutableStateOf(false) }
+    var reforgeDetailOpen by remember { mutableStateOf(false) }
     // Dec 19: the top bar's "Game Library" title hides while
     // the detail owns the screen (status pill and dock stay);
     // report the takeover up, and reset it if Cover Flow
@@ -1022,7 +1023,7 @@ fun LibraryScreen(
             direction = 1,
             reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current,
         )
-        val hazeOn = glassLibrary && !coverDetailOpen && !shelfOpen && fullDetailGame == null && (
+        val hazeOn = glassLibrary && !shelfOpen && fullDetailGame == null && (
             allGamesActive || listActive || playlistsActive || coverFlowActive || pickerActive || overlaySystem != null ||
                 subTab == LibrarySubTab.REFORGE || subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS
             )
@@ -1084,8 +1085,8 @@ fun LibraryScreen(
                         // view switcher sits below the
                         // status bar again (two header
                         // rows), so content clears both.
-                        top = if (coverDetailOpen) 56.dp else com.overclocked.launcher.ui.components.canvasPx(if (glassLibrary) 269f else 168f),
-                        bottom = if (coverDetailOpen) 12.dp else 8.dp
+                        top = if (coverDetailOpen && !glassLibrary) 56.dp else com.overclocked.launcher.ui.components.canvasPx(if (glassLibrary) 269f else 168f),
+                        bottom = if (coverDetailOpen && !glassLibrary) 12.dp else 8.dp
                     )
                     .then(if (glassLibrary) gamesContentMotion else Modifier)
             )
@@ -1341,6 +1342,7 @@ fun LibraryScreen(
                 onViewChange = { reforgeView = it },
                 scanRoots = listOfNotNull(parentRomFolder) + romFolders.values.flatten(),
                 onRegisterEntryClaim = { subViewEntryClaim = it },
+                onDetailOpenChanged = { reforgeDetailOpen = it },
             )
         } else if (isGlassTheme(LocalRiftTheme.current) && (subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS)) {
             // These pages own a weighted card grid. Nesting that grid in a
@@ -1864,7 +1866,7 @@ fun LibraryScreen(
             )
         }
         val useCombinedTabs = isGlassTheme(LocalRiftTheme.current)
-        if (!coverDetailOpen && !shelfOpen && useCombinedTabs && (overlaySystem == null || !consoleOptionsOpen && !consoleOptionsInitially)) {
+        if ((!coverDetailOpen || glassLibrary) && !shelfOpen && useCombinedTabs && (overlaySystem == null || !consoleOptionsOpen && !consoleOptionsInitially)) {
             val overlayEmu = overlaySystem?.let { system ->
                 DefaultEmulators.resolveSaved(
                     consoleDefaultEmulators[system.name],
@@ -1900,7 +1902,11 @@ fun LibraryScreen(
                 title = header.title,
                 subtitle = header.subtitle,
                 counts = header.counts,
-                hints = header.hints,
+                hints = if (coverDetailOpen && glassLibrary) {
+                    listOf("A" to "Launch", "B" to "Back to Cover Flow", "Y" to "Options")
+                } else if (reforgeDetailOpen) {
+                    listOf("A" to "Download", "B" to "Back", "X" to "Source")
+                } else header.hints,
                 onSection = { index ->
                     subTab = when (index) {
                         1 -> LibrarySubTab.REFORGE
@@ -1927,6 +1933,8 @@ fun LibraryScreen(
                 sectionFocus = gamesPillFocus,
                 viewFocus = consolePillFocus,
                 tightCounts = playlistsView && subTab == LibrarySubTab.GAMES,
+                headerHidden = (coverDetailOpen && glassLibrary) || reforgeDetailOpen,
+                sortLabel = libraryViewMode == GamesViewMode.COVER_FLOW && subTab == LibrarySubTab.GAMES && !playlistsView,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }

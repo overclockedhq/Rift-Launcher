@@ -8,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.Density
@@ -91,8 +92,49 @@ class GamesTabRenderTest {
         GamesTabPreview(settled = true, view = 3, playlistOpen = true),
     )
 
+    @Test fun coverFlowDetails() = shoot(
+        "games-tab-coverflow-details",
+        GamesTabPreview(settled = true, view = 2, coverDetails = true),
+    )
+
+    @Test fun reforgeShelf() = shoot(
+        "games-tab-reforge-shelf",
+        GamesTabPreview(settled = true, section = 1, view = 1),
+    )
+
+    @Test fun reforgeAndroidPorts() = shoot(
+        "games-tab-reforge-android-ports",
+        GamesTabPreview(settled = true, section = 1, view = 1, reforgeFilter = "Android ports"),
+    )
+
+    @Test fun reforgeDetail() = shoot(
+        "games-tab-reforge-detail",
+        GamesTabPreview(settled = true, section = 1, view = 1, reforgeDetailId = "spiderman-remastered-android"),
+    )
+
+    @Test fun reforgeDownloading() = shoot(
+        "games-tab-reforge-downloading",
+        GamesTabPreview(settled = true, section = 1, view = 1, reforgeDetailId = "spiderman-remastered-android", reforgeDownloading = true),
+    )
+
     private fun shoot(name: String, preview: GamesTabPreview) {
         paparazzi.snapshot(name) { Host(preview) }
+    }
+
+    @Composable
+    private fun previewArt(): Map<String, ImageBitmap> {
+        val art = mutableMapOf(Fake.keyart to ImageBitmap.imageResource(R.drawable.preview_keyart))
+        fun add(path: String) {
+            val file = java.io.File(path)
+            if (!file.isFile) return
+            val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: return
+            art[file.absolutePath] = bmp.asImageBitmap()
+            art[path] = bmp.asImageBitmap()
+        }
+        add("src/test/resources/preview/alan-wake-cover.jpg")
+        add("src/test/resources/preview/alan-wake-gameplay.jpg")
+        java.io.File("src/test/resources/preview/reforge").listFiles()?.forEach { add(it.absolutePath) }
+        return art
     }
 
     @Composable
@@ -103,14 +145,20 @@ class GamesTabRenderTest {
             LocalCanvasScale provides (832f / 1920f),
             LocalFocusOutlineStyle provides FocusOutlineStyle.CORNERS,
             com.overclocked.launcher.ui.components.LocalFavoriteGameIds provides games.take(5).map { it.id }.toSet(),
-            LocalPreviewArtwork provides mapOf(Fake.keyart to ImageBitmap.imageResource(R.drawable.preview_keyart)),
+            LocalPreviewArtwork provides previewArt(),
         ) {
             Box(Modifier.fillMaxSize().background(Color(0xFF121116))) {
                 GamesTabPreviewHost(
                     preview = preview,
                     games = games,
                     playtime = playtime,
-                    gameArtwork = games.associate { it.id to Fake.keyart },
+                    gameArtwork = games.associate { game ->
+                        game.id to if (game.id == "g10") {
+                            java.io.File("src/test/resources/preview/alan-wake-cover.jpg").absolutePath
+                        } else {
+                            Fake.keyart
+                        }
+                    },
                 )
             }
         }

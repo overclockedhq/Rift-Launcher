@@ -5,11 +5,13 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalContext
@@ -39,7 +41,12 @@ import com.overclocked.launcher.data.PreviewVideoCache
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun GamePreviewVideo(url: String, gameId: String, modifier: Modifier = Modifier) {
+fun GamePreviewVideo(
+    url: String,
+    gameId: String,
+    modifier: Modifier = Modifier,
+    onProgress: ((Float) -> Unit)? = null,
+) {
     val context = LocalContext.current
     // No player in previews / Robolectric render tests.
     if (LocalInspectionMode.current || Build.FINGERPRINT == "robolectric") return
@@ -56,6 +63,14 @@ fun GamePreviewVideo(url: String, gameId: String, modifier: Modifier = Modifier)
             setMediaItem(MediaItem.fromUri(PreviewVideoCache.playUri(src)))
             playWhenReady = true
             prepare()
+        }
+    }
+    LaunchedEffect(player, onProgress) {
+        if (onProgress == null) return@LaunchedEffect
+        while (true) {
+            val duration = player.duration
+            if (duration > 0L) onProgress((player.currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f))
+            delay(200)
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle

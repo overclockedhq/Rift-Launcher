@@ -119,7 +119,16 @@ fun ReforgeHammerIcon(modifier: Modifier = Modifier, color: Color = LocalAccentC
 @Composable
 fun rememberReforgeArt(ctx: Context, art: String): ImageBitmap? {
     if (art.isBlank()) return null
+    val preview = LocalPreviewArtwork.current[art]
+    if (preview != null) return preview
+    val local = File(art)
+    if (local.isFile) {
+        return remember(art) {
+            runCatching { BitmapFactory.decodeFile(art)?.asImageBitmap() }.getOrNull()
+        }
+    }
     val url = if (art.startsWith("http")) art else "https://overclockedhq.com" + if (art.startsWith("/")) art else "/$art"
+    LocalPreviewArtwork.current[url]?.let { return it }
     val state = produceState<ImageBitmap?>(null, url) {
         value = withContext(Dispatchers.IO) {
             runCatching {
@@ -163,6 +172,7 @@ fun ReforgeScreen(
     onViewChange: (String) -> Unit = {},
     scanRoots: List<String> = emptyList(),
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
+    onDetailOpenChanged: (Boolean) -> Unit = {},
 ) {
     BackHandler(enabled = !embedded) { onBack() }
     val accent = LocalAccentColor.current
@@ -244,6 +254,61 @@ fun ReforgeScreen(
             "Updates" -> false // installed-version tracking not wired yet; honest empty state below
             else -> true
         }
+    }
+
+    var platform by remember { mutableStateOf("") }
+    var sortNewest by remember { mutableStateOf(true) }
+    var glassDetailOpen by remember { mutableStateOf(false) }
+    val glassEmbedded = embedded && com.overclocked.launcher.ui.theme.isGlassTheme()
+    if (glassEmbedded) {
+        val scanLine = when (val state = scanState) {
+            is ScanState.NeedsGrant -> "See which recomps match games you already have"
+            is ScanState.Scanning -> "Scanning your granted folders… ${state.filesSeen} files"
+            is ScanState.Done -> buildString {
+                append(
+                    if (state.matched > 0) "We see you have this — ${state.matched} ready to reforge"
+                    else "No matches in ${state.filesSeen} files scanned",
+                )
+                if (state.rootsFailed > 0) append(" · ${state.rootsFailed} folder(s) unreadable")
+            }
+            is ScanState.Failed -> state.message
+        }
+        val platforms = remember(entries) { entries.map { it.console }.distinct().sorted() }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(top = canvasPx(if (glassDetailOpen) 120f else 269f), bottom = canvasPx(GamesFooterHeightPx)),
+        ) {
+            GamesReforgeView(
+                model = ReforgeShelfModel(
+                    entries = entries,
+                    owned = owned,
+                    installed = emptySet(),
+                    checked = ReforgeCatalog.checked,
+                    filter = filter,
+                    platform = platform,
+                    sortNewest = sortNewest,
+                    scanLine = scanLine,
+                    scanOk = scanState is ScanState.Done && (scanState as ScanState.Done).matched > 0,
+                    view = view,
+                    settled = false,
+                ),
+                onFilter = { filter = it },
+                onPlatform = {
+                    platform = if (platform.isBlank()) platforms.firstOrNull().orEmpty()
+                    else platforms.getOrNull(platforms.indexOf(platform) + 1).orEmpty()
+                },
+                onSort = { sortNewest = !sortNewest },
+                onRescan = { runScan() },
+                onChangeFolder = { picker.launch(null) },
+                onAllowScan = { picker.launch(null) },
+                onDetailOpenChanged = {
+                    glassDetailOpen = it
+                    onDetailOpenChanged(it)
+                },
+            )
+        }
+        return
     }
 
     Column(

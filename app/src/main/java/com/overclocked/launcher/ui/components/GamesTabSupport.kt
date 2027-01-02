@@ -37,6 +37,10 @@ internal data class GamesTabPreview(
     val tabFrom: Int? = null,
     val focusedConsole: Int = 0,
     val playlistOpen: Boolean = false,
+    val coverDetails: Boolean = false,
+    val reforgeFilter: String = "All",
+    val reforgeDetailId: String? = null,
+    val reforgeDownloading: Boolean = false,
 )
 
 internal fun gamesTabMotionMs(reduce: Boolean, ms: Int): Int = if (reduce) 0 else ms
