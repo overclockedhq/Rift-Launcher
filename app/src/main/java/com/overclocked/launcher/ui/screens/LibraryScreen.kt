@@ -1799,11 +1799,9 @@ fun LibraryScreen(
                     if (reforgeView == "Cover Flow") 1 else 0
                 } else gamesView,
                 viewsDimmed = subTab != LibrarySubTab.GAMES && subTab != LibrarySubTab.REFORGE,
-                viewTabs = if (subTab == LibrarySubTab.REFORGE) {
-                    com.overclocked.launcher.ui.components.ReforgeViewTabs
-                } else {
-                    com.overclocked.launcher.ui.components.GamesViewTabs
-                },
+                // Slide morph Games 4 <-> ReFORGE 2 (Cover Flow stays);
+                // Milestones/Achievements keep Joe's fade-disappear.
+                reforgeViews = subTab == LibrarySubTab.REFORGE,
                 focusRequester = gamesPillFocus,
                 title = headerTitle,
                 subtitle = headerSubtitle,

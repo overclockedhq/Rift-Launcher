@@ -425,7 +425,9 @@ private fun ScanStatusLine(
                         if (state.rootsFailed > 0) append(" · ${state.rootsFailed} folder(s) unreadable")
                         if (state.truncated) append(" · scan capped")
                     },
-                    style = redesignBody(19f, 500, if (state.matched > 0) RedesignOk else RedesignMuted),
+                    // Bigger, matching Rescan/Change (24 title) — Chris
+                    // Jan 1 10:35 PM PT; buttons themselves unchanged.
+                    style = redesignTitle(24f, 600, if (state.matched > 0) RedesignOk else RedesignMuted),
                 )
                 ReforgeTextTab("Rescan", selected = false, accent = accent, onClick = onRescan)
                 ReforgeTextTab("Change folder", selected = false, accent = accent, onClick = onChangeFolder)
