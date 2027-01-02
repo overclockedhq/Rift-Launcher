@@ -2,9 +2,23 @@ package com.overclocked.launcher.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,13 +27,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -28,69 +44,94 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import kotlinx.coroutines.launch
-import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-
-import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.riftTitle
+import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.data.ArtworkFit
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameMetadata
+import com.overclocked.launcher.data.GameSystem
+import com.overclocked.launcher.data.HqCompat
 import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.RetroAchievements
 import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
 import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.readableOn
-import androidx.compose.foundation.border
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+// Sally Game Details tokens (spec Jan 1 2027). Accent follows the
+// user's accent setting (LocalAccentColor, default #E05C5C family).
+private val SallyEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+private val SallyBg = Color(0xFF121116)
+private val SallyText = Color(0xFFF2F1F5)
+private val SallyMuted = Color(0xFF8F8D99)
+private val SallyLine = Color.White.copy(alpha = 0.08f)
+private val SallyCaption = Color(0xFFC5C3CD)
+private val SallyDot = Color(0xFF75C99A)
+
 /**
- * B72 (Wave 2): the FULL game detail screen — the fuller version
- * of the Y detail sheet (v1, B43), and the design Chris picked on
- * Dec 6, 2026: the game's box art / hero moves to the LEFT side
- * and stays visible, with a details panel beside it.
- *
- * - Left: big artwork, with the scraped gameplay video playing
- *   underneath (muted loop — ScreenScraper / EmuMovies mp4 snap;
- *   an IGDB trailer is a YouTube link instead, shown as a button).
- * - Right: description, release year, system, developer,
- *   publisher, genres, players, rating, HowLongToBeat times, the
- *   RetroAchievements set (where one exists), screenshots, and
- *   the manual when a source provides one.
- * - Actions: Play launches the game; Edit metadata opens the
- *   hand-edit dialog (edits are flagged user-edited, so a
- *   re-scrape never overwrites them).
- *
- * Reached from Cover Flow (tap a game), from the long-press
- * "Game details" entry, and from the Y sheet's "Full details"
- * button. Grid tap-to-launch is untouched — this screen never
- * opens from a grid tap.
+ * Sally Game Details (Jan 1 2027 spec + prototype), opened from
+ * Game Options -> Details (and the existing pinned-home /
+ * Cover Flow routes). Reuses the Options layout: 680px left art
+ * panel (stationary on entry), 1240px right panel crossfading
+ * +12px over 280ms, stable OCHQ header summary across
+ * About / Compatibility / Media tabs (LT/RT, 3px sliding
+ * underline 260ms, tab content 240ms fade+12px slide, focus
+ * wash 180ms — all cubic-bezier(.2,.8,.2,1); reduced motion =
+ * 100ms opacity only). Play is the only filled action; Edit
+ * metadata / Open manual are underlined text.
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
@@ -101,9 +142,11 @@ fun GameDetailScreen(
     playtime: PlaytimeEntry?,
     artworkPath: String? = null,
     heroArtworkPath: String? = null,
+    artworkFit: ArtworkFit = ArtworkFit.DEFAULT,
     onPlay: () -> Unit,
     onFetchMetadata: () -> Unit = {},
     onSaveMetadata: (GameMetadata) -> Unit = {},
+    onReportCompat: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     if (com.overclocked.launcher.ui.theme.themeBaseId() == "cyber") {
@@ -123,41 +166,94 @@ fun GameDetailScreen(
     }
     val accent = LocalAccentColor.current
     val context = LocalContext.current
+    val reduce = LocalReduceEffects.current
     val art = rememberArtworkBitmap(context, artworkPath, maxDim = 768)
     val heroArt = rememberArtworkBitmap(context, heroArtworkPath, maxDim = 1024)
     val displayArt = art ?: heroArt
-        var editOpen by remember { mutableStateOf(false) }
-    // Scroll fix: the right column scrolls again, so D-pad up/down and the right stick reach the full description.
+    val summary = rememberHqSummary(game)
+    var editOpen by remember { mutableStateOf(false) }
+    var tab by remember(game.id) { mutableIntStateOf(0) }
+    var tabDir by remember { mutableIntStateOf(1) }
+    var focusId by remember(game.id) { mutableStateOf("play") }
+    var settingsOpen by remember(game.id) { mutableStateOf(false) }
+    var entered by remember(game.id) { mutableStateOf(false) }
+    var closing by remember(game.id) { mutableStateOf(false) }
+    var pressed by remember { mutableStateOf(false) }
+    val bounds = remember { mutableStateMapOf<String, Rect>() }
+    val rootFocus = remember { FocusRequester() }
     val scrollState = rememberScrollState()
-    val scrollScope = androidx.compose.runtime.rememberCoroutineScope()
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    val scrollStep = with(androidx.compose.ui.platform.LocalDensity.current) { 120.dp.toPx() }
 
-    val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-
-    // RetroAchievements set for this game (B72): resolved live
-    // when the screen opens; the tab's in-memory caches make a
-    // re-open cheap. Not signed in → the sign-in hint, no set →
-    // an honest "no set", never a guessed game.
     var raResult by remember { mutableStateOf<RetroAchievements.ResolveResult?>(null) }
     LaunchedEffect(game.id) {
         raResult = RetroAchievements.ResolveResult.Loading
         raResult = RetroAchievements.resolveGame(context, game)
     }
+    LaunchedEffect(game.id) {
+        runCatching { rootFocus.requestFocus() }
+        entered = true
+    }
+    LaunchedEffect(closing) {
+        if (closing) {
+            delay(if (reduce) 100L else 280L)
+            onDismiss()
+        }
+    }
+    LaunchedEffect(tab) { scrollState.scrollTo(0) }
 
-    // Round 2: the detail takes over the whole screen — edge to
-    // edge, artwork + video + About + stats all in view at once,
-    // actions pinned at the bottom. The right column keeps a
-    // scroll only as overflow safety for short windows; at Odin
-    // landscape size everything fits without it.
+    fun requestClose() { if (!closing) closing = true }
+    fun switchTab(next: Int) {
+        val n = ((next % 3) + 3) % 3
+        if (n == tab) return
+        tabDir = if (n > tab || (tab == 2 && n == 0)) 1 else -1
+        tab = n
+        if (focusId in listOf("report", "settings-row", "video", "watch", "view-hq")) {
+            focusId = "play"
+        }
+    }
+    fun openUrl(url: String) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    }
+    val videoUrl = metadata?.videoUrl
+    fun activate(id: String = focusId) {
+        when (id) {
+            "play" -> { pressed = true; onPlay() }
+            "edit" -> editOpen = true
+            "manual" -> metadata?.manualUrl?.let { openUrl(it) }
+            "settings-top", "settings-row" -> { switchTab(1); settingsOpen = !settingsOpen }
+            "view-reports" -> switchTab(1)
+            "report" -> onReportCompat?.invoke()
+                ?: openUrl(HqCompat.COMPAT_PAGE + "?q=" + Uri.encode(game.title))
+            "view-hq" -> openUrl(
+                HqCompat.COMPAT_PAGE + "?q=" + Uri.encode(summary?.game ?: game.title)
+            )
+            "video", "watch" -> videoUrl?.let { openUrl(it) }
+            "fetch" -> onFetchMetadata()
+        }
+    }
+    val focusOrder = buildList {
+        if (summary != null) { add("settings-top"); add("view-reports") }
+        add("play"); add("edit")
+        if (metadata?.manualUrl != null) add("manual")
+        when (tab) {
+            0 -> if (metadata?.description == null && metadata?.hasAnything != true) add("fetch")
+            1 -> { add("report"); add("settings-row"); if (settingsOpen) add("view-hq") }
+            2 -> if (videoUrl != null) { add("video"); add("watch") }
+        }
+    }
+    fun move(delta: Int) {
+        val i = focusOrder.indexOf(focusId).let { if (it < 0) 0 else it }
+        focusId = focusOrder[((i + delta) % focusOrder.size + focusOrder.size) % focusOrder.size]
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = { requestClose() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+        )
     ) {
         val dialogView = androidx.compose.ui.platform.LocalView.current
-        var detailHasFocus by remember { mutableStateOf(false) }
-        val detailHasFocusState = androidx.compose.runtime.rememberUpdatedState(detailHasFocus)
-        val editOpenState = androidx.compose.runtime.rememberUpdatedState(editOpen)
         androidx.compose.runtime.SideEffect {
             val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
             if (window != null) {
@@ -168,377 +264,391 @@ fun GameDetailScreen(
                 )
                 window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF121116.toInt()))
                 window.setDimAmount(0f)
-                dialogView.alpha = 1f
             }
         }
-        LaunchedEffect(game.id) {
-            repeat(20) {
-                if (detailHasFocusState.value) return@LaunchedEffect
-                runCatching {
-                    if (dialogView.isInTouchMode) dialogView.requestFocusFromTouch()
-                    playFocus.requestFocus()
-                }
-                kotlinx.coroutines.delay(60)
-            }
-        }
-        LaunchedEffect(detailHasFocus, editOpen) {
-            if (!detailHasFocus && !editOpen) {
-                kotlinx.coroutines.delay(140)
-                if (!detailHasFocusState.value && !editOpenState.value) {
-                    runCatching {
-                        if (dialogView.isInTouchMode) dialogView.requestFocusFromTouch()
-                        playFocus.requestFocus()
-                    }
-                }
-            }
-        }
-        Box(
-            modifier = Modifier
+        BoxWithConstraints(
+            Modifier
                 .fillMaxSize()
-                .focusProperties {
-                    exit = { androidx.compose.ui.focus.FocusRequester.Cancel }
-                    enter = { playFocus }
-                }
-                .focusGroup()
-                .onFocusChanged { detailHasFocus = it.hasFocus }
+                .background(SallyBg)
+                .focusRequester(rootFocus)
+                .focusable()
                 .onPreviewKeyEvent { e ->
-                    val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
-                    val key = e.key
-                    if (down && !detailHasFocusState.value && (
-                        key == androidx.compose.ui.input.key.Key.DirectionDown ||
-                        key == androidx.compose.ui.input.key.Key.DirectionUp ||
-                        key == androidx.compose.ui.input.key.Key.DirectionLeft ||
-                        key == androidx.compose.ui.input.key.Key.DirectionRight
-                    )) {
-                        runCatching {
-                            if (dialogView.isInTouchMode) dialogView.requestFocusFromTouch()
-                            playFocus.requestFocus()
-                        }
-                        return@onPreviewKeyEvent true
+                    if (e.type != KeyEventType.KeyDown || closing || editOpen) {
+                        return@onPreviewKeyEvent false
                     }
-                    if (key == androidx.compose.ui.input.key.Key.DirectionDown || key == androidx.compose.ui.input.key.Key.DirectionUp) {
-                        val forward = key == androidx.compose.ui.input.key.Key.DirectionDown
-                        val canScroll = if (forward) scrollState.canScrollForward else scrollState.canScrollBackward
-                        // Let D-pad focus travel between controls first; only once focus has
-                        // nowhere left to go in that direction does up/down scroll the text.
-                        val moved = down && focusManager.moveFocus(
-                            if (forward) androidx.compose.ui.focus.FocusDirection.Down
-                            else androidx.compose.ui.focus.FocusDirection.Up
-                        )
-                        if (moved) true
-                        else if (canScroll) {
-                            if (down) scrollScope.launch {
-                                scrollState.animateScrollBy(if (forward) scrollStep else -scrollStep)
-                            }
-                            true
-                        } else false
-                    } else false
+                    when (e.key) {
+                        Key.DirectionDown -> { move(1); true }
+                        Key.DirectionUp -> { move(-1); true }
+                        Key.DirectionRight -> { move(1); true }
+                        Key.DirectionLeft -> { move(-1); true }
+                        // LT/RT (triggers), matching Options.
+                        Key.ButtonL2 -> { switchTab(tab - 1); true }
+                        Key.ButtonR2 -> { switchTab(tab + 1); true }
+                        Key.ButtonA, Key.Enter, Key.DirectionCenter -> { activate(); true }
+                        Key.ButtonB, Key.Escape, Key.Back -> { requestClose(); true }
+                        else -> false
+                    }
                 }
-                .background(androidx.compose.ui.graphics.Color(0xFF121116))
         ) {
-            Row(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-                // ---- Left: artwork + video ----
-                Column(
-                    modifier = Modifier.weight(0.40f).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+            val scale = canvasScale()
+            fun dp(px: Float) = (px * scale).dp
+            // Entry/exit: right side only; art panel stationary.
+            val enterA by animateFloatAsState(
+                targetValue = if (entered && !closing) 1f else 0f,
+                animationSpec = tween(if (reduce) 100 else 280, easing = SallyEase),
+                label = "detailsEnter",
+            )
+            Row(Modifier.fillMaxSize()) {
+                // ---- 680px art panel (Options layout, stationary) ----
+                Box(Modifier.width(dp(680f)).fillMaxHeight().background(SallyBg)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = dp(48f), end = dp(48f), top = dp(44f)),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(game.system.label.uppercase(), style = kitMono(13f, 500, SallyMuted, 0.12f))
+                        Text(emulatorLabel.uppercase(), style = kitMono(13f, 500, SallyMuted, 0.12f))
+                    }
+                    // Cover: Options pose; Xbox 360 slightly wider
+                    // (507x716) so the full title stays visible.
+                    val wide = game.system == GameSystem.XBOX360
+                    val cw = if (wide) 507f else 456f
+                    val ch = if (wide) 716f else 738f
+                    val cx = (680f - cw) / 2f
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(OverclockedColors.Card)
+                        Modifier.offset(dp(cx), dp(100f)).size(dp(cw), dp(ch))
+                            .shadow(dp(28f), RoundedCornerShape(dp(8f)),
+                                ambientColor = Color.Black.copy(alpha = 0.55f),
+                                spotColor = Color.Black.copy(alpha = 0.55f))
+                            .clip(RoundedCornerShape(dp(8f)))
+                            .background(Color(0xFF17151E))
+                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(dp(8f)))
                     ) {
                         if (displayArt != null) {
                             ArtworkImage(
                                 bitmap = displayArt,
-                                // B73: show the WHOLE artwork,
-                                // letterboxed — the default FILL
-                                // cropped the box top/bottom in this
-                                // tall left panel, the same crop
-                                // Cover Flow had.
-                                fit = com.overclocked.launcher.data.ArtworkFit(
-                                    com.overclocked.launcher.data.ArtworkFitMode.FIT
-                                ),
-                                modifier = Modifier.fillMaxSize()
+                                fit = artworkFit,
+                                modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            Box(
-                                Modifier.fillMaxSize().background(
-                                    androidx.compose.ui.graphics.Brush.linearGradient(
-                                        listOf(accent.copy(alpha = 0.30f), androidx.compose.ui.graphics.Color.Transparent)
-                                    )
-                                )
-                            )
+                            Column(
+                                Modifier.fillMaxSize().background(Color(0xFF1C1A23)).padding(dp(30f)),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(game.title, style = kitTitle(36f, 600, SallyMuted),
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
-                    // The scraped video, muted and looping.
-                    val videoUrl = metadata?.videoUrl
-                    when {
-                        videoUrl == null -> {
+                    if (displayArt != null) {
+                        Image(
+                            displayArt, null,
+                            Modifier.offset(dp(cx), dp(100f + ch + 10f)).size(dp(cw), dp(48f))
+                                .graphicsLayer {
+                                    alpha = 0.20f; scaleY = -1f
+                                    compositingStrategy = CompositingStrategy.Offscreen
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        Brush.verticalGradient(listOf(Color.Black, Color.Transparent)),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                },
+                            contentScale = ContentScale.Fit,
+                        )
+                    }
+                    Text(
+                        "Box art", style = kitSans(17f, 400, SallyCaption),
+                        modifier = Modifier.align(Alignment.TopCenter).offset(y = dp(884f)),
+                    )
+                    Row(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .padding(start = dp(48f), end = dp(48f), bottom = dp(40f))
+                            .drawBehind {
+                                drawLine(SallyLine, Offset.Zero, Offset(size.width, 0f))
+                            }
+                            .padding(top = dp(23f)),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("LAST PLAYED", style = kitMono(13f, 500, SallyMuted, 0.12f))
+                            Spacer(Modifier.height(dp(10f)))
                             Text(
-                                "No video yet. Add a ScreenScraper or EmuMovies login in Settings, Artwork and SteamGridDB, Metadata sources to fetch gameplay video.",
-                                style = sans(12.5f, 500, OverclockedColors.TextMuted, lineHeight = 1.5f)
+                                playtime?.lastPlayedEpochMs?.takeIf { it > 0L }
+                                    ?.let { sallyAgoLabel(it) } ?: "Never played",
+                                style = kitTitle(29f, 600, accent),
                             )
                         }
-                        videoUrl.contains("youtube.com") || videoUrl.contains("youtu.be") -> {
-                            PillButton("▶ Watch trailer on YouTube", onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(videoUrl))
-                                    )
-                                }
-                            })
-                        }
-                        else -> {
-                            Column {
-                                Kicker("GAMEPLAY VIDEO")
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(16f / 9f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(androidx.compose.ui.graphics.Color(0xFF1C1B21)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (displayArt != null) {
-                                        ArtworkImage(
-                                            bitmap = displayArt,
-                                            fit = com.overclocked.launcher.data.ArtworkFit(
-                                                com.overclocked.launcher.data.ArtworkFitMode.FILL
-                                            ),
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    } else {
-                                        Text("Artwork", style = sans(13f, 600, OverclockedColors.TextMuted))
-                                    }
-                                    GamePreviewVideo(
-                                        url = videoUrl,
-                                        gameId = game.id,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                            }
+                        Box(Modifier.width(1.dp).height(dp(52f)).background(SallyLine))
+                        Column(Modifier.weight(1f).padding(start = dp(30f))) {
+                            Text("PLAYTIME", style = kitMono(13f, 500, SallyMuted, 0.12f))
+                            Spacer(Modifier.height(dp(10f)))
+                            Text(
+                                formatPlaytime(playtime?.totalMinutes ?: 0),
+                                style = kitTitle(29f, 600, accent),
+                            )
                         }
                     }
                 }
-                Spacer(modifier = Modifier.width(24.dp))
-                // ---- Right: details, actions pinned at the bottom ----
+
+                // ---- 1240px right panel ----
                 Column(
-                    modifier = Modifier
-                        .weight(0.60f)
-                        .fillMaxHeight()
+                    Modifier.weight(1f).fillMaxHeight().background(SallyBg)
+                        .drawBehind {
+                            drawLine(SallyLine, Offset.Zero, Offset(0f, size.height), strokeWidth = 1.dp.toPx())
+                        }
+                        .graphicsLayer {
+                            alpha = enterA
+                            translationX = if (reduce) 0f else (1f - enterA) * 12f * scale
+                        }
                 ) {
-                    // Dec 12: no scrolling — the whole overview
-                    // (About, facts, stats) fits on one screen;
-                    // About and the facts grid are capped below.
-                                        Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(scrollState)
+                    // Header (stable across tabs)
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = dp(52f), end = dp(52f), top = dp(40f), bottom = dp(24f)),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Kicker("GAME DETAILS")
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            game.title,
-                            style = riftTitle(26f, 800, OverclockedColors.TextPrimary),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Switch2Tag(game, modifier = Modifier.padding(top = 6.dp))
-                        Text(
-                            if (game.id.startsWith("app:")) "Android app"
-                            else "${game.system.label} · via $emulatorLabel",
-                            style = sans(13f, 600, OverclockedColors.TextMuted)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        // Overclocked HQ compat: rating section,
-                        // click/A expands recommended settings.
-                        HqCompatDetailSection(game)
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // About — the whole overview paragraph,
-                        // capped so the stats stay in view.
-                        if (metadata?.description != null) {
+                        Column(Modifier.weight(1f).padding(end = dp(30f))) {
                             Text(
-                                metadata.description,
-                                style = sans(13.5f, 500, OverclockedColors.TextPrimary, lineHeight = 1.55f),
-                                                            )
-                        } else if (metadata?.hasAnything == true) {
-                            Text(
-                                "No description yet for this game.",
-                                style = sans(13.5f, 500, OverclockedColors.TextMuted)
+                                game.title,
+                                style = kitTitle(56f, 600, SallyText),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
                             )
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "No metadata yet.",
-                                    style = sans(13.5f, 500, OverclockedColors.TextMuted),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                PillButton("Fetch metadata", onClick = onFetchMetadata, small = true)
-                            }
+                            Spacer(Modifier.height(dp(10f)))
+                            Text(
+                                if (game.id.startsWith("app:")) "Android app"
+                                else "${game.system.label} · via $emulatorLabel",
+                                style = kitSans(21f, 400, SallyMuted),
+                            )
+                            Switch2Tag(game, modifier = Modifier.padding(top = dp(6f)))
                         }
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Facts + play stats, two to a row so the
-                        // whole block reads at a glance.
-                        val facts = buildList {
-                            metadata?.releaseDate?.let { add("Released" to it) }
-                                ?: metadata?.releaseYear?.let { add("Released" to "$it") }
-                            metadata?.developer?.let { add("Developer" to it) }
-                            metadata?.publisher?.let { add("Publisher" to it) }
-                            metadata?.displayGenres?.takeIf { it.isNotEmpty() }?.let {
-                                add("Genres" to it.joinToString(", "))
-                            }
-                            metadata?.players?.let { add("Players" to it) }
-                            metadata?.rating?.let { rating ->
-                                val source = metadata.ratingSource?.let { " · $it" } ?: ""
-                                add("Rating" to "%.1f / 10$source".format(rating))
-                            }
-                            if ((playtime?.totalMinutes ?: 0) > 0) {
-                                add("Played" to formatPlaytime(playtime!!.totalMinutes))
-                                add("Sessions" to "${playtime.sessions}")
-                            }
-                        }
-                        facts.chunked(2).take(4).forEach { pair ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                pair.forEach { (label, value) ->
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            label.uppercase(),
-                                            style = com.overclocked.launcher.controlcenter.mono(10f, 600, OverclockedColors.TextMuted, 0.12f),
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            value,
-                                            style = sans(13.5f, 700, OverclockedColors.TextPrimary),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                        Column(
+                            Modifier.drawBehind {
+                                drawLine(SallyLine, Offset.Zero, Offset(0f, size.height), strokeWidth = 1.dp.toPx())
+                            }.padding(start = dp(32f)),
+                            verticalArrangement = Arrangement.spacedBy(dp(12f)),
+                        ) {
+                            if (summary != null) {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(dp(12f))) {
+                                    Box(
+                                        Modifier.size(dp(10f))
+                                            .background(hqRatingColor(summary.rating), CircleShape)
+                                    )
+                                    Text(summary.rating.label, style = kitTitle(23f, 500, SallyText))
+                                    Text(
+                                        "${summary.reportCount} report" +
+                                            if (summary.reportCount != 1) "s" else "",
+                                        style = kitSans(18f, 400, SallyMuted),
+                                    )
+                                    if (summary.emulator.isNotBlank()) {
+                                        Text("·", style = kitSans(18f, 400, SallyMuted))
+                                        Text(summary.emulator, style = kitSans(18f, 400, SallyMuted))
+                                    }
+                                    if (summary.fps.isNotBlank()) {
+                                        Text("·", style = kitSans(18f, 400, SallyMuted))
+                                        Text("${summary.fps} fps", style = kitSans(18f, 500, accent))
                                     }
                                 }
-                                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-
-                        // HowLongToBeat.
-                        val hltb = buildList {
-                            metadata?.hltbMainHours?.let { add("Main ~${it.toInt()}h") }
-                            metadata?.hltbExtraHours?.let { add("+Extras ~${it.toInt()}h") }
-                            metadata?.hltbCompletionistHours?.let { add("100% ~${it.toInt()}h") }
-                        }
-                        if (hltb.isNotEmpty() || metadata?.hltbReviewScore != null) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Kicker("HOWLONGTOBEAT")
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                hltb.joinToString(" · ") +
-                                    (metadata?.hltbReviewScore?.let { " · Score $it/100" } ?: ""),
-                                style = sans(13f, 600, OverclockedColors.TextMuted)
-                            )
-                        }
-
-                        // RetroAchievements set.
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Kicker("RETROACHIEVEMENTS")
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            when (val result = raResult) {
-                                null, RetroAchievements.ResolveResult.Loading ->
-                                    "Checking RetroAchievements…"
-                                is RetroAchievements.ResolveResult.Ok ->
-                                    "${result.progress.title} · ${result.progress.unlockedCount}/${result.progress.achievements.size} unlocked · ${result.progress.earnedPoints}/${result.progress.totalPoints} pts"
-                                RetroAchievements.ResolveResult.NotSignedIn ->
-                                    "Sign in to RetroAchievements in Settings → Accounts to see this game's set."
-                                RetroAchievements.ResolveResult.NoSet ->
-                                    "No RetroAchievements set for this ROM."
-                                RetroAchievements.ResolveResult.NotSupportedSystem ->
-                                    "This system has no RetroAchievements sets."
-                                RetroAchievements.ResolveResult.NoFile ->
-                                    "No ROM file to match against RetroAchievements."
-                                RetroAchievements.ResolveResult.HashFailed ->
-                                    "Couldn't read the ROM to match it (e.g. CHD)."
-                                RetroAchievements.ResolveResult.NetworkError ->
-                                    "Couldn't reach retroachievements.org."
-                            },
-                            style = sans(13f, 600, OverclockedColors.TextMuted)
-                        )
-
-                        // Screenshots.
-                        val screenshots = metadata?.screenshots.orEmpty()
-                        if (screenshots.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Kicker("SCREENSHOTS")
-                            Spacer(modifier = Modifier.height(6.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(screenshots) { url ->
-                                    val shot = rememberRemoteBitmap(url)
-                                    if (shot != null) {
-                                        androidx.compose.foundation.Image(
-                                            bitmap = shot,
-                                            contentDescription = "Screenshot",
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                            modifier = Modifier
-                                                .width(128.dp)
-                                                .aspectRatio(16f / 9f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                        )
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(dp(24f))) {
+                                    Text("Source: Overclocked HQ",
+                                        style = kitMono(12f, 400, SallyMuted, 0.04f))
+                                    SallyLink("Settings", focusId == "settings-top", accent, scale,
+                                        onBounds = { bounds["settings-top"] = it }) {
+                                        focusId = "settings-top"; activate("settings-top")
+                                    }
+                                    SallyLink("View reports", focusId == "view-reports", accent, scale,
+                                        onBounds = { bounds["view-reports"] = it }) {
+                                        focusId = "view-reports"; activate("view-reports")
                                     }
                                 }
+                            } else {
+                                Text("No Overclocked HQ reports yet",
+                                    style = kitSans(18f, 400, SallyMuted))
+                                Text("Source: Overclocked HQ",
+                                    style = kitMono(12f, 400, SallyMuted, 0.04f))
                             }
                         }
-
-                        // Sources, so the user can see where the facts came from.
-                        if (metadata?.sources?.isNotEmpty() == true) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                "Sources: ${metadata.sources.joinToString(", ")}",
-                                style = sans(12f, 500, OverclockedColors.TextMuted)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
                     }
-
-                    // Actions stay pinned in view; B backs out (the
-                    // footer hints carry it — no top-right close).
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillButton(
-                            "Play", onClick = onPlay, primary = true,
-                            modifier = Modifier.focusRequester(playFocus)
-                        )
-                        PillButton("Edit metadata", onClick = { editOpen = true })
-                        if (metadata?.manualUrl != null) {
-                            PillButton("Open manual", onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(metadata.manualUrl))
+                    // Tabs
+                    Box(
+                        Modifier.fillMaxWidth().height(dp(64f)).padding(horizontal = dp(52f))
+                            .drawBehind {
+                                drawLine(SallyLine, Offset(0f, 0f), Offset(size.width, 0f))
+                                drawLine(SallyLine, Offset(0f, size.height), Offset(size.width, size.height))
+                            }
+                    ) {
+                        Row(
+                            Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(dp(38f)),
+                        ) {
+                            listOf("About", "Compatibility", "Media").forEachIndexed { i, label ->
+                                Text(
+                                    label,
+                                    style = kitTitle(21f, 500, if (i == tab) SallyText else SallyMuted),
+                                    modifier = Modifier
+                                        .clickable { switchTab(i) }
+                                        .onGloballyPositioned { bounds["tab-$i"] = it.boundsInParent() }
+                                        .padding(horizontal = dp(2f)),
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text("LT / RT   SWITCH SECTION",
+                                style = kitMono(12f, 500, SallyMuted, 0.08f))
+                        }
+                        val tabRect = bounds["tab-$tab"]
+                        if (tabRect != null) {
+                            var lineX by remember { mutableFloatStateOf(tabRect.left) }
+                            var lineW by remember { mutableFloatStateOf(tabRect.width) }
+                            LaunchedEffect(tabRect, reduce) {
+                                if (reduce) {
+                                    lineX = tabRect.left; lineW = tabRect.width
+                                } else {
+                                    val sx = lineX; val sw = lineW
+                                    val start = withFrameNanos { it }
+                                    while (true) {
+                                        val now = withFrameNanos { it }
+                                        val u = SallyEase.transform(
+                                            ((now - start) / 1_000_000f / 260f).coerceIn(0f, 1f)
+                                        )
+                                        lineX = sx + (tabRect.left - sx) * u
+                                        lineW = sw + (tabRect.width - sw) * u
+                                        if (u >= 1f) break
+                                    }
+                                }
+                            }
+                            Box(
+                                Modifier.offset { IntOffset(lineX.roundToInt(), 0) }
+                                    .align(Alignment.BottomStart)
+                                    .width(with(LocalDensity.current) { lineW.toDp() })
+                                    .height(dp(3f)).background(accent)
+                            )
+                        }
+                    }
+                    // Body
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth()
+                            .padding(start = dp(52f), end = dp(52f), top = dp(28f))
+                    ) {
+                        val focusRect = bounds[focusId]
+                        if (focusRect != null && focusRect.width > 1f && focusId != "play") {
+                            SallyFocusWash(focusRect, accent, reduce)
+                        }
+                        Column(Modifier.fillMaxSize()) {
+                            // Actions: Play only filled; Edit/manual underlined.
+                            Row(
+                                Modifier.fillMaxWidth().height(dp(76f)),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val pressScale by animateFloatAsState(
+                                    targetValue = if (pressed) 0.985f else 1f,
+                                    animationSpec = tween(if (reduce) 0 else 120, easing = SallyEase),
+                                    label = "playPress",
+                                )
+                                LaunchedEffect(pressed) {
+                                    if (pressed) { delay(140); pressed = false }
+                                }
+                                Row(
+                                    Modifier.width(dp(536f)).fillMaxHeight()
+                                        .onGloballyPositioned { bounds["play"] = it.boundsInParent() }
+                                        .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+                                        .clip(RoundedCornerShape(dp(6f)))
+                                        .background(accent)
+                                        .then(
+                                            if (focusId == "play") Modifier.border(
+                                                dp(2f), SallyText, RoundedCornerShape(dp(6f))
+                                            ) else Modifier
+                                        )
+                                        .clickable { focusId = "play"; activate("play") }
+                                        .padding(horizontal = dp(24f)),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("▶", style = kitSans(20f, 600, accent.readableOn()))
+                                    Spacer(Modifier.width(dp(16f)))
+                                    Text("Play", style = kitTitle(26f, 600, accent.readableOn()))
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        emulatorLabel.uppercase(),
+                                        style = kitMono(16f, 500, accent.readableOn().copy(alpha = 0.78f), 0.04f),
                                     )
                                 }
-                            })
+                                Spacer(Modifier.weight(1f))
+                                Row(horizontalArrangement = Arrangement.spacedBy(dp(36f)),
+                                    modifier = Modifier.padding(end = dp(18f))) {
+                                    SallyLink("Edit metadata", focusId == "edit", SallyText, scale,
+                                        big = true, onBounds = { bounds["edit"] = it }) {
+                                        focusId = "edit"; activate("edit")
+                                    }
+                                    if (metadata?.manualUrl != null) {
+                                        SallyLink("Open manual", focusId == "manual", SallyText, scale,
+                                            big = true, onBounds = { bounds["manual"] = it }) {
+                                            focusId = "manual"; activate("manual")
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(dp(34f)))
+                            AnimatedContent(
+                                targetState = tab,
+                                transitionSpec = {
+                                    if (reduce) {
+                                        fadeIn(tween(100)) togetherWith fadeOut(tween(100))
+                                    } else {
+                                        (fadeIn(tween(240, easing = SallyEase)) +
+                                            slideInHorizontally(tween(240, easing = SallyEase)) {
+                                                tabDir * (12f * scale).roundToInt()
+                                            }) togetherWith fadeOut(tween(240, easing = SallyEase))
+                                    }
+                                },
+                                label = "detailsTab",
+                                modifier = Modifier.weight(1f),
+                            ) { currentTab ->
+                                Column(Modifier.fillMaxSize().verticalScroll(scrollState)) {
+                                    when (currentTab) {
+                                        0 -> SallyAbout(
+                                            game, metadata, emulatorLabel, accent, scale,
+                                            focusId, bounds,
+                                            onFetch = { focusId = "fetch"; activate("fetch") },
+                                            raResult = raResult,
+                                        )
+                                        1 -> SallyCompatibility(
+                                            summary, accent, scale, focusId, bounds,
+                                            settingsOpen = settingsOpen,
+                                            onReport = { focusId = "report"; activate("report") },
+                                            onSettings = { focusId = "settings-row"; activate("settings-row") },
+                                            onViewHq = { focusId = "view-hq"; activate("view-hq") },
+                                        )
+                                        else -> SallyMedia(
+                                            game, metadata, emulatorLabel, displayArt,
+                                            accent, scale, focusId, bounds, reduce,
+                                            onVideo = { focusId = "video"; activate("video") },
+                                            onWatch = { focusId = "watch"; activate("watch") },
+                                        )
+                                    }
+                                    Spacer(Modifier.height(dp(28f)))
+                                }
+                            }
                         }
-                        PillButton("Close", onClick = onDismiss)
                     }
-                    ModalHints(
-                        listOf(
-                            ControllerHint("A", "Select", MenuSheetColors.Green),
-                            ControllerHint("B", "Back", OverclockedColors.Bad)
-                        ),
-                        Modifier.padding(top = 6.dp)
-                    )
+                    // Footer hints: A green / B red (Xbox), D-pad.
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .padding(start = dp(52f), end = dp(52f), top = dp(14f), bottom = dp(22f))
+                            .drawBehind { drawLine(SallyLine, Offset.Zero, Offset(size.width, 0f)) }
+                            .padding(top = dp(14f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(dp(28f)),
+                    ) {
+                        SallyHint("A", if (focusId == "play") "Play" else "Select", SallyDot, scale)
+                        SallyHint("B", "Close", OverclockedColors.Bad, scale)
+                        Text("D-PAD   NAVIGATE", style = kitMono(12f, 500, SallyMuted, 0.08f))
+                    }
                 }
             }
         }
     }
 
-    // Hand-edit dialog (Dec 6 design: "Edit game / Edit metadata").
-    // Saves straight back to the stored metadata, flagged
-    // user-edited, so a later scrape fills blanks around the edits
-    // instead of overwriting them.
     if (editOpen) {
         EditMetadataDialog(
             metadata = metadata,
@@ -548,6 +658,466 @@ fun GameDetailScreen(
             },
             onDismiss = { editOpen = false }
         )
+    }
+}
+
+@Composable
+private fun SallyLink(
+    label: String,
+    focused: Boolean,
+    color: Color,
+    scale: Float,
+    big: Boolean = false,
+    onBounds: (Rect) -> Unit = {},
+    onClick: () -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    val reduce = LocalReduceEffects.current
+    val textColor by animateColorAsState(
+        targetValue = if (focused) accent else color,
+        animationSpec = tween(if (reduce) 0 else 180, easing = SallyEase),
+        label = "linkColor",
+    )
+    Text(
+        label,
+        style = (if (big) kitTitle(21f, 500, textColor) else kitSans(16f, 500, textColor))
+            .copy(textDecoration = TextDecoration.Underline),
+        modifier = Modifier
+            .onGloballyPositioned { onBounds(it.boundsInParent()) }
+            .background(
+                if (focused) accent.copy(alpha = 0.20f) else Color.Transparent,
+                RoundedCornerShape((3f * scale).dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = (4f * scale).dp, vertical = (8f * scale).dp),
+    )
+}
+
+@Composable
+private fun SallyHint(key: String, label: String, color: Color, scale: Float) {
+    Row(verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy((10f * scale).dp)) {
+        Box(
+            Modifier.size((30f * scale).dp).border(1.dp, color, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(key, style = kitTitle(15f, 600, color))
+        }
+        Text(label, style = kitSans(16f, 500, SallyText))
+    }
+}
+
+/** Focus wash: 180ms SallyEase move/resize, 120ms opacity. */
+@Composable
+private fun SallyFocusWash(target: Rect, accent: Color, reduce: Boolean) {
+    var x by remember { mutableFloatStateOf(target.left) }
+    var y by remember { mutableFloatStateOf(target.top) }
+    var w by remember { mutableFloatStateOf(target.width) }
+    var h by remember { mutableFloatStateOf(target.height) }
+    LaunchedEffect(target, reduce) {
+        if (reduce) {
+            x = target.left; y = target.top; w = target.width; h = target.height
+            return@LaunchedEffect
+        }
+        val sx = x; val sy = y; val sw = w; val sh = h
+        val start = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val u = SallyEase.transform(((now - start) / 1_000_000f / 180f).coerceIn(0f, 1f))
+            x = sx + (target.left - sx) * u
+            y = sy + (target.top - sy) * u
+            w = sw + (target.width - sw) * u
+            h = sh + (target.height - sh) * u
+            if (u >= 1f) break
+        }
+    }
+    val density = LocalDensity.current
+    Box(
+        Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+            .size(with(density) { w.toDp() }, with(density) { h.toDp() })
+            .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.18f), accent.copy(alpha = 0.03f))))
+            .drawBehind { drawRect(accent, size = Size(3.dp.toPx(), size.height)) }
+    )
+}
+
+@Composable
+private fun SallyHeading(text: String, right: String? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = canvasPx(18f), vertical = canvasPx(8f)),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(text.uppercase(), style = kitMono(13f, 500, SallyMuted, 0.12f))
+        if (right != null) Text(right, style = kitMono(13f, 500, SallyMuted, 0.12f))
+    }
+}
+
+@Composable
+private fun SallyAbout(
+    game: GameEntry,
+    metadata: GameMetadata?,
+    emulatorLabel: String,
+    accent: Color,
+    scale: Float,
+    focusId: String,
+    bounds: MutableMap<String, Rect>,
+    onFetch: () -> Unit,
+    raResult: RetroAchievements.ResolveResult?,
+) {
+    fun dp(px: Float) = (px * scale).dp
+    SallyHeading("About this game")
+    when {
+        metadata?.description != null -> Text(
+            metadata.description,
+            style = kitSans(25f, 400, Color(0xFFD5D3DC)).copy(
+                lineHeight = androidx.compose.ui.unit.TextUnit(
+                    canvasSp(38f), androidx.compose.ui.unit.TextUnitType.Sp
+                )
+            ),
+            modifier = Modifier.padding(horizontal = dp(18f), vertical = dp(12f)),
+        )
+        metadata?.hasAnything == true -> Text(
+            "No description yet for this game.",
+            style = kitSans(21f, 400, SallyMuted),
+            modifier = Modifier.padding(horizontal = dp(18f), vertical = dp(12f)),
+        )
+        else -> Row(
+            Modifier.padding(horizontal = dp(18f), vertical = dp(12f)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("No metadata yet.", style = kitSans(21f, 400, SallyMuted),
+                modifier = Modifier.weight(1f))
+            SallyLink("Fetch metadata", focusId == "fetch", accent, scale,
+                onBounds = { bounds["fetch"] = it }, onClick = onFetch)
+        }
+    }
+    Spacer(Modifier.height(dp(24f)))
+    // Two-column hairline metadata grid, all fields visible.
+    val meta = listOf(
+        "Released" to (metadata?.releaseDate ?: metadata?.releaseYear?.toString() ?: "—"),
+        "Developer" to (metadata?.developer ?: "—"),
+        "Publisher" to (metadata?.publisher ?: "—"),
+        "Genres" to (metadata?.displayGenres?.takeIf { it.isNotEmpty() }
+            ?.joinToString(", ") ?: "—"),
+        "Platform" to game.system.label,
+        "Emulator" to emulatorLabel,
+    )
+    Column(Modifier.drawBehind { drawLine(SallyLine, Offset.Zero, Offset(size.width, 0f)) }) {
+        meta.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(dp(64f))) {
+                pair.forEach { (label, value) ->
+                    Row(
+                        Modifier.weight(1f).height(dp(104f))
+                            .drawBehind {
+                                drawLine(SallyLine, Offset(0f, size.height), Offset(size.width, size.height))
+                            }
+                            .padding(horizontal = dp(18f), vertical = dp(16f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(label.uppercase(),
+                            style = kitMono(13f, 500, SallyMuted, 0.10f),
+                            modifier = Modifier.width(dp(128f)))
+                        Text(value, style = kitTitle(24f, 500, accent),
+                            maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+    // Preserved extras below the spec grid (scrolls).
+    val extras = buildList {
+        metadata?.players?.let { add("Players" to it) }
+        metadata?.rating?.let {
+            add("Rating" to "%.1f / 10".format(it) +
+                (metadata.ratingSource?.let { s -> " · $s" } ?: ""))
+        }
+        val hltb = buildList {
+            metadata?.hltbMainHours?.let { add("Main ~${it.toInt()}h") }
+            metadata?.hltbExtraHours?.let { add("+Extras ~${it.toInt()}h") }
+            metadata?.hltbCompletionistHours?.let { add("100% ~${it.toInt()}h") }
+        }
+        if (hltb.isNotEmpty() || metadata?.hltbReviewScore != null) {
+            add("HowLongToBeat" to hltb.joinToString(" · ") +
+                (metadata?.hltbReviewScore?.let { " · Score $it/100" } ?: ""))
+        }
+    }
+    if (extras.isNotEmpty()) {
+        Spacer(Modifier.height(dp(24f)))
+        extras.forEach { (label, value) ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = dp(18f), vertical = dp(8f))) {
+                Text(label.uppercase(), style = kitMono(13f, 500, SallyMuted, 0.10f),
+                    modifier = Modifier.width(dp(220f)))
+                Text(value, style = kitSans(20f, 500, SallyText))
+            }
+        }
+    }
+    Spacer(Modifier.height(dp(20f)))
+    SallyHeading("RetroAchievements")
+    Text(
+        when (val result = raResult) {
+            null, RetroAchievements.ResolveResult.Loading -> "Checking RetroAchievements…"
+            is RetroAchievements.ResolveResult.Ok ->
+                "${result.progress.title} · ${result.progress.unlockedCount}/${result.progress.achievements.size} unlocked · ${result.progress.earnedPoints}/${result.progress.totalPoints} pts"
+            RetroAchievements.ResolveResult.NotSignedIn ->
+                "Sign in to RetroAchievements in Settings → Accounts to see this game's set."
+            RetroAchievements.ResolveResult.NoSet -> "No RetroAchievements set for this ROM."
+            RetroAchievements.ResolveResult.NotSupportedSystem ->
+                "This system has no RetroAchievements sets."
+            RetroAchievements.ResolveResult.NoFile -> "No ROM file to match against RetroAchievements."
+            RetroAchievements.ResolveResult.HashFailed -> "Couldn't read the ROM to match it (e.g. CHD)."
+            RetroAchievements.ResolveResult.NetworkError -> "Couldn't reach retroachievements.org."
+        },
+        style = kitSans(20f, 400, SallyMuted),
+        modifier = Modifier.padding(horizontal = dp(18f)),
+    )
+    if (metadata?.sources?.isNotEmpty() == true) {
+        Spacer(Modifier.height(dp(16f)))
+        Text("Sources: ${metadata.sources.joinToString(", ")}",
+            style = kitSans(17f, 400, SallyMuted),
+            modifier = Modifier.padding(horizontal = dp(18f)))
+    }
+}
+
+@Composable
+private fun SallyCompatRow(label: String, value: String, accent: Color, scale: Float, dot: Color? = null) {
+    fun dp(px: Float) = (px * scale).dp
+    Row(
+        Modifier.fillMaxWidth().height(dp(83f))
+            .drawBehind { drawLine(SallyLine, Offset(0f, size.height), Offset(size.width, size.height)) }
+            .padding(horizontal = dp(18f), vertical = dp(12f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, style = kitTitle(22f, 500, SallyText))
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(dp(12f))) {
+            if (dot != null) Box(Modifier.size(dp(10f)).background(dot, CircleShape))
+            Text(value, style = kitTitle(25f, 500, accent))
+        }
+    }
+}
+
+@Composable
+private fun SallyActionRow(
+    id: String,
+    title: String,
+    desc: String,
+    value: String?,
+    focused: Boolean,
+    accent: Color,
+    scale: Float,
+    bounds: MutableMap<String, Rect>,
+    onClick: () -> Unit,
+) {
+    fun dp(px: Float) = (px * scale).dp
+    val reduce = LocalReduceEffects.current
+    val titleColor by animateColorAsState(
+        targetValue = if (focused) accent else SallyText,
+        animationSpec = tween(if (reduce) 0 else 180, easing = SallyEase),
+        label = "rowTitle",
+    )
+    Row(
+        Modifier.fillMaxWidth().height(dp(104f))
+            .onGloballyPositioned { bounds[id] = it.boundsInParent() }
+            .clickable(onClick = onClick)
+            .padding(horizontal = dp(18f)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = kitTitle(23f, 500, titleColor))
+            Text(desc, style = kitSans(17f, 400, SallyMuted))
+        }
+        if (value != null) {
+            Text(value, style = kitSans(19f, 500, SallyMuted))
+            Spacer(Modifier.width(dp(18f)))
+        }
+        Text("›", style = kitSans(28f, 400, Color(0xFF696771)))
+    }
+}
+
+@Composable
+private fun SallyCompatibility(
+    summary: HqCompat.Summary?,
+    accent: Color,
+    scale: Float,
+    focusId: String,
+    bounds: MutableMap<String, Rect>,
+    settingsOpen: Boolean,
+    onReport: () -> Unit,
+    onSettings: () -> Unit,
+    onViewHq: () -> Unit,
+) {
+    fun dp(px: Float) = (px * scale).dp
+    SallyHeading("Compatibility", "Source: Overclocked HQ")
+    Column(Modifier.drawBehind { drawLine(SallyLine, Offset.Zero, Offset(size.width, 0f)) }) {
+        if (summary != null) {
+            SallyCompatRow("Compatibility", summary.rating.label, accent, scale,
+                dot = hqRatingColor(summary.rating))
+            SallyCompatRow("Community reports",
+                "${summary.reportCount} report" + if (summary.reportCount != 1) "s" else "",
+                accent, scale)
+            SallyCompatRow("Emulator", summary.emulator.ifBlank { "—" }, accent, scale)
+            SallyCompatRow("Reported frame rate",
+                if (summary.fps.isNotBlank()) "${summary.fps} fps" else "—", accent, scale)
+        } else {
+            SallyCompatRow("Compatibility", "No reports yet", accent, scale)
+            SallyCompatRow("Community reports", "0 reports", accent, scale)
+        }
+    }
+    Spacer(Modifier.height(dp(30f)))
+    SallyActionRow("report", "Report how it ran",
+        "Share your experience with Overclocked HQ", null,
+        focusId == "report", accent, scale, bounds, onReport)
+    SallyActionRow("settings-row", "Settings",
+        "See the recommended settings for this game", "Overclocked HQ",
+        focusId == "settings-row", accent, scale, bounds, onSettings)
+    if (settingsOpen) {
+        Spacer(Modifier.height(dp(12f)))
+        if (summary == null) {
+            Text("No recommended settings yet — be the first to report.",
+                style = kitSans(19f, 400, SallyMuted),
+                modifier = Modifier.padding(horizontal = dp(18f)))
+        } else {
+            if (summary.driver.isNotBlank()) {
+                SallyCompatRow("Driver", summary.driver, accent, scale)
+            }
+            summary.settings.entries.take(12).forEach { (k, v) ->
+                SallyCompatRow(k.replace('_', ' ').replaceFirstChar { it.uppercase() }, v, accent, scale)
+            }
+            if (summary.notes.isNotBlank()) {
+                Text(summary.notes, style = kitSans(19f, 400, SallyMuted),
+                    modifier = Modifier.padding(horizontal = dp(18f), vertical = dp(10f)))
+            }
+            if (summary.submittedBy.isNotBlank()) {
+                Text("Best report by ${summary.submittedBy}" +
+                    if (summary.verified) " · verified" else "",
+                    style = kitSans(17f, 400, SallyMuted),
+                    modifier = Modifier.padding(horizontal = dp(18f)))
+            }
+            Spacer(Modifier.height(dp(10f)))
+            SallyLink("View on Overclocked HQ", focusId == "view-hq", accent, scale,
+                onBounds = { bounds["view-hq"] = it }, onClick = onViewHq)
+        }
+    }
+}
+
+@Composable
+private fun SallyMedia(
+    game: GameEntry,
+    metadata: GameMetadata?,
+    emulatorLabel: String,
+    displayArt: ImageBitmap?,
+    accent: Color,
+    scale: Float,
+    focusId: String,
+    bounds: MutableMap<String, Rect>,
+    reduce: Boolean,
+    onVideo: () -> Unit,
+    onWatch: () -> Unit,
+) {
+    fun dp(px: Float) = (px * scale).dp
+    SallyHeading("Gameplay video")
+    val videoUrl = metadata?.videoUrl
+    if (videoUrl == null) {
+        Text(
+            "No video yet. Add a ScreenScraper or EmuMovies login in Settings, Artwork and SteamGridDB, Metadata sources to fetch gameplay video.",
+            style = kitSans(20f, 400, SallyMuted),
+            modifier = Modifier.padding(horizontal = dp(18f), vertical = dp(12f)),
+        )
+    } else {
+        val focused = focusId == "video"
+        val centerScale by animateFloatAsState(
+            targetValue = if (focused) 1.06f else 1f,
+            animationSpec = tween(if (reduce) 0 else 180, easing = SallyEase),
+            label = "videoCenter",
+        )
+        val centerBg by animateColorAsState(
+            targetValue = if (focused) accent.copy(alpha = 0.75f) else SallyBg.copy(alpha = 0.55f),
+            animationSpec = tween(if (reduce) 0 else 180, easing = SallyEase),
+            label = "videoCenterBg",
+        )
+        Box(
+            Modifier.width(dp(960f)).height(dp(510f)).align(Alignment.CenterHorizontally)
+                .onGloballyPositioned { bounds["video"] = it.boundsInParent() }
+                .clip(RoundedCornerShape(dp(8f)))
+                .background(Color(0xFF17151E))
+                .then(
+                    if (focused) Modifier.border(dp(2f), accent, RoundedCornerShape(dp(8f)))
+                    else Modifier
+                )
+                .clickable(onClick = onVideo)
+        ) {
+            if (displayArt != null) {
+                Image(displayArt, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            if (!videoUrl.contains("youtube.com") && !videoUrl.contains("youtu.be")) {
+                GamePreviewVideo(url = videoUrl, gameId = game.id, modifier = Modifier.fillMaxSize())
+            }
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.15f), Color.Transparent,
+                            Color.Black.copy(alpha = 0.85f))
+                    )
+                )
+            )
+            Text("GAMEPLAY VIDEO", style = kitMono(13f, 500, SallyText, 0.12f),
+                modifier = Modifier.align(Alignment.TopStart).padding(dp(28f)))
+            Box(
+                Modifier.align(Alignment.Center).size(dp(84f))
+                    .graphicsLayer { scaleX = centerScale; scaleY = centerScale }
+                    .background(centerBg, CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.8f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("▶", style = kitSans(28f, 600, Color.White))
+            }
+            Text(game.title, style = kitTitle(26f, 500, SallyText),
+                modifier = Modifier.align(Alignment.BottomStart).padding(dp(28f)))
+        }
+        Spacer(Modifier.height(dp(18f)))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = dp(18f)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("${game.system.label} · via $emulatorLabel",
+                style = kitSans(19f, 400, SallyMuted))
+            SallyLink("Watch gameplay video", focusId == "watch", accent, scale,
+                onBounds = { bounds["watch"] = it }, onClick = onWatch)
+        }
+    }
+    val screenshots = metadata?.screenshots.orEmpty()
+    if (screenshots.isNotEmpty()) {
+        Spacer(Modifier.height(dp(28f)))
+        SallyHeading("Screenshots")
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(dp(12f)),
+            modifier = Modifier.padding(horizontal = dp(18f)),
+        ) {
+            items(screenshots) { url ->
+                val shot = rememberRemoteBitmap(url)
+                if (shot != null) {
+                    Image(
+                        bitmap = shot, contentDescription = "Screenshot",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.width(dp(320f)).aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(dp(8f))),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun sallyAgoLabel(epochMs: Long): String {
+    val days = ((System.currentTimeMillis() - epochMs) / 86_400_000L).toInt()
+    return when {
+        days <= 0 -> "Today"
+        days == 1 -> "Yesterday"
+        days < 30 -> "$days days ago"
+        days < 365 -> "${days / 30} mo ago"
+        else -> "${days / 365} yr ago"
     }
 }
 
