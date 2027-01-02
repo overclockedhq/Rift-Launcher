@@ -158,6 +158,9 @@ class CompatRunReportHolder(
     var editing by mutableStateOf(false)
     var sending by mutableStateOf(false)
     var driver by mutableStateOf(prepared.driver)
+    /** Once Chris picks a driver, restore()/prepared refreshes
+     *  must never overwrite it (header pill went blank). */
+    var driverPicked by mutableStateOf(false)
     var notes by mutableStateOf("")
     var commentLines by mutableIntStateOf(1)
     var nowMs by mutableStateOf(SystemClock.elapsedRealtime())
@@ -200,7 +203,8 @@ class CompatRunReportHolder(
     fun restore(ask: CompatReports.Prompt.Ask, now: Long) {
         notes = ask.restoreNotes
         commentValue = TextFieldValue(ask.restoreNotes, TextRange(ask.restoreNotes.length))
-        driver = ask.restoreDriver ?: ask.prepared.driver
+        driverChoices = ask.prepared.driverChoices
+        if (!driverPicked) driver = ask.restoreDriver ?: ask.prepared.driver
         countdown.restore(ask.restoreRating, ask.restoreNotes, driver, now)
         ask.restoreRating?.let { rating ->
             lastRating = CompatReportCountdown.RATINGS.indexOf(rating).coerceAtLeast(0)
@@ -981,7 +985,8 @@ private fun ReportHeader(
     onDriver: () -> Unit,
     onDetails: () -> Unit,
 ) {
-    val driver = preview?.let { prepared.driver } ?: holder.driver
+    val driver = (preview?.let { prepared.driver } ?: holder.driver).trim()
+    val driverLabel = driver.ifBlank { "Select driver" }
     Row(
         Modifier.offset(y = px(26f)).padding(horizontal = px(40f)).fillMaxWidth().height(px(88f)),
         verticalAlignment = Alignment.CenterVertically,
@@ -1001,24 +1006,30 @@ private fun ReportHeader(
                 Text("Driver", style = monoStyle(sp(16f), ReportMuted))
                 // Item 5: dominant, obviously tappable driver
                 // field — pill, bigger type, dropdown chevron.
+                // Driver pill: always coral-outlined so it reads
+                // as tappable; label is width-bounded + weighted
+                // so a long Turnip name ellipsizes instead of
+                // clipping the whole pill blank.
                 Row(
                     Modifier
-                        .clip(RoundedCornerShape(px(8f)))
-                        .background(Color.White.copy(alpha = 0.06f))
-                        .border(px(1f), if (focus == "driver") accent else ReportTopLine, RoundedCornerShape(px(8f)))
-                        .then(focusWash(focus == "driver", accent))
+                        .widthIn(min = px(190f), max = px(460f))
+                        .clip(RoundedCornerShape(px(999f)))
+                        .background(accent.copy(alpha = if (focus == "driver") 0.22f else 0.12f))
+                        .border(px(if (focus == "driver") 2f else 1.5f), accent, RoundedCornerShape(px(999f)))
                         .clickable(onClick = onDriver)
-                        .padding(horizontal = px(14f), vertical = px(9f)),
+                        .padding(horizontal = px(16f), vertical = px(9f)),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(px(10f)),
                 ) {
+                    if (driver.isNotBlank()) Text("✓", style = bodyStyle(sp(17f), 700, accent))
                     Text(
-                        driver,
-                        style = monoStyle(sp(18f), ReportText),
+                        driverLabel,
+                        style = bodyStyle(sp(18f), 600, if (driver.isBlank()) accent else ReportText),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    Text("▾", style = bodyStyle(sp(18f), 600, accent))
+                    Text("▾", style = bodyStyle(sp(19f), 700, accent))
                 }
             }
         }
@@ -1424,26 +1435,38 @@ private fun ReportDrivers(
         driverScope.launch { driverScroll.animateScrollTo((i * rowPx).toInt()) }
     }
     Column(Modifier.fillMaxSize().padding(top = px(16f))) {
-        Text("Choose driver", style = titleStyle(sp(26f), 500, ReportText, sp(33f)))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Choose driver", style = titleStyle(sp(26f), 600, ReportText, sp(33f)))
+            Text(
+                holder.driver.trim().ifBlank { "None selected" },
+                style = bodyStyle(sp(16f), 600, accent),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = px(520f)).clip(RoundedCornerShape(px(999f))).background(accent.copy(alpha = 0.14f)).border(px(1.5f), accent, RoundedCornerShape(px(999f))).padding(horizontal = px(14f), vertical = px(7f)),
+            )
+        }
         Column(Modifier.weight(1f).verticalScroll(driverScroll)) {
         prepared.driverChoices.forEachIndexed { index, choice ->
             val current = choice == holder.driver
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(px(52f))
-                    .then(focusWash(holder.focus == "d$index", accent))
+                    .padding(vertical = px(3f))
+                    .height(px(54f))
+                    .clip(RoundedCornerShape(px(10f)))
+                    .background(if (current) accent.copy(alpha = 0.16f) else if (holder.focus == "d$index") Color.White.copy(alpha = 0.07f) else Color.Transparent)
+                    .border(px(if (current || holder.focus == "d$index") 1.5f else 1f), if (current || holder.focus == "d$index") accent else ReportLine, RoundedCornerShape(px(10f)))
                     .clickable {
                         holder.focus = "d$index"
                         selectDriverChoice(holder, choice, onPickDriverFolder)
                     }
-                    .drawBehind { drawLine(ReportLine, Offset(0f, size.height), Offset(size.width, size.height), px(1f).toPx()) }
-                    .padding(horizontal = px(14f)),
+                    .padding(horizontal = px(16f)),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(choice, style = bodyStyle(sp(21f), 400, if (current) accent else ReportText))
-                if (current) Text("✓", style = bodyStyle(sp(18f), 500, accent))
+                Text(choice, style = bodyStyle(sp(21f), if (current) 600 else 400, if (current) accent else ReportText), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (current) Text("✓ Selected", style = bodyStyle(sp(17f), 700, accent))
+                else Text("›", style = bodyStyle(sp(22f), 600, ReportMuted))
             }
         }
         }
@@ -1593,7 +1616,7 @@ private fun androidx.compose.foundation.layout.BoxScope.CommentBar(
                     // Hardware/IME key-event backspace (some IMEs
                     // send KEYCODE_DEL instead of deleteSurroundingText).
                     if (ev.type == KeyEventType.KeyDown &&
-                        (ev.key == Key.Backspace || ev.nativeKeyCode == android.view.KeyEvent.KEYCODE_DEL)
+                        (ev.key == Key.Backspace || ev.key.nativeKeyCode == android.view.KeyEvent.KEYCODE_DEL)
                     ) {
                         val v = holder.commentValue
                         val sel = v.selection
@@ -2079,10 +2102,9 @@ private fun selectDriverChoice(holder: CompatRunReportHolder, choice: String, on
         "Link a driver folder" -> onPickDriverFolder()
         "Other" -> holder.expand = null
         else -> {
-            if (choice != holder.driver) {
-                holder.driver = choice
-                holder.countdown.changeDriver(choice, SystemClock.elapsedRealtime())
-            }
+            holder.driverPicked = true
+            holder.driver = choice
+            holder.countdown.changeDriver(choice, SystemClock.elapsedRealtime())
             holder.expand = null
             holder.focus = "driver"
         }

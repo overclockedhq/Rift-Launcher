@@ -21,7 +21,7 @@ import org.json.JSONObject
  */
 object CompatReports {
     const val ENDPOINT = "https://overclockedhq.com/api/rift/compat-report"
-    const val MIN_SESSION_MINUTES = 10
+    const val MIN_SESSION_MINUTES = 5
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     data class Draft(

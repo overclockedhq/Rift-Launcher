@@ -3678,7 +3678,7 @@ private fun ConsoleGameGridTile(
     val context = LocalContext.current
     val art = rememberArtworkBitmap(context, artworkPath, maxDim = 384)
     val logo = rememberArtworkBitmap(context, logoPath, maxDim = 384)
-    // Rift Resume: cracked edge + chip on the running game.
+    // Rift Resume: cracked edge only on the running game (Jan 1: Resume button overlay removed, cracks signal resumable).
     val resumeUi = com.overclocked.launcher.ui.components.LocalResumeUi.current
     val resumeKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
     val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
@@ -3855,9 +3855,6 @@ private fun ConsoleGameGridTile(
                 seed = resumeKey,
                 targetKey = resumeKey,
             )
-            if (resumeFocused) {
-                com.overclocked.launcher.ui.components.ResumeChip(Modifier.fillMaxSize())
-            }
         }
     }
     }
@@ -4167,9 +4164,6 @@ private fun OpenConsoleGameTile(
                 seed = resumeKey,
                 targetKey = resumeKey,
             )
-            if (resumeFocused) {
-                com.overclocked.launcher.ui.components.ResumeChip(Modifier.fillMaxSize())
-            }
         }
     }
     }
