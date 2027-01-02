@@ -783,11 +783,17 @@ fun CoverFlowLibrary(
                     )
                 }
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    "${game.system.label.uppercase()}  ·  ${centered + 1} / ${games.size}",
-                    style = mono(13f, 500, OverclockedColors.TextMuted, spacingEm = 0.08f),
-                    maxLines = 1
-                )
+                // HQ compat bottom line kept under the title,
+                // beside the system/count line (no caption growth).
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    HqCompatBadge(game)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "${game.system.label.uppercase()}  ·  ${centered + 1} / ${games.size}",
+                        style = mono(13f, 500, OverclockedColors.TextMuted, spacingEm = 0.08f),
+                        maxLines = 1
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 Canvas(Modifier.fillMaxWidth(0.42f).height(4.dp)) {
                     val r = size.height / 2f
@@ -1067,6 +1073,13 @@ private fun CoverFlowBox(
                     val e = geo.turn(index - position())
                     if (e > 0.001f) drawRect(Color.Black.copy(alpha = SIDE_SHADE * e))
                 }
+                // HQ compat (Jan 1, Cover Flow only): dot + label
+                // ON the cover art, glass chip — same as console.
+                HqCompatBadge(
+                    game,
+                    onArt = true,
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                )
                 if (favorite) {
                     Box(
                         Modifier
@@ -1910,6 +1923,10 @@ private fun DetailScrollBody(
                 }
                 Spacer(Modifier.height(18.dp))
             }
+            // HQ compat (Jan 1): how it runs + expandable
+            // recommended settings, above About.
+            HqCompatDetailSection(game)
+            Spacer(Modifier.height(14.dp))
             Text("ABOUT", style = mono(10.5f, 600, OverclockedColors.TextMuted, spacingEm = 0.22f))
             Spacer(Modifier.height(7.dp))
             Text(

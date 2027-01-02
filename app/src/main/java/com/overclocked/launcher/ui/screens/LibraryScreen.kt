@@ -1080,11 +1080,14 @@ fun LibraryScreen(
                             if (art != null) androidx.compose.foundation.Image(art, game.title, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                         }
                         Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(18f)))
-                        Column {
+                        Column(Modifier.weight(1f)) {
                             Text(game.title, style = com.overclocked.launcher.ui.components.redesignTitle(46f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(game.system.label, style = com.overclocked.launcher.ui.components.redesignBody(26f, 500, LocalAccentColor.current), maxLines = 1)
                             Text("${played}m", style = com.overclocked.launcher.ui.components.redesignBody(22f, 500, Color(0xFF9A98A6)), maxLines = 1)
                         }
+                        // HQ compat (Jan 1): all-games List badge at
+                        // row end, same Variant B as console list.
+                        com.overclocked.launcher.ui.components.HqCompatBadge(game)
                     }
                 }
             }
@@ -3184,6 +3187,12 @@ internal fun ConsoleGamesBody(
                 state = gridState,
                 horizontalArrangement = Arrangement.spacedBy(if (variantA) 16.dp else 8.dp),
                 verticalArrangement = Arrangement.spacedBy(if (variantA) 14.dp else 8.dp),
+                // Jan 1 focus fix: outset ring (4dp + halo) was
+                // clipped by the grid viewport on top/bottom rows
+                // (Astral Chain top, BioShock bottom/badge).
+                contentPadding = PaddingValues(
+                    start = 6.dp, end = 6.dp, top = 8.dp, bottom = 10.dp
+                ),
                 modifier = Modifier.fillMaxWidth().weight(1f)
             ) {
                 items(displayGames.size, key = { displayGames[it].id }, contentType = { "game" }) { idx ->
@@ -4046,7 +4055,7 @@ private fun OpenConsoleGameTile(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(4.dp)
+            .padding(start = 4.dp, top = 4.dp, end = 4.dp, bottom = 7.dp)
     ) {
         Box(
             Modifier

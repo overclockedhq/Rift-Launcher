@@ -1201,6 +1201,9 @@ private fun ShelfDetails(
                     style = sans(u * 1.35f, 600, OverclockedColors.TextMuted),
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
+                // HQ compat (Jan 1): Y details show how it runs;
+                // click/A expands settings somebody chose.
+                HqCompatDetailSection(game, modifier = Modifier.padding(top = unit * 0.6f))
             }
             val genre = metadata?.displayGenres?.take(2)?.joinToString(", ")?.takeIf { it.isNotBlank() }
             val released = metadata?.releaseYear?.toString()
