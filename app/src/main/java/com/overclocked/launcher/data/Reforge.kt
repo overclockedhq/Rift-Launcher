@@ -2,7 +2,7 @@ package com.overclocked.launcher.data
 
 import android.content.Context
 import android.net.Uri
-import androidx.documentfile.provider.DocumentFile
+import android.provider.DocumentsContract
 import org.json.JSONObject
 import java.io.File
 import java.net.URL
@@ -122,28 +122,42 @@ object ReforgeScan {
         var scanned = 0
         var failed = 0
         var truncated = false
+        val cr = ctx.contentResolver
         for (raw in rootUris.distinct()) {
             if (raw.isBlank()) continue
-            val root = runCatching { DocumentFile.fromTreeUri(ctx, Uri.parse(raw)) }.getOrNull()
-            if (root == null || !root.exists() || !root.canRead()) {
-                failed++
-                continue
-            }
+            val treeUri = runCatching { Uri.parse(raw) }.getOrNull()
+            val rootDocId = treeUri?.let { runCatching { DocumentsContract.getTreeDocumentId(it) }.getOrNull() }
+            if (treeUri == null || rootDocId == null) { failed++; continue }
+            // Verify root readable via query
+            val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+            val readable = runCatching {
+                cr.query(rootUri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() } ?: false
+            }.getOrDefault(false)
+            if (!readable) { failed++; continue }
             scanned++
-            val stack = ArrayDeque<Pair<DocumentFile, Int>>()
-            stack.addLast(root to 0)
+            val stack = ArrayDeque<Pair<String, Int>>()
+            stack.addLast(rootDocId to 0)
             while (stack.isNotEmpty()) {
                 if (names.size >= MAX_FILES) { truncated = true; break }
-                val (node, depth) = stack.removeLast()
-                val children = runCatching { node.listFiles() }.getOrNull() ?: continue
-                for (child in children) {
-                    if (names.size >= MAX_FILES) { truncated = true; break }
-                    runCatching {
-                        if (child.isDirectory) {
-                            if (depth < MAX_DEPTH) stack.addLast(child to depth + 1)
-                        } else {
-                            child.name?.let { names.add(it) }
-                            if (names.size % 250 == 0) onProgress(names.size)
+                val (docId, depth) = stack.removeLast()
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+                runCatching {
+                    cr.query(childrenUri, arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    ), null, null, null)?.use { c ->
+                        while (c.moveToNext()) {
+                            if (names.size >= MAX_FILES) { truncated = true; break }
+                            val childId = c.getString(0) ?: continue
+                            val name = c.getString(1)
+                            val mime = c.getString(2)
+                            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                if (depth < MAX_DEPTH) stack.addLast(childId to depth + 1)
+                            } else if (name != null) {
+                                names.add(name)
+                                if (names.size % 250 == 0) onProgress(names.size)
+                            }
                         }
                     }
                 }
