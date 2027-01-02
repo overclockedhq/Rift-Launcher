@@ -199,6 +199,7 @@ internal fun GamesPlaylistsMagazine(
     var index by remember(preview?.playlistFlip) { mutableIntStateOf(if (preview?.playlistFlip == true) 1 else 0) }
     var shownIndex by remember { mutableIntStateOf(0) }
     var leavingIndex by remember { mutableIntStateOf(-1) }
+    var flipActive by remember { mutableStateOf(false) }
     var flipDir by remember { mutableIntStateOf(1) }
     var open by remember { mutableStateOf(preview?.playlistOpen == true) }
     var page by remember { mutableIntStateOf(0) }
@@ -233,10 +234,11 @@ internal fun GamesPlaylistsMagazine(
         if (preview?.playlistFlip == true && preview.motionMs != null) {
             val ms = preview.motionMs
             flipOut.snapTo(PlaylistFlipEase.transform((ms / 300f).coerceIn(0f, 1f)))
+            flipActive = true
             if (ms < 130f) {
                 leavingIndex = -1
                 flipIn.snapTo(0f)
-                detail.snapTo(0f)
+                detail.snapTo(1400f)
             } else {
                 leavingIndex = shownIndex
                 shownIndex = index
@@ -263,18 +265,20 @@ internal fun GamesPlaylistsMagazine(
             detail.snapTo(1400f)
             return@LaunchedEffect
         }
-        detail.snapTo(0f)
+        flipActive = true
         flipIn.snapTo(0f)
         flipOut.snapTo(0f)
         scope.launch { flipOut.animateTo(1f, tween(300, easing = PlaylistFlipEase)) }
         delay(130)
         leavingIndex = shownIndex
         shownIndex = index
+        detail.snapTo(0f)
         scope.launch { detail.animateTo(1400f, tween(1400, easing = LinearEasing)) }
         scope.launch { flipIn.animateTo(1f, tween(480, easing = GamesTabEase)) }
         delay(170)
         flipOut.snapTo(0f)
         leavingIndex = -1
+        flipActive = false
     }
     val openT = remember { Animatable(if (open) 1f else 0f) }
     val openClock = remember { Animatable(if (open) 560f else 0f) }
@@ -386,6 +390,7 @@ internal fun GamesPlaylistsMagazine(
                 flipOut = { flipOut.value },
                 flipIn = { flipIn.value },
                 leaving = issues.getOrNull(leavingIndex),
+                flipActive = flipActive,
                 flipDir = flipDir,
                 openT = { openT.value },
                 closing = !open,
@@ -447,6 +452,7 @@ private fun GamesPlaylistCoverStage(
     closing: Boolean,
     sideAlpha: () -> Float,
     leaving: GamesPlaylistIssue? = null,
+    flipActive: Boolean = false,
     zone: String,
     tocIndex: Int,
     accent: Color,
@@ -486,7 +492,7 @@ private fun GamesPlaylistCoverStage(
         GamesPlaylistLeft(
             issue = issue,
             accent = accent,
-            detailMs = detailMs,
+            detailMs = if (flipActive && leaving == null) ({ 1400f }) else detailMs,
             zone = zone,
             tocIndex = tocIndex,
             onOpen = onOpen,
@@ -557,7 +563,7 @@ private fun GamesPlaylistCoverStage(
                 gameArtwork = gameArtwork,
                 gameHeroArtwork = gameHeroArtwork,
                 userName = userName,
-                detailMs = detailMs,
+                detailMs = if (flipActive && leaving == null) ({ 1400f }) else detailMs,
                 modifier = Modifier
                     .fillMaxSize()
                     .focusRequester(coverFocus)
@@ -585,7 +591,7 @@ private fun GamesPlaylistCoverStage(
                     gameArtwork = gameArtwork,
                     gameHeroArtwork = gameHeroArtwork,
                     userName = userName,
-                    detailMs = detailMs,
+                    detailMs = { 1400f },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
