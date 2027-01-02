@@ -77,6 +77,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -179,7 +180,13 @@ fun GameDetailScreen(
     var tab by remember(game.id) { mutableIntStateOf(0) }
     var tabDir by remember { mutableIntStateOf(1) }
     var focusId by remember(game.id) { mutableStateOf("play") }
-    var settingsOpen by remember(game.id) { mutableStateOf(false) }
+    // HQ panel overlay: "settings" | "reports" | null. Top-right
+    // Settings / View reports open this panel (Chris Jan 1: the old
+    // wiring only toggled a below-the-fold expansion / switched to
+    // the already-open Compatibility tab, so it looked like a bounce).
+    var hqPanel by remember(game.id) { mutableStateOf<String?>(null) }
+    val panelScrollState = rememberScrollState()
+    val panelScope = androidx.compose.runtime.rememberCoroutineScope()
     var entered by remember(game.id) { mutableStateOf(false) }
     var closing by remember(game.id) { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
@@ -203,6 +210,7 @@ fun GameDetailScreen(
         }
     }
     LaunchedEffect(tab) { scrollState.scrollTo(0) }
+    LaunchedEffect(hqPanel) { if (hqPanel != null) panelScrollState.scrollTo(0) }
 
     fun requestClose() { if (!closing) closing = true }
     fun switchTab(next: Int) {
@@ -223,8 +231,8 @@ fun GameDetailScreen(
             "play" -> { pressed = true; onPlay() }
             "edit" -> editOpen = true
             "manual" -> metadata?.manualUrl?.let { openUrl(it) }
-            "settings-top", "settings-row" -> { switchTab(1); settingsOpen = !settingsOpen }
-            "view-reports" -> switchTab(1)
+            "settings-top", "settings-row" -> hqPanel = "settings"
+            "view-reports" -> hqPanel = "reports"
             "report" -> onReportCompat?.invoke()
                 ?: openUrl(HqCompat.COMPAT_PAGE + "?q=" + Uri.encode(game.title))
             "view-hq" -> openUrl(
@@ -240,7 +248,7 @@ fun GameDetailScreen(
         if (metadata?.manualUrl != null) add("manual")
         when (tab) {
             0 -> if (metadata?.description == null && metadata?.hasAnything != true) add("fetch")
-            1 -> { add("report"); add("settings-row"); if (settingsOpen) add("view-hq") }
+            1 -> { add("report"); add("settings-row") }
             2 -> if (videoUrl != null) { add("video"); add("watch") }
         }
     }
@@ -258,7 +266,14 @@ fun GameDetailScreen(
         )
     ) {
         val dialogView = androidx.compose.ui.platform.LocalView.current
-        androidx.compose.runtime.SideEffect {
+        // Status-bar bounce fix (Chris Jan 1 video): Dialog is its
+        // own window — MainActivity immersive does not apply to it.
+        // Hide system bars on THIS window once (DisposableEffect,
+        // not SideEffect: re-running setLayout/decorFits on every
+        // recomposition — e.g. LT/RT tab switch — relayouts insets
+        // and bounces the screen). Transient-by-swipe matches
+        // MainActivity.applyImmersive / Control Center handle.
+        androidx.compose.runtime.DisposableEffect(dialogView) {
             val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
             if (window != null) {
                 androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -268,7 +283,20 @@ fun GameDetailScreen(
                 )
                 window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF121116.toInt()))
                 window.setDimAmount(0f)
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+                val controller = androidx.core.view.WindowCompat
+                    .getInsetsController(window, window.decorView)
+                controller.systemBarsBehavior =
+                    androidx.core.view.WindowInsetsControllerCompat
+                        .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
             }
+            onDispose { }
         }
         BoxWithConstraints(
             Modifier
@@ -280,7 +308,23 @@ fun GameDetailScreen(
                     if (e.type != KeyEventType.KeyDown || closing || editOpen) {
                         return@onPreviewKeyEvent false
                     }
-                    when (e.key) {
+                    if (hqPanel != null) {
+                        when (e.key) {
+                            Key.ButtonB, Key.Escape, Key.Back -> { hqPanel = null; true }
+                            Key.ButtonA, Key.Enter, Key.DirectionCenter -> {
+                                activate("view-hq"); true
+                            }
+                            Key.DirectionDown -> {
+                                panelScope.launch { panelScrollState.animateScrollBy(320f) }
+                                true
+                            }
+                            Key.DirectionUp -> {
+                                panelScope.launch { panelScrollState.animateScrollBy(-320f) }
+                                true
+                            }
+                            else -> true // swallow: panel is modal over Details
+                        }
+                    } else when (e.key) {
                         Key.DirectionDown -> { move(1); true }
                         Key.DirectionUp -> { move(-1); true }
                         Key.DirectionRight -> { move(1); true }
@@ -618,10 +662,8 @@ fun GameDetailScreen(
                                         )
                                         1 -> SallyCompatibility(
                                             summary, accent, scale, focusId, bounds,
-                                            settingsOpen = settingsOpen,
                                             onReport = { focusId = "report"; activate("report") },
                                             onSettings = { focusId = "settings-row"; activate("settings-row") },
-                                            onViewHq = { focusId = "view-hq"; activate("view-hq") },
                                         )
                                         else -> SallyMedia(
                                             game, metadata, emulatorLabel, displayArt,
@@ -649,6 +691,20 @@ fun GameDetailScreen(
                         Text("D-PAD   NAVIGATE", style = kitMono(12f, 500, SallyMuted, 0.08f))
                     }
                 }
+            }
+            // HQ settings / reports panel: modal overlay over Details.
+            val panel = hqPanel
+            if (panel != null) {
+                SallyHqPanel(
+                    mode = panel,
+                    game = game,
+                    summary = summary,
+                    accent = accent,
+                    scale = scale,
+                    scrollState = panelScrollState,
+                    onOpenHq = { activate("view-hq") },
+                    onClose = { hqPanel = null },
+                )
             }
         }
     }
@@ -939,6 +995,160 @@ private fun SallyActionRow(
     }
 }
 
+/**
+ * Overclocked HQ settings / reports panel (Chris Jan 1 2027).
+ * Opened by the header Settings / View reports links and the
+ * Compatibility tab Settings row. Shows the live HQ summary
+ * (best verified report) in-app; A / the link opens the full
+ * compat page for this game in the browser, B returns to Details.
+ */
+@Composable
+private fun SallyHqPanel(
+    mode: String,
+    game: GameEntry,
+    summary: HqCompat.Summary?,
+    accent: Color,
+    scale: Float,
+    scrollState: androidx.compose.foundation.ScrollState,
+    onOpenHq: () -> Unit,
+    onClose: () -> Unit,
+) {
+    fun dp(px: Float) = (px * scale).dp
+    val settingsMode = mode == "settings"
+    Column(
+        Modifier.fillMaxSize().background(SallyBg)
+            // Modal: eat touches so taps can't reach Details underneath
+            // (child links still win — Main pass runs child-first).
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                }
+            }
+            .padding(horizontal = dp(52f), vertical = dp(40f))
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(game.title, style = kitTitle(40f, 600, SallyText))
+                Text(
+                    if (settingsMode) "Recommended settings · Overclocked HQ"
+                    else "Community reports · Overclocked HQ",
+                    style = kitSans(19f, 400, SallyMuted),
+                )
+            }
+            if (summary != null) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(dp(12f))) {
+                    Box(Modifier.size(dp(10f))
+                        .background(hqRatingColor(summary.rating), CircleShape))
+                    Text(summary.rating.label, style = kitTitle(23f, 500, SallyText))
+                    Text(
+                        "${summary.reportCount} report" +
+                            if (summary.reportCount != 1) "s" else "",
+                        style = kitSans(18f, 400, SallyMuted),
+                    )
+                    if (summary.fps.isNotBlank()) {
+                        Text("· ${summary.fps} fps",
+                            style = kitSans(18f, 500, accent))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(dp(24f)))
+        Column(Modifier.weight(1f).verticalScroll(scrollState)) {
+            if (summary == null) {
+                Text("No Overclocked HQ reports yet for this game.",
+                    style = kitSans(21f, 400, SallyMuted),
+                    modifier = Modifier.padding(horizontal = dp(18f), vertical = dp(12f)))
+                Text("Be the first: report how it ran from the Compatibility tab.",
+                    style = kitSans(19f, 400, SallyMuted),
+                    modifier = Modifier.padding(horizontal = dp(18f)))
+            } else if (settingsMode) {
+                SallyCompatRow("Emulator", summary.emulator.ifBlank { "—" }, accent, scale)
+                if (summary.driver.isNotBlank()) {
+                    SallyCompatRow("Driver", summary.driver, accent, scale)
+                }
+                if (summary.settings.isEmpty()) {
+                    Text("No settings recorded on the best report yet — " +
+                        "open the HQ page for every report's setup.",
+                        style = kitSans(19f, 400, SallyMuted),
+                        modifier = Modifier.padding(horizontal = dp(18f), vertical = dp(16f)))
+                } else {
+                    summary.settings.entries.forEach { (k, v) ->
+                        SallyCompatRow(
+                            k.replace('_', ' ').replaceFirstChar { it.uppercase() },
+                            v, accent, scale,
+                        )
+                    }
+                }
+                if (summary.notes.isNotBlank()) {
+                    Spacer(Modifier.height(dp(14f)))
+                    Text(summary.notes, style = kitSans(19f, 400, SallyMuted),
+                        modifier = Modifier.padding(horizontal = dp(18f)))
+                }
+                if (summary.submittedBy.isNotBlank()) {
+                    Spacer(Modifier.height(dp(10f)))
+                    Text("Best report by ${summary.submittedBy}" +
+                        if (summary.verified) " · verified" else "",
+                        style = kitSans(17f, 400, SallyMuted),
+                        modifier = Modifier.padding(horizontal = dp(18f)))
+                }
+            } else {
+                SallyCompatRow("Compatibility", summary.rating.label, accent, scale,
+                    dot = hqRatingColor(summary.rating))
+                SallyCompatRow("Community reports",
+                    "${summary.reportCount} report" +
+                        if (summary.reportCount != 1) "s" else "",
+                    accent, scale)
+                SallyCompatRow("Emulator", summary.emulator.ifBlank { "—" }, accent, scale)
+                SallyCompatRow("Reported frame rate",
+                    if (summary.fps.isNotBlank()) "${summary.fps} fps" else "—",
+                    accent, scale)
+                if (summary.driver.isNotBlank()) {
+                    SallyCompatRow("Driver", summary.driver, accent, scale)
+                }
+                if (summary.submittedBy.isNotBlank()) {
+                    SallyCompatRow("Best report by",
+                        summary.submittedBy +
+                            if (summary.verified) " · verified" else "",
+                        accent, scale)
+                }
+                if (summary.notes.isNotBlank()) {
+                    Spacer(Modifier.height(dp(14f)))
+                    Text(summary.notes, style = kitSans(19f, 400, SallyMuted),
+                        modifier = Modifier.padding(horizontal = dp(18f)))
+                }
+                Spacer(Modifier.height(dp(14f)))
+                Text("Every report, device and full setup lives on the HQ page.",
+                    style = kitSans(19f, 400, SallyMuted),
+                    modifier = Modifier.padding(horizontal = dp(18f)))
+            }
+            Spacer(Modifier.height(dp(20f)))
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = dp(14f))
+                .drawBehind { drawLine(SallyLine, Offset.Zero, Offset(size.width, 0f)) }
+                .padding(top = dp(14f)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(dp(28f)),
+        ) {
+            SallyHint("A", "View on Overclocked HQ", SallyDot, scale)
+            SallyHint("B", "Back", OverclockedColors.Bad, scale)
+            Text("D-PAD   SCROLL", style = kitMono(12f, 500, SallyMuted, 0.08f))
+            Spacer(Modifier.weight(1f))
+            SallyLink("View on Overclocked HQ", false, accent, scale, big = true) {
+                onOpenHq()
+            }
+            SallyLink("Close", false, accent, scale, big = true) { onClose() }
+        }
+    }
+}
+
 @Composable
 private fun SallyCompatibility(
     summary: HqCompat.Summary?,
@@ -946,10 +1156,8 @@ private fun SallyCompatibility(
     scale: Float,
     focusId: String,
     bounds: MutableMap<String, Rect>,
-    settingsOpen: Boolean,
     onReport: () -> Unit,
     onSettings: () -> Unit,
-    onViewHq: () -> Unit,
 ) {
     fun dp(px: Float) = (px * scale).dp
     SallyHeading("Compatibility", "Source: Overclocked HQ")
@@ -975,34 +1183,6 @@ private fun SallyCompatibility(
     SallyActionRow("settings-row", "Settings",
         "See the recommended settings for this game", "Overclocked HQ",
         focusId == "settings-row", accent, scale, bounds, onSettings)
-    if (settingsOpen) {
-        Spacer(Modifier.height(dp(12f)))
-        if (summary == null) {
-            Text("No recommended settings yet — be the first to report.",
-                style = kitSans(19f, 400, SallyMuted),
-                modifier = Modifier.padding(horizontal = dp(18f)))
-        } else {
-            if (summary.driver.isNotBlank()) {
-                SallyCompatRow("Driver", summary.driver, accent, scale)
-            }
-            summary.settings.entries.take(12).forEach { (k, v) ->
-                SallyCompatRow(k.replace('_', ' ').replaceFirstChar { it.uppercase() }, v, accent, scale)
-            }
-            if (summary.notes.isNotBlank()) {
-                Text(summary.notes, style = kitSans(19f, 400, SallyMuted),
-                    modifier = Modifier.padding(horizontal = dp(18f), vertical = dp(10f)))
-            }
-            if (summary.submittedBy.isNotBlank()) {
-                Text("Best report by ${summary.submittedBy}" +
-                    if (summary.verified) " · verified" else "",
-                    style = kitSans(17f, 400, SallyMuted),
-                    modifier = Modifier.padding(horizontal = dp(18f)))
-            }
-            Spacer(Modifier.height(dp(10f)))
-            SallyLink("View on Overclocked HQ", focusId == "view-hq", accent, scale,
-                onBounds = { bounds["view-hq"] = it }, onClick = onViewHq)
-        }
-    }
 }
 
 @Composable
@@ -1169,7 +1349,14 @@ private fun CyberGameDetailScreen(
         var detailHasFocus by remember { mutableStateOf(false) }
         val detailHasFocusState = androidx.compose.runtime.rememberUpdatedState(detailHasFocus)
         val editOpenState = androidx.compose.runtime.rememberUpdatedState(editOpen)
-        androidx.compose.runtime.SideEffect {
+        // Status-bar bounce fix (Chris Jan 1 video): Dialog is its
+        // own window — MainActivity immersive does not apply to it.
+        // Hide system bars on THIS window once (DisposableEffect,
+        // not SideEffect: re-running setLayout/decorFits on every
+        // recomposition — e.g. LT/RT tab switch — relayouts insets
+        // and bounces the screen). Transient-by-swipe matches
+        // MainActivity.applyImmersive / Control Center handle.
+        androidx.compose.runtime.DisposableEffect(dialogView) {
             val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
             if (window != null) {
                 androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -1180,7 +1367,20 @@ private fun CyberGameDetailScreen(
                 window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF121116.toInt()))
                 window.setDimAmount(0f)
                 dialogView.alpha = 1f
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+                val controller = androidx.core.view.WindowCompat
+                    .getInsetsController(window, window.decorView)
+                controller.systemBarsBehavior =
+                    androidx.core.view.WindowInsetsControllerCompat
+                        .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
             }
+            onDispose { }
         }
         LaunchedEffect(game.id) {
             repeat(20) {
