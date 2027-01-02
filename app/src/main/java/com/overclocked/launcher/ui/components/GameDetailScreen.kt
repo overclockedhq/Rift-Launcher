@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -38,6 +39,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -55,6 +57,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -70,8 +73,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -83,6 +91,7 @@ import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -125,6 +134,24 @@ private val SallyMuted = Color(0xFF8F8D99)
 private val SallyLine = Color.White.copy(alpha = 0.08f)
 private val SallyCaption = Color(0xFFC5C3CD)
 private val SallyDot = Color(0xFF75C99A)
+private val SallyChevIdle = Color(0xFF696771)
+
+/**
+ * Paparazzi / inspection freeze for Game Details. [timeMs] seeks
+ * the 280 ms enter. [tabAnimMs] seeks a tab change from [fromTab].
+ * [closeMs] seeks the 280 ms exit.
+ */
+data class GameDetailPreview(
+    val settled: Boolean = true,
+    val tab: Int = 0,
+    val focus: String = "play",
+    val timeMs: Float? = null,
+    val closeMs: Float? = null,
+    val fromTab: Int? = null,
+    val tabAnimMs: Float? = null,
+    val boxArt: ImageBitmap? = null,
+    val summary: HqCompat.Summary? = null,
+)
 
 /**
  * Sally Game Details (Jan 1 2027 spec + prototype), opened from
@@ -152,7 +179,8 @@ fun GameDetailScreen(
     onFetchMetadata: () -> Unit = {},
     onSaveMetadata: (GameMetadata) -> Unit = {},
     onReportCompat: (() -> Unit)? = null,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    preview: GameDetailPreview? = null,
 ) {
     if (com.overclocked.launcher.ui.theme.themeBaseId() == "cyber") {
         CyberGameDetailScreen(
@@ -172,14 +200,20 @@ fun GameDetailScreen(
     val accent = LocalAccentColor.current
     val context = LocalContext.current
     val reduce = LocalReduceEffects.current
-    val art = rememberArtworkBitmap(context, artworkPath, maxDim = 768)
+    val inspection = LocalInspectionMode.current
+    val previewing = preview != null || inspection
+    val loadedArt = rememberArtworkBitmap(context, artworkPath, maxDim = 768)
     val heroArt = rememberArtworkBitmap(context, heroArtworkPath, maxDim = 1024)
-    val displayArt = art ?: heroArt
-    val summary = rememberHqSummary(game)
+    // Cover uses box art only. Hero is a fallback for the Media thumbnail.
+    val art = preview?.boxArt ?: loadedArt
+    val displayArt = art
+    val mediaArt = art ?: heroArt
+    val liveSummary = rememberHqSummary(game)
+    val summary = preview?.summary ?: liveSummary
     var editOpen by remember { mutableStateOf(false) }
-    var tab by remember(game.id) { mutableIntStateOf(0) }
+    var tab by remember(game.id, preview?.tab) { mutableIntStateOf(preview?.tab ?: 0) }
     var tabDir by remember { mutableIntStateOf(1) }
-    var focusId by remember(game.id) { mutableStateOf("play") }
+    var focusId by remember(game.id, preview?.focus) { mutableStateOf(preview?.focus ?: "play") }
     // HQ panel overlay: "settings" | "reports" | null. Top-right
     // Settings / View reports open this panel (Chris Jan 1: the old
     // wiring only toggled a below-the-fold expansion / switched to
@@ -187,7 +221,9 @@ fun GameDetailScreen(
     var hqPanel by remember(game.id) { mutableStateOf<String?>(null) }
     val panelScrollState = rememberScrollState()
     val panelScope = androidx.compose.runtime.rememberCoroutineScope()
-    var entered by remember(game.id) { mutableStateOf(false) }
+    var entered by remember(game.id) {
+        mutableStateOf(preview != null && preview.timeMs == null && preview.closeMs == null)
+    }
     var closing by remember(game.id) { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
     val bounds = remember { mutableStateMapOf<String, Rect>() }
@@ -195,11 +231,16 @@ fun GameDetailScreen(
     val scrollState = rememberScrollState()
 
     var raResult by remember { mutableStateOf<RetroAchievements.ResolveResult?>(null) }
-    LaunchedEffect(game.id) {
+    LaunchedEffect(game.id, previewing) {
+        if (previewing) {
+            raResult = RetroAchievements.ResolveResult.NotSupportedSystem
+            return@LaunchedEffect
+        }
         raResult = RetroAchievements.ResolveResult.Loading
         raResult = RetroAchievements.resolveGame(context, game)
     }
-    LaunchedEffect(game.id) {
+    LaunchedEffect(game.id, previewing) {
+        if (previewing) return@LaunchedEffect
         runCatching { rootFocus.requestFocus() }
         entered = true
     }
@@ -218,8 +259,10 @@ fun GameDetailScreen(
         if (n == tab) return
         tabDir = if (n > tab || (tab == 2 && n == 0)) 1 else -1
         tab = n
-        if (focusId in listOf("report", "settings-row", "video", "watch", "view-hq")) {
-            focusId = "play"
+        focusId = when (n) {
+            1 -> "report"
+            2 -> if (metadata?.videoUrl != null) "video" else "play"
+            else -> "play"
         }
     }
     fun openUrl(url: String) {
@@ -257,14 +300,7 @@ fun GameDetailScreen(
         focusId = focusOrder[((i + delta) % focusOrder.size + focusOrder.size) % focusOrder.size]
     }
 
-    Dialog(
-        onDismissRequest = { requestClose() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false,
-        )
-    ) {
+    val detailsBody: @Composable () -> Unit = {
         val dialogView = androidx.compose.ui.platform.LocalView.current
         // Status-bar bounce fix (Chris Jan 1 video): Dialog is its
         // own window — MainActivity immersive does not apply to it.
@@ -273,7 +309,7 @@ fun GameDetailScreen(
         // recomposition — e.g. LT/RT tab switch — relayouts insets
         // and bounces the screen). Transient-by-swipe matches
         // MainActivity.applyImmersive / Control Center handle.
-        androidx.compose.runtime.DisposableEffect(dialogView) {
+        if (!previewing) androidx.compose.runtime.DisposableEffect(dialogView) {
             val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
             if (window != null) {
                 androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -341,11 +377,22 @@ fun GameDetailScreen(
             val scale = canvasScale()
             fun dp(px: Float) = (px * scale).dp
             // Entry/exit: right side only; art panel stationary.
-            val enterA by animateFloatAsState(
+            val enterAnim by animateFloatAsState(
                 targetValue = if (entered && !closing) 1f else 0f,
                 animationSpec = tween(if (reduce) 100 else 280, easing = SallyEase),
                 label = "detailsEnter",
             )
+            val enterA = when {
+                preview?.closeMs != null -> {
+                    val u = ((preview?.closeMs ?: 0f) / if (reduce) 100f else 280f).coerceIn(0f, 1f)
+                    1f - if (reduce) u else SallyEase.transform(u)
+                }
+                preview?.timeMs != null -> {
+                    val u = ((preview?.timeMs ?: 0f) / if (reduce) 100f else 280f).coerceIn(0f, 1f)
+                    if (reduce) u else SallyEase.transform(u)
+                }
+                else -> enterAnim
+            }
             Row(Modifier.fillMaxSize()) {
                 // ---- 680px art panel (Options layout, stationary) ----
                 Box(Modifier.width(dp(680f)).fillMaxHeight().background(SallyBg)) {
@@ -356,14 +403,36 @@ fun GameDetailScreen(
                         Text(game.system.label.uppercase(), style = kitMono(13f, 500, SallyMuted, 0.12f))
                         Text(emulatorLabel.uppercase(), style = kitMono(13f, 500, SallyMuted, 0.12f))
                     }
-                    // Cover: Options pose; Xbox 360 slightly wider
-                    // (507x716) so the full title stays visible.
+                    // Cover: uncropped box art at its natural aspect.
+                    // Xbox 360 mockup uses 508x716 at top 112 so the
+                    // full case, including the green banner, stays visible.
                     val wide = game.system == GameSystem.XBOX360
-                    val cw = if (wide) 507f else 456f
-                    val ch = if (wide) 716f else 738f
+                    val maxW = if (wide) 508f else 456f
+                    val maxH = if (wide) 716f else 738f
+                    val coverTop = if (wide) 112f else 100f
+                    val aspect = if (displayArt != null && displayArt.height > 0) {
+                        displayArt.width.toFloat() / displayArt.height.toFloat()
+                    } else maxW / maxH
+                    var cw = maxW
+                    var ch = cw / aspect
+                    if (ch > maxH) {
+                        ch = maxH
+                        cw = ch * aspect
+                    }
                     val cx = (680f - cw) / 2f
                     Box(
-                        Modifier.offset(dp(cx), dp(100f)).size(dp(cw), dp(ch))
+                        Modifier
+                            .align(Alignment.Center)
+                            .size(dp(650f), dp(700f))
+                            .graphicsLayer { alpha = if (displayArt == null) 0.15f else 1f }
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(Color(0x613E5BDC), Color(0x21463CAA), Color.Transparent),
+                                ),
+                            ),
+                    )
+                    Box(
+                        Modifier.offset(dp(cx), dp(coverTop)).size(dp(cw), dp(ch))
                             .shadow(dp(28f), RoundedCornerShape(dp(8f)),
                                 ambientColor = Color.Black.copy(alpha = 0.55f),
                                 spotColor = Color.Black.copy(alpha = 0.55f))
@@ -372,10 +441,16 @@ fun GameDetailScreen(
                             .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(dp(8f)))
                     ) {
                         if (displayArt != null) {
-                            ArtworkImage(
+                            Image(
                                 bitmap = displayArt,
-                                fit = artworkFit,
-                                modifier = Modifier.fillMaxSize(),
+                                contentDescription = game.title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                    if (artworkFit.zoom != 1f) {
+                                        scaleX = artworkFit.zoom
+                                        scaleY = artworkFit.zoom
+                                    }
+                                },
                             )
                         } else {
                             Column(
@@ -389,22 +464,32 @@ fun GameDetailScreen(
                         }
                     }
                     if (displayArt != null) {
-                        Image(
-                            displayArt, null,
-                            Modifier.offset(dp(cx), dp(100f + ch + 10f)).size(dp(cw), dp(48f))
-                                .graphicsLayer {
-                                    alpha = 0.20f; scaleY = -1f
-                                    compositingStrategy = CompositingStrategy.Offscreen
-                                }
-                                .drawWithContent {
-                                    drawContent()
-                                    drawRect(
-                                        Brush.verticalGradient(listOf(Color.Black, Color.Transparent)),
-                                        blendMode = BlendMode.DstIn,
-                                    )
-                                },
-                            contentScale = ContentScale.Fit,
-                        )
+                        Box(
+                            Modifier
+                                .offset(dp(cx), dp(coverTop + ch + 10f))
+                                .size(dp(cw), dp(48f))
+                                .clipToBounds(),
+                        ) {
+                            Image(
+                                displayArt, null,
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .requiredSize(dp(cw), dp(ch))
+                                    .graphicsLayer {
+                                        alpha = 0.20f
+                                        scaleY = -1f
+                                        compositingStrategy = CompositingStrategy.Offscreen
+                                    }
+                                    .drawWithContent {
+                                        drawContent()
+                                        drawRect(
+                                            Brush.verticalGradient(listOf(Color.Black, Color.Transparent)),
+                                            blendMode = BlendMode.DstIn,
+                                        )
+                                    },
+                                contentScale = ContentScale.Fit,
+                            )
+                        }
                     }
                     Text(
                         "Box art", style = kitSans(17f, 400, SallyCaption),
@@ -549,8 +634,15 @@ fun GameDetailScreen(
                         if (tabRect != null) {
                             var lineX by remember { mutableFloatStateOf(tabRect.left) }
                             var lineW by remember { mutableFloatStateOf(tabRect.width) }
-                            LaunchedEffect(tabRect, reduce) {
-                                if (reduce) {
+                            LaunchedEffect(tabRect, reduce, preview?.tabAnimMs, preview?.fromTab) {
+                                val seek = preview?.tabAnimMs
+                                val from = preview?.fromTab?.let { bounds["tab-$it"] }
+                                if (seek != null && from != null) {
+                                    val u = if (reduce) (seek / 100f).coerceIn(0f, 1f)
+                                    else SallyEase.transform((seek / 260f).coerceIn(0f, 1f))
+                                    lineX = from.left + (tabRect.left - from.left) * u
+                                    lineW = from.width + (tabRect.width - from.width) * u
+                                } else if (reduce || preview?.settled == true) {
                                     lineX = tabRect.left; lineW = tabRect.width
                                 } else {
                                     val sx = lineX; val sw = lineW
@@ -579,10 +671,8 @@ fun GameDetailScreen(
                         Modifier.weight(1f).fillMaxWidth()
                             .padding(start = dp(52f), end = dp(52f), top = dp(28f))
                     ) {
-                        val focusRect = bounds[focusId]
-                        if (focusRect != null && focusRect.width > 1f && focusId != "play") {
-                            SallyFocusWash(focusRect, accent, reduce)
-                        }
+                        // Focused Compatibility rows draw their own wash so the
+                        // highlight stays aligned with the row in Paparazzi and on device.
                         Column(Modifier.fillMaxSize()) {
                             // Actions: Play only filled; Edit/manual underlined.
                             Row(
@@ -595,24 +685,32 @@ fun GameDetailScreen(
                                     label = "playPress",
                                 )
                                 LaunchedEffect(pressed) {
-                                    if (pressed) { delay(140); pressed = false }
+                                    if (pressed) { delay(120); pressed = false }
                                 }
                                 Row(
                                     Modifier.width(dp(536f)).fillMaxHeight()
                                         .onGloballyPositioned { bounds["play"] = it.boundsInParent() }
                                         .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+                                        .drawBehind {
+                                            if (focusId == "play") {
+                                                val gap = 4f * scale * density
+                                                val stroke = 2f * scale * density
+                                                drawRoundRect(
+                                                    color = SallyText,
+                                                    topLeft = Offset(-gap - stroke / 2f, -gap - stroke / 2f),
+                                                    size = Size(size.width + 2f * gap + stroke, size.height + 2f * gap + stroke),
+                                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f * scale * density),
+                                                    style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
+                                                )
+                                            }
+                                        }
                                         .clip(RoundedCornerShape(dp(6f)))
                                         .background(accent)
-                                        .then(
-                                            if (focusId == "play") Modifier.border(
-                                                dp(2f), SallyText, RoundedCornerShape(dp(6f))
-                                            ) else Modifier
-                                        )
                                         .clickable { focusId = "play"; activate("play") }
                                         .padding(horizontal = dp(24f)),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("▶", style = kitSans(20f, 600, accent.readableOn()))
+                                    Icon(SallyDetailIcons.Play, null, tint = accent.readableOn(), modifier = Modifier.size(dp(23f)))
                                     Spacer(Modifier.width(dp(16f)))
                                     Text("Play", style = kitTitle(26f, 600, accent.readableOn()))
                                     Spacer(Modifier.weight(1f))
@@ -650,7 +748,16 @@ fun GameDetailScreen(
                                     }
                                 },
                                 label = "detailsTab",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(
+                                    preview?.tabAnimMs?.let { seek ->
+                                        val u = if (reduce) (seek / 100f).coerceIn(0f, 1f)
+                                        else SallyEase.transform((seek / 240f).coerceIn(0f, 1f))
+                                        Modifier.graphicsLayer {
+                                            alpha = u
+                                            translationX = if (reduce) 0f else (1f - u) * tabDir * 12f * scale
+                                        }
+                                    } ?: Modifier
+                                ),
                             ) { currentTab ->
                                 Column(Modifier.fillMaxSize().verticalScroll(scrollState)) {
                                     when (currentTab) {
@@ -666,7 +773,7 @@ fun GameDetailScreen(
                                             onSettings = { focusId = "settings-row"; activate("settings-row") },
                                         )
                                         else -> SallyMedia(
-                                            game, metadata, emulatorLabel, displayArt,
+                                            game, metadata, emulatorLabel, mediaArt,
                                             accent, scale, focusId, bounds, reduce,
                                             onVideo = { focusId = "video"; activate("video") },
                                             onWatch = { focusId = "watch"; activate("watch") },
@@ -687,8 +794,8 @@ fun GameDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(dp(28f)),
                     ) {
                         SallyHint("A", if (focusId == "play") "Play" else "Select", SallyDot, scale)
-                        SallyHint("B", "Close", OverclockedColors.Bad, scale)
-                        Text("D-PAD   NAVIGATE", style = kitMono(12f, 500, SallyMuted, 0.08f))
+                        SallyHint("B", "Close", accent, scale)
+                        Text("D-PAD   NAVIGATE", style = kitMono(13f, 500, SallyMuted, 0.07f))
                     }
                 }
             }
@@ -708,6 +815,16 @@ fun GameDetailScreen(
             }
         }
     }
+
+    if (previewing) detailsBody()
+    else Dialog(
+        onDismissRequest = { requestClose() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+        )
+    ) { detailsBody() }
 
     if (editOpen) {
         EditMetadataDialog(
@@ -756,14 +873,14 @@ private fun SallyLink(
 @Composable
 private fun SallyHint(key: String, label: String, color: Color, scale: Float) {
     Row(verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy((10f * scale).dp)) {
+        horizontalArrangement = Arrangement.spacedBy((11f * scale).dp)) {
         Box(
-            Modifier.size((30f * scale).dp).border(1.dp, color, CircleShape),
+            Modifier.size((31f * scale).dp).border((1.5f * scale).dp, color, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Text(key, style = kitTitle(15f, 600, color))
         }
-        Text(label, style = kitSans(16f, 500, SallyText))
+        Text(label.uppercase(), style = kitMono(13f, 500, SallyMuted, 0.07f))
     }
 }
 
@@ -792,9 +909,17 @@ private fun SallyFocusWash(target: Rect, accent: Color, reduce: Boolean) {
         }
     }
     val density = LocalDensity.current
+    var washShown by remember { mutableStateOf(reduce) }
+    LaunchedEffect(Unit) { washShown = true }
+    val washA by animateFloatAsState(
+        targetValue = if (washShown) 1f else 0f,
+        animationSpec = tween(if (reduce) 100 else 120),
+        label = "washOpacity",
+    )
     Box(
         Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }
             .size(with(density) { w.toDp() }, with(density) { h.toDp() })
+            .graphicsLayer { alpha = washA }
             .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.18f), accent.copy(alpha = 0.03f))))
             .drawBehind { drawRect(accent, size = Size(3.dp.toPx(), size.height)) }
     )
@@ -807,7 +932,7 @@ private fun SallyHeading(text: String, right: String? = null) {
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(text.uppercase(), style = kitMono(13f, 500, SallyMuted, 0.12f))
-        if (right != null) Text(right, style = kitMono(13f, 500, SallyMuted, 0.12f))
+        if (right != null) Text(right.uppercase(), style = kitMono(13f, 500, SallyMuted, 0.12f))
     }
 }
 
@@ -833,7 +958,7 @@ private fun SallyAbout(
                     canvasSp(38f), androidx.compose.ui.unit.TextUnitType.Sp
                 )
             ),
-            modifier = Modifier.padding(horizontal = dp(18f), vertical = dp(12f)),
+            modifier = Modifier.padding(start = dp(18f), end = dp(18f), bottom = dp(36f)),
         )
         metadata?.hasAnything == true -> Text(
             "No description yet for this game.",
@@ -853,11 +978,11 @@ private fun SallyAbout(
     Spacer(Modifier.height(dp(24f)))
     // Two-column hairline metadata grid, all fields visible.
     val meta = listOf(
-        "Released" to (metadata?.releaseDate ?: metadata?.releaseYear?.toString() ?: "—"),
-        "Developer" to (metadata?.developer ?: "—"),
-        "Publisher" to (metadata?.publisher ?: "—"),
+        "Released" to (metadata?.releaseDate ?: metadata?.releaseYear?.toString() ?: "-"),
+        "Developer" to (metadata?.developer ?: "-"),
+        "Publisher" to (metadata?.publisher ?: "-"),
         "Genres" to (metadata?.displayGenres?.takeIf { it.isNotEmpty() }
-            ?.joinToString(", ") ?: "—"),
+            ?.joinToString(", ") ?: "-"),
         "Platform" to game.system.label,
         "Emulator" to emulatorLabel,
     )
@@ -884,62 +1009,17 @@ private fun SallyAbout(
             }
         }
     }
-    // Preserved extras below the spec grid (scrolls).
-    val extras = buildList {
-        metadata?.players?.let { add("Players" to it) }
-        metadata?.rating?.let {
-            add("Rating" to "%.1f / 10".format(it) +
-                (metadata.ratingSource?.let { s -> " · $s" } ?: ""))
-        }
-        val hltb = buildList {
-            metadata?.hltbMainHours?.let { add("Main ~${it.toInt()}h") }
-            metadata?.hltbExtraHours?.let { add("+Extras ~${it.toInt()}h") }
-            metadata?.hltbCompletionistHours?.let { add("100% ~${it.toInt()}h") }
-        }
-        if (hltb.isNotEmpty() || metadata?.hltbReviewScore != null) {
-            add("HowLongToBeat" to hltb.joinToString(" · ") +
-                (metadata?.hltbReviewScore?.let { " · Score $it/100" } ?: ""))
-        }
-    }
-    if (extras.isNotEmpty()) {
-        Spacer(Modifier.height(dp(24f)))
-        extras.forEach { (label, value) ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = dp(18f), vertical = dp(8f))) {
-                Text(label.uppercase(), style = kitMono(13f, 500, SallyMuted, 0.10f),
-                    modifier = Modifier.width(dp(220f)))
-                Text(value, style = kitSans(20f, 500, SallyText))
-            }
-        }
-    }
-    Spacer(Modifier.height(dp(20f)))
-    SallyHeading("RetroAchievements")
-    Text(
-        when (val result = raResult) {
-            null, RetroAchievements.ResolveResult.Loading -> "Checking RetroAchievements…"
-            is RetroAchievements.ResolveResult.Ok ->
-                "${result.progress.title} · ${result.progress.unlockedCount}/${result.progress.achievements.size} unlocked · ${result.progress.earnedPoints}/${result.progress.totalPoints} pts"
-            RetroAchievements.ResolveResult.NotSignedIn ->
-                "Sign in to RetroAchievements in Settings → Accounts to see this game's set."
-            RetroAchievements.ResolveResult.NoSet -> "No RetroAchievements set for this ROM."
-            RetroAchievements.ResolveResult.NotSupportedSystem ->
-                "This system has no RetroAchievements sets."
-            RetroAchievements.ResolveResult.NoFile -> "No ROM file to match against RetroAchievements."
-            RetroAchievements.ResolveResult.HashFailed -> "Couldn't read the ROM to match it (e.g. CHD)."
-            RetroAchievements.ResolveResult.NetworkError -> "Couldn't reach retroachievements.org."
-        },
-        style = kitSans(20f, 400, SallyMuted),
-        modifier = Modifier.padding(horizontal = dp(18f)),
-    )
-    if (metadata?.sources?.isNotEmpty() == true) {
-        Spacer(Modifier.height(dp(16f)))
-        Text("Sources: ${metadata.sources.joinToString(", ")}",
-            style = kitSans(17f, 400, SallyMuted),
-            modifier = Modifier.padding(horizontal = dp(18f)))
-    }
 }
 
 @Composable
-private fun SallyCompatRow(label: String, value: String, accent: Color, scale: Float, dot: Color? = null) {
+private fun SallyCompatRow(
+    label: String,
+    value: String,
+    accent: Color,
+    scale: Float,
+    icon: ImageVector = SallyDetailIcons.Info,
+    dot: Color? = null,
+) {
     fun dp(px: Float) = (px * scale).dp
     Row(
         Modifier.fillMaxWidth().height(dp(83f))
@@ -948,7 +1028,13 @@ private fun SallyCompatRow(label: String, value: String, accent: Color, scale: F
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, style = kitTitle(22f, 500, SallyText))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(dp(18f)),
+        ) {
+            Icon(icon, null, tint = accent, modifier = Modifier.size(dp(25f)))
+            Text(label, style = kitTitle(22f, 500, SallyText))
+        }
         Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(dp(12f))) {
             if (dot != null) Box(Modifier.size(dp(10f)).background(dot, CircleShape))
@@ -967,6 +1053,7 @@ private fun SallyActionRow(
     accent: Color,
     scale: Float,
     bounds: MutableMap<String, Rect>,
+    icon: ImageVector,
     onClick: () -> Unit,
 ) {
     fun dp(px: Float) = (px * scale).dp
@@ -976,22 +1063,51 @@ private fun SallyActionRow(
         animationSpec = tween(if (reduce) 0 else 180, easing = SallyEase),
         label = "rowTitle",
     )
+    val chevX by animateFloatAsState(
+        targetValue = if (focused) 4f else 0f,
+        animationSpec = tween(if (reduce) 0 else 180, easing = SallyEase),
+        label = "rowChev",
+    )
+    val chevColor by animateColorAsState(
+        targetValue = if (focused) SallyText else SallyChevIdle,
+        animationSpec = tween(if (reduce) 0 else 180, easing = SallyEase),
+        label = "rowChevColor",
+    )
+    val washA by animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = tween(if (reduce) 100 else 180, easing = SallyEase),
+        label = "rowWash",
+    )
     Row(
         Modifier.fillMaxWidth().height(dp(104f))
             .onGloballyPositioned { bounds[id] = it.boundsInParent() }
+            .graphicsLayer { alpha = 1f }
+            .then(
+                if (washA > 0.01f) Modifier
+                    .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.18f * washA), accent.copy(alpha = 0.03f * washA))))
+                    .drawBehind { drawRect(accent.copy(alpha = washA), size = Size(3.dp.toPx(), size.height)) }
+                else Modifier
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = dp(18f)),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(dp(18f)),
     ) {
+        Icon(icon, null, tint = accent, modifier = Modifier.size(dp(25f)))
         Column(Modifier.weight(1f)) {
             Text(title, style = kitTitle(23f, 500, titleColor))
             Text(desc, style = kitSans(17f, 400, SallyMuted))
         }
         if (value != null) {
-            Text(value, style = kitSans(19f, 500, SallyMuted))
+            Text(value, style = kitSans(19f, 500, accent))
             Spacer(Modifier.width(dp(18f)))
         }
-        Text("›", style = kitSans(28f, 400, Color(0xFF696771)))
+        Icon(
+            SallyDetailIcons.Chev,
+            null,
+            tint = chevColor,
+            modifier = Modifier.size(dp(17f)).offset(x = dp(chevX)),
+        )
     }
 }
 
@@ -1069,13 +1185,13 @@ private fun SallyHqPanel(
                     style = kitSans(19f, 400, SallyMuted),
                     modifier = Modifier.padding(horizontal = dp(18f)))
             } else if (settingsMode) {
-                SallyCompatRow("Emulator", summary.emulator.ifBlank { "—" }, accent, scale)
+                SallyCompatRow("Emulator", summary.emulator.ifBlank { "-" }, accent, scale, SallyDetailIcons.Pad)
                 if (summary.driver.isNotBlank()) {
                     SallyCompatRow("Driver", summary.driver, accent, scale)
                 }
                 if (summary.settings.isEmpty()) {
-                    Text("No settings recorded on the best report yet — " +
-                        "open the HQ page for every report's setup.",
+                    Text("No settings recorded on the best report yet. " +
+                        "Open the HQ page for every report's setup.",
                         style = kitSans(19f, 400, SallyMuted),
                         modifier = Modifier.padding(horizontal = dp(18f), vertical = dp(16f)))
                 } else {
@@ -1105,9 +1221,9 @@ private fun SallyHqPanel(
                     "${summary.reportCount} report" +
                         if (summary.reportCount != 1) "s" else "",
                     accent, scale)
-                SallyCompatRow("Emulator", summary.emulator.ifBlank { "—" }, accent, scale)
+                SallyCompatRow("Emulator", summary.emulator.ifBlank { "-" }, accent, scale, SallyDetailIcons.Pad)
                 SallyCompatRow("Reported frame rate",
-                    if (summary.fps.isNotBlank()) "${summary.fps} fps" else "—",
+                    if (summary.fps.isNotBlank()) "${summary.fps} fps" else "-",
                     accent, scale)
                 if (summary.driver.isNotBlank()) {
                     SallyCompatRow("Driver", summary.driver, accent, scale)
@@ -1138,8 +1254,8 @@ private fun SallyHqPanel(
             horizontalArrangement = Arrangement.spacedBy(dp(28f)),
         ) {
             SallyHint("A", "View on Overclocked HQ", SallyDot, scale)
-            SallyHint("B", "Back", OverclockedColors.Bad, scale)
-            Text("D-PAD   SCROLL", style = kitMono(12f, 500, SallyMuted, 0.08f))
+            SallyHint("B", "Back", accent, scale)
+            Text("D-PAD   SCROLL", style = kitMono(13f, 500, SallyMuted, 0.07f))
             Spacer(Modifier.weight(1f))
             SallyLink("View on Overclocked HQ", false, accent, scale, big = true) {
                 onOpenHq()
@@ -1164,25 +1280,25 @@ private fun SallyCompatibility(
     Column(Modifier.drawBehind { drawLine(SallyLine, Offset.Zero, Offset(size.width, 0f)) }) {
         if (summary != null) {
             SallyCompatRow("Compatibility", summary.rating.label, accent, scale,
-                dot = hqRatingColor(summary.rating))
+                SallyDetailIcons.Details, dot = hqRatingColor(summary.rating))
             SallyCompatRow("Community reports",
                 "${summary.reportCount} report" + if (summary.reportCount != 1) "s" else "",
-                accent, scale)
-            SallyCompatRow("Emulator", summary.emulator.ifBlank { "—" }, accent, scale)
+                accent, scale, SallyDetailIcons.Info)
+            SallyCompatRow("Emulator", summary.emulator.ifBlank { "-" }, accent, scale, SallyDetailIcons.Pad)
             SallyCompatRow("Reported frame rate",
-                if (summary.fps.isNotBlank()) "${summary.fps} fps" else "—", accent, scale)
+                if (summary.fps.isNotBlank()) "${summary.fps} fps" else "-", accent, scale, SallyDetailIcons.Grid)
         } else {
-            SallyCompatRow("Compatibility", "No reports yet", accent, scale)
-            SallyCompatRow("Community reports", "0 reports", accent, scale)
+            SallyCompatRow("Compatibility", "No reports yet", accent, scale, SallyDetailIcons.Details)
+            SallyCompatRow("Community reports", "0 reports", accent, scale, SallyDetailIcons.Info)
         }
     }
     Spacer(Modifier.height(dp(30f)))
     SallyActionRow("report", "Report how it ran",
         "Share your experience with Overclocked HQ", null,
-        focusId == "report", accent, scale, bounds, onReport)
+        focusId == "report", accent, scale, bounds, SallyDetailIcons.Report, onReport)
     SallyActionRow("settings-row", "Settings",
         "See the recommended settings for this game", "Overclocked HQ",
-        focusId == "settings-row", accent, scale, bounds, onSettings)
+        focusId == "settings-row", accent, scale, bounds, SallyDetailIcons.Fit, onSettings)
 }
 
 @Composable
@@ -1881,4 +1997,31 @@ private fun EditMetadataDialog(
         shape = RoundedCornerShape(22.dp),
         tonalElevation = 0.dp
     )
+}
+
+private object SallyDetailIcons {
+    private fun stroke(name: String, vararg paths: String, fill: String? = null): ImageVector {
+        val b = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+        paths.forEach {
+            b.addPath(
+                pathData = addPathNodes(it),
+                fill = null,
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.65f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }
+        if (fill != null) b.addPath(pathData = addPathNodes(fill), fill = SolidColor(Color.White))
+        return b.build()
+    }
+
+    val Play = stroke("play", fill = "M7 4.5v15l13-7.5z")
+    val Details = stroke("details", "M12 11v6", "M12 7.5v.1", "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0")
+    val Report = stroke("report", "M5 21V4", "M5 5c5-4 9 4 14 0v10c-5 4-9-4-14 0")
+    val Pad = stroke("pad", "M7 7h10c3 0 4 3 5 8 .6 4-2 5-4 2l-2-3h-8l-2 3c-2 3-4.6 2-4-2 1-5 2-8 5-8Z", "M7 9v5", "M4.5 11.5h5", "M16 10h.1", "M18 13h.1")
+    val Info = stroke("info", "M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M12 11v6", "M12 7v.1")
+    val Grid = stroke("grid", "M4 3h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "M15 3h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "M4 14h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z", "M15 14h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z")
+    val Fit = stroke("fit", "M8 3H3v5", "M16 3h5v5", "M3 16v5h5", "M21 16v5h-5")
+    val Chev = stroke("chev", "M9 5l7 7-7 7")
 }
