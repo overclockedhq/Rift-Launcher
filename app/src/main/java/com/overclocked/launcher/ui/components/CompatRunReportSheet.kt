@@ -444,11 +444,16 @@ private fun CompatRunReportScaffold(
 
     val rootFocus = remember { FocusRequester() }
     val commentFocus = remember { FocusRequester() }
+    // Backspace fix: the editing CommentBar gets its OWN requester.
+    // Sharing one requester between the (hidden) sheet field and
+    // the bar let the IME bind the hidden String field, whose
+    // cursor sat at 0 — typing landed, backspace erased nothing.
+    val commentBarFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (preview == null) runCatching { rootFocus.requestFocus() } }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(holder.commentEditNonce) {
         if (preview == null && holder.commentEditNonce > 0) {
-            runCatching { commentFocus.requestFocus() }
+            runCatching { commentBarFocus.requestFocus() }
             keyboard?.show()
         }
     }
@@ -592,7 +597,7 @@ private fun CompatRunReportScaffold(
                     holder.editing = true
                     holder.focus = "comment"
                     holder.countdown.focusComment(now())
-                    runCatching { commentFocus.requestFocus() }
+                    runCatching { commentBarFocus.requestFocus() }
                 },
                 onChange = { value ->
                     if (preview != null || sending) return@ReportComment
@@ -654,12 +659,12 @@ private fun CompatRunReportScaffold(
         // Item 8: comment bar lives at stage level (outside the
         // hidden sheet), pinned above the keyboard.
             if (editing && result == null) {
-            CommentBar(holder, accent, px, sp, commentFocus,
+            CommentBar(holder, accent, px, sp, commentBarFocus,
                 onChange = { value ->
                     val textKey = holder.settingTextKey
                     if (textKey != null) {
                         val capped = value.text.take(200)
-                        holder.commentValue = value.copy(text = capped, selection = TextRange(minOf(value.selection.start, capped.length)))
+                        holder.commentValue = if (capped == value.text) value else value.copy(text = capped, selection = TextRange(value.selection.start.coerceIn(0, capped.length), value.selection.end.coerceIn(0, capped.length)))
                         if (capped.isBlank()) holder.settings = holder.settings - textKey
                         else {
                             holder.settings = holder.settings + (textKey to capped)
@@ -668,7 +673,7 @@ private fun CompatRunReportScaffold(
                         }
                     } else {
                         val capped = CompatReportNotes.capInput(value.text)
-                        holder.commentValue = value.copy(text = capped, selection = TextRange(minOf(value.selection.start, capped.length)))
+                        holder.commentValue = if (capped == value.text) value else value.copy(text = capped, selection = TextRange(value.selection.start.coerceIn(0, capped.length), value.selection.end.coerceIn(0, capped.length)))
                         holder.notes = capped
                         holder.countdown.setNotes(capped, now())
                         holder.commentLines = commentLineCount(capped, true, null)
@@ -1148,27 +1153,18 @@ private fun ReportComment(
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(px(18f)),
     ) {
-        BasicTextField(
-            value = notes,
-            onValueChange = onChange,
-            enabled = enabled,
+        // Display only. Editing happens in CommentBar (single
+        // TextFieldValue owner). A second BasicTextField here —
+        // String-valued, sharing the focus requester, hidden at
+        // alpha 0 while editing — stole the IME session and its
+        // cursor-at-0 made backspace erase nothing.
+        Text(
+            notes.ifEmpty { "Add a quick comment (optional)" },
+            style = bodyStyle(sp(21f), 400, if (notes.isEmpty()) ReportMuted else ReportText, sp(28f)),
             maxLines = 3,
-            textStyle = bodyStyle(sp(21f), 400, ReportText, sp(28f)),
-            cursorBrush = SolidColor(accent),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = {
-                keyboard?.hide(); onDone()
-            }),
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = px(7f))
-                .focusRequester(focusRequester)
-                .onFocusChanged { if (it.isFocused) onFocus() },
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(vertical = px(7f)),
             onTextLayout = { layout -> onLines(layout.lineCount) },
-            decorationBox = { inner ->
-                if (notes.isEmpty()) Text("Add a quick comment (optional)", style = bodyStyle(sp(19f), 400, ReportMuted, sp(28f)))
-                inner()
-            },
         )
         Text(
             "${notes.length}/1000",
@@ -1594,11 +1590,29 @@ private fun androidx.compose.foundation.layout.BoxScope.CommentBar(
                 .weight(1f)
                 .focusRequester(focusRequester)
                 .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.Backspace) {
+                    // Hardware/IME key-event backspace (some IMEs
+                    // send KEYCODE_DEL instead of deleteSurroundingText).
+                    if (ev.type == KeyEventType.KeyDown &&
+                        (ev.key == Key.Backspace || ev.nativeKeyCode == android.view.KeyEvent.KEYCODE_DEL)
+                    ) {
                         val v = holder.commentValue
                         val sel = v.selection
-                        if (sel.start == sel.end && sel.start > 0) {
-                            onChange(TextFieldValue(v.text.removeRange(sel.start - 1, sel.start), TextRange(sel.start - 1)))
+                        when {
+                            sel.start != sel.end -> {
+                                onChange(TextFieldValue(v.text.removeRange(sel.min, sel.max), TextRange(sel.min)))
+                                return@onPreviewKeyEvent true
+                            }
+                            sel.start > 0 -> {
+                                onChange(TextFieldValue(v.text.removeRange(sel.start - 1, sel.start), TextRange(sel.start - 1)))
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                    }
+                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.Delete) {
+                        val v = holder.commentValue
+                        val sel = v.selection
+                        if (sel.start == sel.end && sel.start < v.text.length) {
+                            onChange(TextFieldValue(v.text.removeRange(sel.start, sel.start + 1), TextRange(sel.start)))
                             return@onPreviewKeyEvent true
                         }
                     }
