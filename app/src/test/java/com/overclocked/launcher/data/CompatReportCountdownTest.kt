@@ -19,7 +19,7 @@ class CompatReportCountdownTest {
         assertEquals(8_000, clock.remainingMs)
         assertEquals(8, clock.displayedSeconds())
 
-        clock.noteFocusMoved()
+        clock.noteFocusMoved(3_500)
         clock.tick(3_500)
         assertEquals(7_500, clock.remainingMs)
 
