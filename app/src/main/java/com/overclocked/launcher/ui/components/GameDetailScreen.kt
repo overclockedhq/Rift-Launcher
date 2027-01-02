@@ -59,7 +59,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -1211,7 +1210,6 @@ private fun CyberGameDetailScreen(
                     exit = { androidx.compose.ui.focus.FocusRequester.Cancel }
                     enter = { playFocus }
                 }
-                .focusGroup()
                 .onFocusChanged { detailHasFocus = it.hasFocus }
                 .onPreviewKeyEvent { e ->
                     val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
