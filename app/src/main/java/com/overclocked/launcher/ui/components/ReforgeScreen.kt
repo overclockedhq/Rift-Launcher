@@ -252,7 +252,7 @@ fun ReforgeScreen(
             .background(RedesignBg)
             .padding(
                 start = canvasPx(64f), end = canvasPx(64f),
-                top = if (embedded) canvasPx(174f) else canvasPx(48f),
+                top = if (embedded) canvasPx(if (com.overclocked.launcher.ui.theme.isGlassTheme(com.overclocked.launcher.ui.theme.LocalRiftTheme.current)) 269f else 174f) else canvasPx(48f),
                 bottom = canvasPx(24f),
             )
     ) {

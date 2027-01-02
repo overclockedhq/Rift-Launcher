@@ -418,7 +418,7 @@ internal fun ConsoleArtColumn(
  * slab (Wii), arcade cabinet, and the plain slab for the rest.
  */
 @Composable
-private fun ConsoleLineArt(system: GameSystem, modifier: Modifier = Modifier) {
+internal fun ConsoleLineArt(system: GameSystem, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
