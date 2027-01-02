@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,18 +117,32 @@ internal fun GamesConsolePage(
             .take(3)
     }
     val enter = remember { Animatable(if (preview != null) 1f else 0f) }
+    var shownSystem by remember { mutableStateOf(model.system) }
+    var switchDir by remember { mutableIntStateOf(1) }
     LaunchedEffect(model.system, preview?.timeMs, reduce) {
-        if (preview?.timeMs != null) enter.snapTo(gamesTabEaseProgress(preview.timeMs, 260f, preview.settled))
+        if (model.system != shownSystem) {
+            val from = model.systems.indexOfFirst { it.system == shownSystem }
+            val to = model.systems.indexOfFirst { it.system == model.system }
+            switchDir = if (to >= from) 1 else -1
+            shownSystem = model.system
+        }
+        if (preview?.timeMs != null) enter.snapTo(gamesTabEaseProgress(preview.timeMs, 320f, preview.settled))
         else if (reduce || preview != null) enter.snapTo(1f)
         else {
             enter.snapTo(0f)
-            enter.animateTo(1f, tween(260, easing = GamesTabEase))
+            enter.animateTo(1f, tween(320, easing = GamesTabEase))
         }
     }
+    val switchScale = canvasScale()
+    val switchDensity = androidx.compose.ui.platform.LocalDensity.current.density
     Box(
         modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = enter.value }
+            .graphicsLayer {
+                val u = enter.value
+                alpha = u
+                translationX = (1f - u) * 24f * switchDir * switchScale * switchDensity
+            }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount != 0) return@onPreviewKeyEvent false
                 when (event.key) {
@@ -167,7 +182,15 @@ internal fun GamesConsolePage(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .width(canvasPx(570f))
-                .height(canvasPx(208f)),
+                .height(canvasPx(208f))
+                .graphicsLayer {
+                    val u = enter.value
+                    translationX = (1f - u) * 48f * switchDir * switchScale * switchDensity
+                    val s = 0.96f + 0.04f * u
+                    scaleX = s
+                    scaleY = s
+                    rotationZ = (1f - u) * 2f * switchDir
+                },
         )
         GamesConsoleSetupColumn(
             model = model,
@@ -373,7 +396,25 @@ private fun GamesConsoleSetupColumn(
         Spacer(Modifier.height(canvasPx(12f)))
         Text("RECOMMENDED DRIVERS", style = redesignMono(20f, 600, accent), modifier = Modifier.height(canvasPx(42f)))
         Box(Modifier.fillMaxWidth().height(canvasPx(1f)).background(GamesTabLine))
-        Text("Open Downloads for this console", style = redesignBody(27f, 500, GamesTabMuted), modifier = Modifier.padding(vertical = canvasPx(12f)))
+        val driverContext = androidx.compose.ui.platform.LocalContext.current
+        val driverCache by com.overclocked.launcher.data.DownloadsHub.drivers(driverContext).collectAsState(initial = null)
+        val drivers = com.overclocked.launcher.data.DownloadsHub.recommendedDrivers(model.system)
+        if (drivers.isEmpty()) {
+            Text("No recommended drivers for this console", style = redesignBody(27f, 500, GamesTabMuted), modifier = Modifier.padding(vertical = canvasPx(12f)))
+        } else {
+            drivers.forEach { rec ->
+                val driver = driverCache?.drivers?.let { com.overclocked.launcher.data.DownloadsHub.driverById(it, rec.driverId) }
+                val label = com.overclocked.launcher.data.DownloadsHub.recommendedDisplayName(rec, driver, null)
+                Row(
+                    Modifier.fillMaxWidth().height(canvasPx(48f)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(canvasPx(10f)),
+                ) {
+                    Text("✓", style = redesignBody(26f, 700, GamesTabOk))
+                    Text(label, style = redesignBody(26f, 500, GamesTabText))
+                }
+            }
+        }
     }
 }
 

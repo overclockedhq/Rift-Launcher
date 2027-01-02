@@ -85,8 +85,10 @@ import androidx.compose.ui.focus.focusRequester
 import com.overclocked.launcher.ui.components.dashedBorder
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -878,6 +880,8 @@ fun LibraryScreen(
     // Dec 12 takeover: while a Cover Flow game's detail is open the
     // header hides and Cover Flow gets the full height (see below).
     var coverDetailOpen by remember { mutableStateOf(false) }
+    var coverDetailMotion by remember { mutableFloatStateOf(0f) }
+    var coverDetailClosing by remember { mutableStateOf(false) }
     var reforgeDetailOpen by remember { mutableStateOf(false) }
     // Dec 19: the top bar's "Game Library" title hides while
     // the detail owns the screen (status pill and dock stay);
@@ -1018,11 +1022,21 @@ fun LibraryScreen(
                 .focusGroup()
         ) {
         val glassLibrary = isGlassTheme(LocalRiftTheme.current)
-        val gamesContentMotion = com.overclocked.launcher.ui.components.rememberGamesContentMotion(
-            key = "${gamesSection}-${gamesView}-${overlaySystem?.name}",
-            direction = 1,
-            reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current,
-        )
+        val paneKey = when {
+            subTab == LibrarySubTab.REFORGE -> "reforge-$reforgeView"
+            subTab == LibrarySubTab.MILESTONES -> "milestones"
+            subTab == LibrarySubTab.ACHIEVEMENTS -> "achievements"
+            playlistsView -> "playlists"
+            libraryViewMode == GamesViewMode.LIST -> "list"
+            libraryViewMode == GamesViewMode.COVER_FLOW -> "cover"
+            else -> "consoles"
+        }
+        val paneOrder = listOf("consoles", "list", "cover", "playlists", "reforge-Grid", "reforge-Cover Flow", "console", "milestones", "achievements")
+        var lastPaneOrder by remember { mutableIntStateOf(0) }
+        val paneIndex = paneOrder.indexOf(paneKey).coerceAtLeast(0)
+        val paneDirection = if (paneIndex >= lastPaneOrder) 1 else -1
+        SideEffect { lastPaneOrder = paneIndex }
+        val gamesContentMotion = Modifier
         val hazeOn = glassLibrary && !shelfOpen && fullDetailGame == null && (
             allGamesActive || listActive || playlistsActive || coverFlowActive || pickerActive || overlaySystem != null ||
                 subTab == LibrarySubTab.REFORGE || subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS
@@ -1036,6 +1050,22 @@ fun LibraryScreen(
                     .background(androidx.compose.ui.graphics.Brush.verticalGradient(haze))
             )
         }
+        com.overclocked.launcher.ui.components.GamesTabCrossfade(
+            key = paneKey,
+            direction = paneDirection,
+            reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current,
+        ) { shownPane ->
+        val coverFlowActive = shownPane == "cover" && games.isNotEmpty()
+        val listActive = shownPane == "list" && games.isNotEmpty()
+        val playlistsActive = shownPane == "playlists" && games.isNotEmpty()
+        val paneSubTab = when (shownPane) {
+            "reforge-Grid", "reforge-Cover Flow" -> LibrarySubTab.REFORGE
+            "milestones" -> LibrarySubTab.MILESTONES
+            "achievements" -> LibrarySubTab.ACHIEVEMENTS
+            else -> LibrarySubTab.GAMES
+        }
+        val paneReforgeView = if (shownPane == "reforge-Cover Flow") "Cover Flow" else "Grid"
+        val pickerActive = shownPane == "consoles" && games.isNotEmpty()
         if (coverFlowActive) {
             com.overclocked.launcher.ui.components.CoverFlowLibrary(
                 games = coverFlowGames,
@@ -1070,6 +1100,10 @@ fun LibraryScreen(
                 onScrapeArtwork = onScrapeGameArtwork,
                 onBrowseArtwork = onBrowseGameArtwork,
                 onDetailOpenChanged = { coverDetailOpen = it },
+                onDetailMotion = { progress, closing ->
+                    coverDetailMotion = progress
+                    coverDetailClosing = closing
+                },
                 // Bug 19: focus-independent Y for the Cover
                 // Flow detail (activity-level counter).
                 yPressRequests = yPressRequests,
@@ -1333,18 +1367,18 @@ fun LibraryScreen(
                     .padding(top = if (isGlassTheme(LocalRiftTheme.current)) com.overclocked.launcher.ui.components.canvasPx(269f) else 96.dp)
                     .then(if (isGlassTheme(LocalRiftTheme.current)) gamesContentMotion else Modifier)
             )
-        } else if (subTab == LibrarySubTab.REFORGE) {
+        } else if (paneSubTab == LibrarySubTab.REFORGE) {
             com.overclocked.launcher.ui.components.ReforgeScreen(
                 ctx = androidx.compose.ui.platform.LocalContext.current,
                 onBack = { subTab = LibrarySubTab.GAMES },
                 embedded = true,
-                view = reforgeView,
+                view = paneReforgeView,
                 onViewChange = { reforgeView = it },
                 scanRoots = listOfNotNull(parentRomFolder) + romFolders.values.flatten(),
                 onRegisterEntryClaim = { subViewEntryClaim = it },
                 onDetailOpenChanged = { reforgeDetailOpen = it },
             )
-        } else if (isGlassTheme(LocalRiftTheme.current) && (subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS)) {
+        } else if (isGlassTheme(LocalRiftTheme.current) && (paneSubTab == LibrarySubTab.MILESTONES || paneSubTab == LibrarySubTab.ACHIEVEMENTS)) {
             // These pages own a weighted card grid. Nesting that grid in a
             // LazyVerticalGrid item gives it unbounded height, so the cards
             // measure to zero while the stats above them still draw.
@@ -1356,7 +1390,7 @@ fun LibraryScreen(
                     .fillMaxSize()
                     .padding(top = com.overclocked.launcher.ui.components.canvasPx(269f)),
             ) {
-                if (subTab == LibrarySubTab.MILESTONES) {
+                if (paneSubTab == LibrarySubTab.MILESTONES) {
                     com.overclocked.launcher.ui.components.MilestonesTab(
                         playtime = playtime,
                         games = games,
@@ -1389,7 +1423,9 @@ fun LibraryScreen(
                 }
             }
             }
-        } else {
+        }
+        }
+        if (!glassLibrary) {
         LazyVerticalGrid(
             state = libraryGridState,
             columns = GridCells.Fixed(gridColumns.coerceIn(3, 8)),
@@ -1935,6 +1971,9 @@ fun LibraryScreen(
                 tightCounts = playlistsView && subTab == LibrarySubTab.GAMES,
                 headerHidden = (coverDetailOpen && glassLibrary) || reforgeDetailOpen,
                 sortLabel = libraryViewMode == GamesViewMode.COVER_FLOW && subTab == LibrarySubTab.GAMES && !playlistsView,
+                hintProgress = { coverDetailMotion },
+                hintClosing = coverDetailClosing,
+                detailHints = if (glassLibrary) listOf("A" to "Launch", "B" to "Back to Cover Flow", "Y" to "Options") else null,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }

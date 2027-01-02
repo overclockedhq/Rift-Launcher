@@ -1,5 +1,6 @@
 package com.overclocked.launcher.ui.components
 
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,10 +42,63 @@ internal fun rememberGamesContentMotion(key: Any, direction: Int, reduce: Boolea
     }
     val scale = canvasScale()
     val density = LocalDensity.current.density
-    val u = progress.value
     return Modifier.graphicsLayer {
+        val u = progress.value
         alpha = u
         translationX = (1f - u) * 24f * direction * scale * density
+    }
+}
+
+/**
+ * 260 ms crossfade plus a 24 px directional slide. The outgoing pane
+ * stays composed and slides out the opposite way. [direction] is +1
+ * when moving right and -1 when moving left.
+ */
+@Composable
+internal fun GamesTabCrossfade(
+    key: Any,
+    direction: Int,
+    reduce: Boolean,
+    previewMs: Float? = null,
+    outgoing: (@Composable () -> Unit)? = null,
+    content: @Composable (Any) -> Unit,
+) {
+    val scale = canvasScale()
+    val density = LocalDensity.current.density
+    val slide = (24f * scale * density).toInt().coerceAtLeast(1)
+    if (previewMs != null) {
+        val u = (previewMs / 260f).coerceIn(0f, 1f)
+        Box(Modifier.fillMaxSize()) {
+            if (outgoing != null) {
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        alpha = 1f - u
+                        translationX = -direction * slide * u
+                    },
+                ) { outgoing() }
+            }
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    alpha = u
+                    translationX = (1f - u) * direction * slide
+                },
+            ) { content(key) }
+        }
+        return
+    }
+    androidx.compose.animation.AnimatedContent(
+        targetState = key,
+        transitionSpec = {
+            val dir = direction
+            val enter = androidx.compose.animation.fadeIn(tween(if (reduce) 0 else 260, easing = GamesTabEase)) +
+                androidx.compose.animation.slideInHorizontally(tween(if (reduce) 0 else 260, easing = GamesTabEase)) { dir * slide }
+            val exit = androidx.compose.animation.fadeOut(tween(if (reduce) 0 else 260, easing = GamesTabEase)) +
+                androidx.compose.animation.slideOutHorizontally(tween(if (reduce) 0 else 260, easing = GamesTabEase)) { -dir * slide }
+            enter.togetherWith(exit)
+        },
+        label = "games-tab-crossfade",
+    ) { shown ->
+        content(shown)
     }
 }
 
@@ -268,13 +323,7 @@ internal fun GamesGlassConsolePage(
         Modifier
             .fillMaxSize()
             .padding(top = canvasPx(GamesContentTopPx), bottom = canvasPx(GamesFooterHeightPx))
-            .then(
-                rememberGamesContentMotion(
-                    key = "console-${system.name}",
-                    direction = 1,
-                    reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current,
-                ),
-            ),
+            ,
     ) {
         GamesConsolePage(
             model = GamesConsolePageModel(

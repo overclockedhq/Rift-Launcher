@@ -112,6 +112,26 @@ class GamesTabRenderTest {
         GamesTabPreview(settled = true, section = 1, view = 1, reforgeDetailId = "spiderman-remastered-android"),
     )
 
+    @Test fun tabHalf() = shoot(
+        "games-tab-tab-50",
+        GamesTabPreview(settled = false, timeMs = 130f, section = 1, view = 0, tabFrom = 0),
+    )
+
+    @Test fun consoleSwitchHalf() = shoot(
+        "games-tab-console-switch-50",
+        GamesTabPreview(settled = false, view = 0, overlayConsole = true, timeMs = 160f),
+    )
+
+    @Test fun reforgeFlyHalf() = shoot(
+        "games-tab-reforge-fly-50",
+        GamesTabPreview(settled = true, section = 1, view = 1, reforgeDetailId = "spiderman-remastered-android", motionMs = 240f),
+    )
+
+    @Test fun playlistFlipHalf() = shoot(
+        "games-tab-playlists-flip-50",
+        GamesTabPreview(settled = true, view = 3, playlistFlip = true, motionMs = 150f),
+    )
+
     @Test fun reforgeDownloading() = shoot(
         "games-tab-reforge-downloading",
         GamesTabPreview(settled = true, section = 1, view = 1, reforgeDetailId = "spiderman-remastered-android", reforgeDownloading = true),

@@ -30,6 +30,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -92,6 +94,9 @@ internal fun GamesSharedChrome(
     tightCounts: Boolean = false,
     headerHidden: Boolean = false,
     sortLabel: Boolean = false,
+    hintProgress: (() -> Float)? = null,
+    hintClosing: Boolean = false,
+    detailHints: List<Pair<String, String>>? = null,
     modifier: Modifier = Modifier,
 ) {
     val reduce = LocalReduceEffects.current
@@ -171,13 +176,31 @@ internal fun GamesSharedChrome(
                 },
         )
         if (section < 2) {
-            GamesHintFooter(
-                hints = hints,
-                modifier = Modifier
+            Box(
+                Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .height(canvasPx(GamesFooterHeightPx)),
-            )
+            ) {
+                GamesHintFooter(
+                    hints = hints,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = gamesHintAlpha(hintProgress?.invoke() ?: 0f, hintClosing, details = false)
+                        },
+                )
+                if (detailHints != null) {
+                    GamesHintFooter(
+                        hints = detailHints,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = gamesHintAlpha(hintProgress?.invoke() ?: 0f, hintClosing, details = true)
+                            },
+                    )
+                }
+            }
         }
     }
 }
@@ -285,10 +308,9 @@ internal fun GamesUnderlineTabs(
             width.animateTo(geom.width, tween(gamesTabMotionMs(reduce, 260), easing = GamesTabEase))
         }
     }
-    val drawLeft = if (placed) left.value else (target?.left ?: 0f)
-    val drawWidth = if (placed) width.value else (target?.width ?: 0f)
     val density = LocalDensity.current
     val scale = canvasScale()
+    val baseWidth = remember { mutableFloatStateOf(1f) }
     Box(modifier) {
         Row(
             Modifier.fillMaxHeight(),
@@ -306,20 +328,26 @@ internal fun GamesUnderlineTabs(
                     modifier = Modifier.onGloballyPositioned { coords ->
                         val next = GamesTabGeom(coords.positionInParent().x, coords.size.width.toFloat())
                         if (index < geoms.size && geoms[index] != next) geoms[index] = next
+                        if (next.width > baseWidth.floatValue) baseWidth.floatValue = next.width
                     },
                 )
             }
         }
-        if (drawWidth > 0f) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .offset { IntOffset(drawLeft.roundToInt(), 0) }
-                    .width(with(density) { drawWidth.toDp() })
-                    .height(canvasPx(3f))
-                    .background(accent),
-            )
-        }
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .width(with(density) { baseWidth.floatValue.toDp() })
+                .height(canvasPx(3f))
+                .graphicsLayer {
+                    val drawLeft = if (placed) left.value else (target?.left ?: 0f)
+                    val drawWidth = if (placed) width.value else (target?.width ?: 0f)
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                    translationX = drawLeft
+                    scaleX = if (baseWidth.floatValue > 0f) (drawWidth / baseWidth.floatValue).coerceAtLeast(0.001f) else 1f
+                    alpha = if (drawWidth > 0f) 1f else 0f
+                }
+                .background(accent),
+        )
     }
 }
 
@@ -413,11 +441,15 @@ private fun GamesHeaderFrame(
             return@LaunchedEffect
         }
         outgoing.snapTo(1f)
-        outgoing.animateTo(0f, tween(110, easing = GamesTabEase))
-        shownTitle = title; shownSubtitle = subtitle; shownCounts = counts
         incoming.snapTo(0f)
-        kotlinx.coroutines.delay(90)
-        incoming.animateTo(1f, tween(160, easing = GamesTabEase))
+        kotlinx.coroutines.coroutineScope {
+            launch { outgoing.animateTo(0f, tween(110, easing = GamesTabEase)) }
+            launch {
+                kotlinx.coroutines.delay(90)
+                shownTitle = title; shownSubtitle = subtitle; shownCounts = counts
+                incoming.animateTo(1f, tween(160, easing = GamesTabEase))
+            }
+        }
         outgoing.snapTo(1f)
     }
     val alpha = if (incoming.value < 1f || outgoing.value < 1f) {
@@ -474,6 +506,29 @@ private fun GamesHeaderFrame(
                     Text(count.label.uppercase(), style = redesignMono(20f, 600, GamesTabMuted), maxLines = 1, softWrap = false)
                 }
             }
+        }
+    }
+}
+
+internal fun gamesHintAlpha(progress: Float, closing: Boolean, details: Boolean): Float {
+    if (!closing && progress <= 0f) return if (details) 0f else 1f
+    if (!closing && progress >= 1f) return if (details) 1f else 0f
+    val elapsed = if (closing) (1f - progress) * 480f else progress * 620f
+    return if (!closing) {
+        if (!details) {
+            1f - GamesTabEase.transform((elapsed / 160f).coerceIn(0f, 1f))
+        } else if (elapsed < 160f) {
+            0f
+        } else {
+            GamesTabEase.transform(((elapsed - 160f) / 220f).coerceIn(0f, 1f))
+        }
+    } else {
+        if (details) {
+            1f - GamesTabEase.transform((elapsed / 140f).coerceIn(0f, 1f))
+        } else if (elapsed < 180f) {
+            0f
+        } else {
+            GamesTabEase.transform(((elapsed - 180f) / 220f).coerceIn(0f, 1f))
         }
     }
 }

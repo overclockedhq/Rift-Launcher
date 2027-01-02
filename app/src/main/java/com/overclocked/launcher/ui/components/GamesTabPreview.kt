@@ -72,12 +72,27 @@ internal fun GamesTabPreviewHost(
                         bottom = canvasPx(GamesFooterHeightPx),
                     ),
             ) {
-                GamesContentTransition(
+                GamesTabCrossfade(
                     key = contentKey,
-                    direction = 1,
+                    direction = if ((preview.tabFrom ?: 0) <= preview.section) 1 else -1,
                     reduce = false,
                     previewMs = preview.timeMs,
-                ) {
+                    outgoing = if (preview.timeMs != null) {
+                        {
+                            GamesConsolesOverview(
+                                rows = rows,
+                                playtime = playtime,
+                                gameArtwork = gameArtwork,
+                                gameHeroArtwork = gameArtwork,
+                                focusRequesters = requesters,
+                                initialSystem = rows.first().system,
+                                preview = preview.copy(settled = true, section = 0, timeMs = null),
+                                onOpen = {},
+                                onOpenOptions = {},
+                            )
+                        }
+                    } else null,
+                ) { _ ->
                     when {
                         preview.overlayConsole -> {
                             val row = rows.first()
@@ -98,7 +113,7 @@ internal fun GamesTabPreviewHost(
                                 sortMode = com.overclocked.launcher.ui.screens.LibrarySortMode.RECENT,
                                 artMode = com.overclocked.launcher.ui.screens.LibraryArtMode.AUTO,
                                 viewMode = "Grid",
-                                preview = preview,
+                                preview = if (preview.timeMs != null && preview.overlayConsole) preview else preview.copy(settled = true, timeMs = null),
                                 onSort = {},
                                 onArt = {},
                                 onView = {},
@@ -300,6 +315,7 @@ private fun GamesReforgePreview(preview: GamesTabPreview) {
             settled = true,
             previewDetailId = preview.reforgeDetailId,
             previewDownloading = preview.reforgeDownloading,
+            previewDetailFlight = preview.motionMs?.let { (it / 480f).coerceIn(0f, 1f) },
         ),
         onFilter = {},
         onPlatform = {},

@@ -133,6 +133,15 @@ internal fun reforgeClean(text: String): String = gamesPlainText(text)
     .replace(Regex("\\bdump\\b", RegexOption.IGNORE_CASE), "game file")
     .replace(Regex("\\bdumped\\b", RegexOption.IGNORE_CASE), "extracted")
 
+internal fun reforgeDate(raw: String): String {
+    if (raw.isBlank()) return "—"
+    return runCatching {
+        val date = java.time.LocalDate.parse(raw)
+        val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        "${months[date.monthValue - 1]} ${date.dayOfMonth}, ${date.year}"
+    }.getOrDefault(raw)
+}
+
 internal fun reforgeSizeLabel(bytes: Long): String = when {
     bytes <= 0L -> "Not listed"
     bytes >= 1_073_741_824L -> String.format("%.1f GB", bytes / 1_073_741_824.0)
@@ -153,8 +162,9 @@ internal data class ReforgeShelfModel(
     val view: String,
     val settled: Boolean,
     val previewDetailId: String? = null,
-    val     previewDownloading: Boolean = false,
+    val previewDownloading: Boolean = false,
     val settledDetail: Boolean = false,
+    val previewDetailFlight: Float? = null,
 )
 
 @Composable
@@ -175,6 +185,8 @@ internal fun GamesReforgeView(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf(model.entries.firstOrNull { it.id == model.previewDetailId }) }
+    var closingDetail by remember { mutableStateOf(false) }
+    val detailFlight = remember { Animatable(if (model.previewDetailId != null && model.settled) 1f else 0f) }
     var focusId by remember { mutableStateOf(model.entries.firstOrNull()?.id) }
     val downloads = remember { mutableStateMapOf<String, Float>() }
     val downloaded = remember { mutableStateMapOf<String, Boolean>() }
@@ -205,14 +217,36 @@ internal fun GamesReforgeView(
     fun openDetail(entry: ReforgeEntry) {
         selected = entry
         focusId = entry.id
+        closingDetail = false
+    }
+    fun closeDetail() {
+        closingDetail = true
+    }
+    LaunchedEffect(selected?.id, closingDetail, model.settled, model.previewDetailFlight) {
+        if (selected == null) return@LaunchedEffect
+        if (model.settled && !closingDetail) {
+            detailFlight.snapTo(model.previewDetailFlight ?: 1f)
+            return@LaunchedEffect
+        }
+        if (closingDetail) {
+            detailFlight.animateTo(0f, tween(if (reduce) 0 else 300, easing = GamesTabEase))
+            selected = null
+            closingDetail = false
+        } else {
+            detailFlight.snapTo(0f)
+            detailFlight.animateTo(1f, tween(if (reduce) 0 else 480, easing = GamesTabEase))
+        }
     }
 
     Box(modifier.fillMaxSize()) {
-        val shelfAlpha = if (selected == null) 1f else 0f
+        val shelfFade = remember { Animatable(1f) }
+        LaunchedEffect(selected != null, reduce) {
+            shelfFade.animateTo(if (selected == null) 1f else 0f, tween(if (reduce) 0 else 260, easing = GamesTabEase))
+        }
         Column(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = if (reduce) shelfAlpha else shelfAlpha }
+                .graphicsLayer { alpha = shelfFade.value }
                 .padding(horizontal = canvasPx(GamesSidePx)),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -220,11 +254,11 @@ internal fun GamesReforgeView(
                 Spacer(Modifier.width(canvasPx(16f)))
                 Text("LATEST UPDATES", style = redesignMono(20f, 500, GamesTabMuted))
                 Spacer(Modifier.weight(1f))
-                Text(model.scanLine, style = redesignBody(22f, 500, if (model.scanOk) GamesTabOk else GamesTabMuted), maxLines = 1)
+                Text(model.scanLine, style = redesignBody(26f, 500, if (model.scanOk) GamesTabOk else GamesTabMuted), maxLines = 1)
                 Spacer(Modifier.width(canvasPx(16f)))
-                Text("Rescan", style = redesignBody(22f, 600, GamesTabText), modifier = Modifier.clickable(onClick = onRescan))
+                Text("Rescan", style = redesignBody(26f, 600, GamesTabText), modifier = Modifier.clickable(onClick = onRescan))
                 Spacer(Modifier.width(canvasPx(14f)))
-                Text("Change folder", style = redesignBody(22f, 600, GamesTabText), modifier = Modifier.clickable(onClick = onChangeFolder))
+                Text("Change folder", style = redesignBody(26f, 600, GamesTabText), modifier = Modifier.clickable(onClick = onChangeFolder))
             }
             Spacer(Modifier.height(canvasPx(4f)))
             ReforgeShelfRow(
@@ -244,10 +278,10 @@ internal fun GamesReforgeView(
                 Text("${shown.size} TITLES", style = redesignMono(20f, 500, GamesTabMuted))
                 Spacer(Modifier.weight(1f))
                 Text("X  Platform:  ", style = redesignMono(20f, 500, GamesTabMuted))
-                Text(if (model.platform.isBlank()) "All platforms" else model.platform, style = redesignBody(22f, 600, GamesTabText), modifier = Modifier.clickable(onClick = onPlatform))
+                Text(if (model.platform.isBlank()) "All platforms" else model.platform, style = redesignBody(26f, 600, GamesTabText), modifier = Modifier.clickable(onClick = onPlatform))
                 Spacer(Modifier.width(canvasPx(22f)))
                 Text("Y  Sort:  ", style = redesignMono(20f, 500, GamesTabMuted))
-                Text(if (model.sortNewest) "Newest" else "A–Z", style = redesignBody(22f, 600, GamesTabText), modifier = Modifier.clickable(onClick = onSort))
+                Text(if (model.sortNewest) "Newest" else "A–Z", style = redesignBody(26f, 600, GamesTabText), modifier = Modifier.clickable(onClick = onSort))
             }
             ReforgeFilterRow(model.entries, model.filter, model.owned, model.installed + downloaded.keys, model.checked, accent, onFilter)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -296,8 +330,10 @@ internal fun GamesReforgeView(
                 onCoverage = {
                     if (current.article.isNotBlank()) uri.openUri("https://overclockedhq.com" + current.article)
                 },
-                onClose = { selected = null },
+                onClose = { closeDetail() },
                 settled = model.settled,
+                flight = detailFlight.value,
+                closing = closingDetail,
             )
         }
         @Suppress("UNUSED_VARIABLE")
@@ -325,12 +361,24 @@ private fun ReforgeFilterRow(
             val on = tab == filter
             Column(Modifier.clickable { onFilter(tab) }) {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text(tab, style = redesignTitle(24f, if (on) 600 else 500, if (on) GamesTabText else GamesTabMuted), maxLines = 1)
+                    Text(tab, style = redesignTitle(26f, if (on) 600 else 500, if (on) GamesTabText else GamesTabMuted), maxLines = 1)
                     Spacer(Modifier.width(canvasPx(6f)))
                     Text("$count", style = redesignMono(20f, 500, if (on) accent else GamesTabMuted))
                 }
                 Spacer(Modifier.height(canvasPx(6f)))
-                Box(Modifier.width(canvasPx(if (on) 54f else 0f)).height(canvasPx(3f)).background(if (on) accent else Color.Transparent))
+                val underline = remember { Animatable(if (on) 1f else 0f) }
+                LaunchedEffect(on) { underline.animateTo(if (on) 1f else 0f, tween(300, easing = GamesTabEase)) }
+                Box(
+                    Modifier
+                        .width(canvasPx(54f))
+                        .height(canvasPx(3f))
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            scaleX = underline.value
+                            alpha = underline.value
+                        }
+                        .background(accent),
+                )
             }
         }
     }
@@ -380,12 +428,13 @@ private fun ReforgeShelfRow(
                             .width(with(density) { w.toDp() })
                             .height(with(density) { h.toDp() })
                             .graphicsLayer {
-                                translationY = if (focused) -14f * scale * density.density else 0f
-                                val s = if (focused) 1.05f else 1f
+                                val focusU = if (focused) 1f else 0f
+                            translationY = -14f * focusU * scale * density.density
+                                val s = 1f + 0.05f * focusU
                                 scaleX = s
                                 scaleY = s
-                                rotationY = if (focused) -6f else 0f
-                                rotationX = if (focused) 3f else 0f
+                                rotationY = -6f * focusU
+                                rotationX = 3f * focusU
                                 cameraDistance = 18f * density.density
                             },
                     ) {
@@ -418,7 +467,7 @@ private fun ReforgeShelfRow(
                         append(entry.version)
                         if (entry.id in owned || entry.id in installed) append("  ·  You have this")
                     },
-                    style = redesignBody(20f, 500, if (entry.id in owned || entry.id in installed) GamesTabOk else GamesTabMuted),
+                    style = redesignBody(26f, 500, if (entry.id in owned || entry.id in installed) GamesTabOk else GamesTabMuted),
                     maxLines = 1,
                 )
             }
@@ -457,15 +506,12 @@ private fun GamesReforgeDetail(
     onCoverage: () -> Unit,
     onClose: () -> Unit,
     settled: Boolean = false,
+    flight: Float = 1f,
+    closing: Boolean = false,
 ) {
     val reduce = LocalReduceEffects.current || settled
-    val enter = remember { Animatable(if (reduce) 1f else 0f) }
-    LaunchedEffect(entry.id, reduce) {
-        if (reduce) enter.snapTo(1f) else {
-            enter.snapTo(0f)
-            enter.animateTo(1f, tween(480, easing = GamesTabEase))
-        }
-    }
+    val enter = flight
+    LaunchedEffect(entry.id, reduce) { }
     val downloading = progress != null
     val patch = reforgeIsPatch(entry)
     val status = when {
@@ -482,7 +528,9 @@ private fun GamesReforgeDetail(
     Row(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = enter.value }
+            .graphicsLayer {
+                alpha = if (closing) ((flight - 0.73f) / 0.27f).coerceIn(0f, 1f) else 1f
+            }
             .padding(horizontal = canvasPx(GamesSidePx), vertical = canvasPx(8f)),
     ) {
         Column(
@@ -500,11 +548,22 @@ private fun GamesReforgeDetail(
                 Text(if (patch) "GAME PATCH" else "RECOMP", style = redesignMono(20f, 500, GamesTabMuted))
             }
             Spacer(Modifier.height(canvasPx(18f)))
-            Box(Modifier.fillMaxWidth().height(canvasPx(340f)), contentAlignment = Alignment.BottomCenter) {
+            Box(Modifier.fillMaxWidth().height(canvasPx(514f)), contentAlignment = Alignment.BottomCenter) {
                 val ratio = entry.boxAspect.coerceAtLeast(0.2f)
-                val h = 300f
-                val w = (h * ratio).coerceAtMost(360f)
-                Box(Modifier.width(canvasPx(w)).height(canvasPx(w / ratio))) { ReforgeCover(entry) }
+                val h = 514f
+                val w = (h * ratio).coerceAtMost(404f)
+                Box(
+                    Modifier
+                        .width(canvasPx(w))
+                        .height(canvasPx(h.coerceAtMost(w / ratio)))
+                        .graphicsLayer {
+                            val u = flight
+                            translationY = (1f - u) * 180f
+                            val s = 0.55f + 0.45f * u
+                            scaleX = s
+                            scaleY = s
+                        },
+                ) { ReforgeCover(entry) }
             }
             Box(
                 Modifier
@@ -524,7 +583,7 @@ private fun GamesReforgeDetail(
                 .weight(1f)
                 .padding(start = canvasPx(36f))
                 .verticalScroll(rememberScrollState())
-                .graphicsLayer { translationX = (1f - enter.value) * 28f },
+                .graphicsLayer { translationX = (1f - flight) * 28f },
         ) {
             Text("${entry.console.uppercase()}  ·  ${entry.version}", style = redesignMono(20f, 500, accent))
             Text(entry.title, style = redesignTitle(54f, 700, GamesTabText), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -534,7 +593,7 @@ private fun GamesReforgeDetail(
             ReforgeInfoRow("YOU BRING", reforgeClean(entry.ownCopySource.ifBlank { "Your own copy" }))
             ReforgeInfoRow("PROJECT", entry.project)
             ReforgeInfoRow("DOWNLOAD SIZE", reforgeSizeLabel(entry.sizeBytes))
-            ReforgeInfoRow("UPDATED", entry.updated.ifBlank { "—" })
+            ReforgeInfoRow("UPDATED", reforgeDate(entry.updated))
             ReforgeInfoRow("REQUIRED VERSION", reforgeClean(entry.guideVersion.ifBlank { "See project README" }))
             ReforgeInfoRow("OVERCLOCKED HQ COMPATIBILITY", reforgeCompatLine(entry))
             Spacer(Modifier.height(canvasPx(8f)))
@@ -549,8 +608,8 @@ private fun GamesReforgeDetail(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(canvasPx(18f))) {
                 Box(
                     Modifier
-                        .height(canvasPx(64f))
-                        .width(canvasPx(if (patch && !installed) 320f else 240f))
+                        .height(canvasPx(72f))
+                        .width(canvasPx(if (patch && !installed) 420f else 380f))
                         .clip(RoundedCornerShape(canvasPx(4f)))
                         .background(accent.copy(alpha = if (downloading) 0.55f else 1f))
                         .clickable {
@@ -583,7 +642,7 @@ private fun GamesReforgeDetail(
                     val got = ((progress ?: 0f) * entry.sizeBytes).toLong()
                     Text(
                         "Downloading · ${reforgeSizeLabel(got)} of ${reforgeSizeLabel(entry.sizeBytes)}",
-                        style = redesignBody(22f, 500, GamesTabMuted),
+                        style = redesignBody(26f, 500, GamesTabMuted),
                     )
                 } else {
                     Text("Source", style = redesignBody(26f, 600, GamesTabText), modifier = Modifier.clickable(onClick = onSource))
@@ -597,7 +656,7 @@ private fun GamesReforgeDetail(
             }
             if (installed) {
                 Spacer(Modifier.height(canvasPx(10f)))
-                Text("Installed. Set up your game files on first launch.", style = redesignBody(22f, 500, GamesTabOk))
+                Text("Installed. Set up your game files on first launch.", style = redesignBody(26f, 500, GamesTabOk))
             }
         }
     }
@@ -622,7 +681,7 @@ private fun ReforgeInfoRow(label: String, value: String) {
     ) {
         Text(label, style = redesignMono(20f, 500, GamesTabMuted))
         Spacer(Modifier.weight(1f))
-        Text(value, style = redesignBody(22f, 500, GamesTabText), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, style = redesignBody(26f, 500, GamesTabText), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

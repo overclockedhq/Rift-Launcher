@@ -223,7 +223,7 @@ internal fun GamesCoverFlowDetails(
     LaunchedEffect(model.settled, model.progress) {
         if (model.progress > 0.98f && !model.closing) runCatching { launchFocus.requestFocus() }
     }
-    var videoProgress by remember { mutableFloatStateOf(0.28f) }
+    var videoProgress by remember { mutableFloatStateOf(0f) }
     val tabs = listOf("About", "Compatibility", "Media")
     val hasVideo = !model.metadata?.videoUrl.isNullOrBlank() || model.settled
 

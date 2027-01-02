@@ -312,6 +312,7 @@ fun CoverFlowLibrary(
     onBrowseArtwork: (GameEntry) -> Unit = {},
     /** Dec 12 takeover: reports when a game's detail is open so the library header can hide. */
     onDetailOpenChanged: (Boolean) -> Unit = {},
+    onDetailMotion: (Float, Boolean) -> Unit = { _, _ -> },
     /**
      * Dec 19: distance from the screen's bottom edge to the
      * detail hints row. MainActivity sizes it so the hints clear
@@ -371,6 +372,7 @@ fun CoverFlowLibrary(
         menuAnim.snapTo(if (detailMenuOpen) 1f else 0f)
     }
     LaunchedEffect(selected != null) { onDetailOpenChanged(selected != null) }
+    SideEffect { onDetailMotion(open.value, detailClosing) }
     // Bug 19 + R2 Bug 1: focus-independent Y fallback.
     // Baseline guards the stale count on first composition;
     // the toggle only acts while a detail is open (browsing
@@ -655,19 +657,8 @@ fun CoverFlowLibrary(
                 // ghosting covers and the caption through the
                 // detail — the filmed double-exposure frame).
                 .graphicsLayer {
-                    if (glassFlow && (selected != null || open.value > 0f)) {
-                        val closing = detailClosing
-                        val elapsed = if (closing) (1f - open.value) * 480f else open.value * 620f
-                        val fade = if (closing) {
-                            ((elapsed - 100f) / 340f).coerceIn(0f, 1f)
-                        } else {
-                            1f - (elapsed / 280f).coerceIn(0f, 1f)
-                        }
-                        alpha = fade
-                        translationX = (1f - fade) * 36f * flowScale * density.density
-                    } else {
+                    if (!(glassFlow && (selected != null || open.value > 0f))) {
                         alpha = (1f - open.value / 0.55f).coerceIn(0f, 1f)
-                        translationX = 0f
                     }
                 }
         ) {
@@ -675,6 +666,20 @@ fun CoverFlowLibrary(
                 Modifier
                     .fillMaxWidth()
                     .height(with(density) { effectiveAreaH.toDp() })
+                    .graphicsLayer {
+                        if (glassFlow && (selected != null || open.value > 0f)) {
+                            val closing = detailClosing
+                            val elapsed = if (closing) (1f - open.value) * 480f else open.value * 620f
+                            val raw = if (closing) {
+                                ((elapsed - 100f) / 340f).coerceIn(0f, 1f)
+                            } else {
+                                1f - (elapsed / 280f).coerceIn(0f, 1f)
+                            }
+                            val fade = GamesTabEase.transform(raw)
+                            alpha = fade
+                            translationX = (1f - fade) * 36f * flowScale * density.density
+                        }
+                    }
                     .focusRequester(carouselFocus)
                     .onFocusChanged { carouselFocused = it.isFocused }
                     .onPreviewKeyEvent { e ->
@@ -795,7 +800,26 @@ fun CoverFlowLibrary(
             // Caption: the face-on game, and a scrubber across the whole library.
             val game = games[centered]
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 40.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 40.dp).graphicsLayer {
+                    if (glassFlow && (selected != null || open.value > 0f)) {
+                        val closing = detailClosing
+                        val elapsed = if (closing) (1f - open.value) * 480f else open.value * 620f
+                        if (closing) {
+                            val u = ((elapsed - 160f) / 280f).coerceIn(0f, 1f)
+                            alpha = GamesTabEase.transform(u)
+                            translationY = (1f - GamesTabEase.transform(u)) * 12f * flowScale * density.density
+                            translationX = 0f
+                        } else {
+                            val u = (elapsed / 180f).coerceIn(0f, 1f)
+                            alpha = 1f - GamesTabEase.transform(u)
+                            translationY = GamesTabEase.transform(u) * 12f * flowScale * density.density
+                            translationX = 0f
+                        }
+                    } else {
+                        alpha = 1f
+                        translationY = 0f
+                    }
+                },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 androidx.compose.animation.AnimatedContent(
