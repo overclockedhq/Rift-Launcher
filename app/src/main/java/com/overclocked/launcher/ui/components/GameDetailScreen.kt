@@ -458,7 +458,7 @@ fun GameDetailScreen(
                                 verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Text(game.title, style = kitTitle(36f, 600, SallyMuted),
+                                Text(gamesPlainText(game.title), style = kitTitle(36f, 600, SallyMuted),
                                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -952,7 +952,7 @@ private fun SallyAbout(
     SallyHeading("About this game")
     when {
         metadata?.description != null -> Text(
-            metadata.description,
+            gamesPlainText(metadata.description),
             style = kitSans(25f, 400, Color(0xFFD5D3DC)).copy(
                 lineHeight = androidx.compose.ui.unit.TextUnit(
                     canvasSp(38f), androidx.compose.ui.unit.TextUnitType.Sp
@@ -1150,7 +1150,7 @@ private fun SallyHqPanel(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
-                Text(game.title, style = kitTitle(40f, 600, SallyText))
+                Text(gamesPlainText(game.title), style = kitTitle(40f, 600, SallyText))
                 Text(
                     if (settingsMode) "Recommended settings · Overclocked HQ"
                     else "Community reports · Overclocked HQ",
@@ -1372,7 +1372,7 @@ private fun ColumnScope.SallyMedia(
             ) {
                 Text("▶", style = kitSans(28f, 600, Color.White))
             }
-            Text(game.title, style = kitTitle(26f, 500, SallyText),
+            Text(gamesPlainText(game.title), style = kitTitle(26f, 500, SallyText),
                 modifier = Modifier.align(Alignment.BottomStart).padding(dp(28f)))
         }
         Spacer(Modifier.height(dp(18f)))
@@ -1660,7 +1660,7 @@ private fun CyberGameDetailScreen(
                             Spacer(modifier = Modifier.height(12.dp))
                             if (metadata?.description != null) {
                                 Text(
-                                    metadata.description,
+                                    gamesPlainText(metadata.description),
                                     style = sans(13.5f, 500, OverclockedColors.TextPrimary, lineHeight = 1.55f),
                                 )
                             } else if (metadata?.hasAnything == true) {

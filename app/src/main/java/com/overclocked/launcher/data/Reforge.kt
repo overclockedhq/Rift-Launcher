@@ -30,10 +30,13 @@ data class ReforgeEntry(
     val setupSteps: List<String>,
     val ownCopySource: String,
     val tags: List<String>,
+    val updated: String = "",
 )
 
 object ReforgeCatalog {
     const val URL = "https://overclockedhq.com/recomps-hub.json"
+    var checked: String = ""
+        private set
 
     fun load(ctx: Context): List<ReforgeEntry> {
         val cache = File(ctx.cacheDir, "reforge.json")
@@ -42,7 +45,13 @@ object ReforgeCatalog {
         } catch (e: Exception) {
             if (cache.exists()) cache.readText() else return emptyList()
         }
-        val arr = JSONObject(text).optJSONArray("recomps") ?: return emptyList()
+        return parse(text)
+    }
+
+    fun parse(text: String): List<ReforgeEntry> {
+        val root = JSONObject(text)
+        checked = root.optString("checked")
+        val arr = root.optJSONArray("recomps") ?: return emptyList()
         return List(arr.length()) { i ->
             val o = arr.getJSONObject(i)
             val d = o.optJSONObject("download")
@@ -73,6 +82,7 @@ object ReforgeCatalog {
                 setupSteps = if (steps == null) emptyList() else List(steps.length()) { steps.optString(it) },
                 ownCopySource = own?.optString("source") ?: "",
                 tags = if (tags == null) emptyList() else List(tags.length()) { tags.optString(it) },
+                updated = o.optString("updated"),
             )
         }
     }
