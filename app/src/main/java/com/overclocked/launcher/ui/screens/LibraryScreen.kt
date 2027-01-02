@@ -880,8 +880,9 @@ fun LibraryScreen(
     // Dec 12 takeover: while a Cover Flow game's detail is open the
     // header hides and Cover Flow gets the full height (see below).
     var coverDetailOpen by remember { mutableStateOf(false) }
-    var coverDetailMotion by remember { mutableFloatStateOf(0f) }
+    val coverDetailMotion = remember { mutableFloatStateOf(0f) }
     var coverDetailClosing by remember { mutableStateOf(false) }
+    var reforgeInstalled by remember { mutableStateOf(false) }
     var reforgeDetailOpen by remember { mutableStateOf(false) }
     // Dec 19: the top bar's "Game Library" title hides while
     // the detail owns the screen (status pill and dock stay);
@@ -1104,8 +1105,8 @@ fun LibraryScreen(
                 onBrowseArtwork = onBrowseGameArtwork,
                 onDetailOpenChanged = { coverDetailOpen = it },
                 onDetailMotion = { progress, closing ->
-                    coverDetailMotion = progress
-                    coverDetailClosing = closing
+                    coverDetailMotion.floatValue = progress
+                    if (coverDetailClosing != closing) coverDetailClosing = closing
                 },
                 // Bug 19: focus-independent Y for the Cover
                 // Flow detail (activity-level counter).
@@ -1340,8 +1341,22 @@ fun LibraryScreen(
                 gameHeroArtwork = gameHeroArtwork,
             )
         } else if (playlistsActive && isGlassTheme(LocalRiftTheme.current)) {
-            // Magazine is drawn above the shared header so the cover can
-            // pass in front of the header hairline. See the overlay below.
+            com.overclocked.launcher.ui.components.GamesPlaylistsMagazine(
+                games = games,
+                playtime = playtime,
+                playlists = playlists,
+                installedApps = installedApps,
+                gameArtwork = gameArtwork,
+                gameHeroArtwork = gameHeroArtwork,
+                userName = userName,
+                onHeader = { playlistHeader = it },
+                onOpenGame = { detailGame = it },
+                onLaunchGame = onLaunchGame,
+                onNewPlaylist = { onCreatePlaylist("New playlist") },
+                onOptions = { game -> if (game != null) menuGame = game },
+                onBack = { playlistsView = false },
+                modifier = Modifier.fillMaxSize(),
+            )
         } else if (playlistsActive) {
             com.overclocked.launcher.ui.components.PlaylistsSection(
                 games = games,
@@ -1380,6 +1395,7 @@ fun LibraryScreen(
                 scanRoots = listOfNotNull(parentRomFolder) + romFolders.values.flatten(),
                 onRegisterEntryClaim = { subViewEntryClaim = it },
                 onDetailOpenChanged = { reforgeDetailOpen = it },
+                onInstalledChanged = { reforgeInstalled = it },
             )
         } else if (isGlassTheme(LocalRiftTheme.current) && (paneSubTab == LibrarySubTab.MILESTONES || paneSubTab == LibrarySubTab.ACHIEVEMENTS)) {
             // These pages own a weighted card grid. Nesting that grid in a
@@ -1944,7 +1960,7 @@ fun LibraryScreen(
                 hints = if (coverDetailOpen && glassLibrary) {
                     listOf("A" to "Launch", "B" to "Back to Cover Flow", "Y" to "Options")
                 } else if (reforgeDetailOpen) {
-                    listOf("A" to "Download", "B" to "Back", "X" to "Source")
+                    listOf("A" to if (reforgeInstalled) "Play" else "Download", "B" to "Back", "X" to "Source")
                 } else header.hints,
                 onSection = { index ->
                     subTab = when (index) {
@@ -1974,28 +1990,10 @@ fun LibraryScreen(
                 tightCounts = playlistsView && subTab == LibrarySubTab.GAMES,
                 headerHidden = (coverDetailOpen && glassLibrary) || reforgeDetailOpen,
                 sortLabel = libraryViewMode == GamesViewMode.COVER_FLOW && subTab == LibrarySubTab.GAMES && !playlistsView,
-                hintProgress = { coverDetailMotion },
+                hintProgress = { coverDetailMotion.floatValue },
                 hintClosing = coverDetailClosing,
                 detailHints = if (glassLibrary) listOf("A" to "Launch", "B" to "Back to Cover Flow", "Y" to "Options") else null,
                 modifier = Modifier.align(Alignment.TopCenter),
-            )
-        }
-        if (playlistsActive && useCombinedTabs && !coverDetailOpen && !shelfOpen && overlaySystem == null) {
-            com.overclocked.launcher.ui.components.GamesPlaylistsMagazine(
-                games = games,
-                playtime = playtime,
-                playlists = playlists,
-                installedApps = installedApps,
-                gameArtwork = gameArtwork,
-                gameHeroArtwork = gameHeroArtwork,
-                userName = userName,
-                onHeader = { playlistHeader = it },
-                onOpenGame = { detailGame = it },
-                onLaunchGame = onLaunchGame,
-                onNewPlaylist = { onCreatePlaylist("New playlist") },
-                onOptions = { game -> if (game != null) menuGame = game },
-                onBack = { playlistsView = false },
-                modifier = Modifier.fillMaxSize(),
             )
         }
         if (!coverDetailOpen && !shelfOpen && overlaySystem == null && false && useCombinedTabs) {

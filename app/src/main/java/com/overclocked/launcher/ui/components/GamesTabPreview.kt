@@ -215,6 +215,7 @@ internal fun GamesTabPreviewHost(
                 hints = when {
                     preview.coverDetails -> listOf("A" to "Launch", "B" to "Back to Cover Flow", "Y" to "Options")
                     preview.reforgeDownloading -> listOf("B" to "Back to shelf", "X" to "Cancel download")
+                    preview.reforgeComplete -> listOf("A" to "Play", "B" to "Back", "X" to "Source")
                     preview.reforgeDetailId != null -> listOf("A" to "Download", "B" to "Back", "X" to "Source")
                     preview.section == 1 -> listOf("A" to "Open", "B" to "Back", "X" to "Platform", "Y" to "A–Z / Newest", "LT RT" to "Switch tabs")
                     preview.overlayConsole -> listOf("+" to "Navigate", "A" to "Launch", "Y" to "Details", "X" to "Sort", "B" to "Back", "LT RT" to "Tabs")
@@ -315,7 +316,8 @@ private fun GamesReforgePreview(preview: GamesTabPreview) {
             settled = true,
             previewDetailId = preview.reforgeDetailId,
             previewDownloading = preview.reforgeDownloading,
-            previewDetailFlight = if (preview.reforgeComplete) null else preview.motionMs?.let { (it / 480f).coerceIn(0f, 1f) },
+            previewDetailFlight = if (preview.reforgeComplete) null else preview.motionMs?.let { gamesTabEaseProgress(it, 480f, false) },
+            previewDetailMs = if (preview.reforgeComplete) null else preview.motionMs,
             previewCompleteMs = if (preview.reforgeComplete) preview.motionMs else null,
         ),
         onFilter = {},

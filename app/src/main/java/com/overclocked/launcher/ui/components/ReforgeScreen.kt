@@ -173,6 +173,7 @@ fun ReforgeScreen(
     scanRoots: List<String> = emptyList(),
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
     onDetailOpenChanged: (Boolean) -> Unit = {},
+    onInstalledChanged: (Boolean) -> Unit = {},
 ) {
     BackHandler(enabled = !embedded) { onBack() }
     val accent = LocalAccentColor.current
@@ -306,6 +307,7 @@ fun ReforgeScreen(
                     glassDetailOpen = it
                     onDetailOpenChanged(it)
                 },
+                onInstalledChanged = onInstalledChanged,
             )
         }
         return

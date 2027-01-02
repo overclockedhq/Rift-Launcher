@@ -67,7 +67,7 @@ internal fun GamesTabCrossfade(
     val density = LocalDensity.current.density
     val slide = (24f * scale * density).toInt().coerceAtLeast(1)
     if (previewMs != null) {
-        val u = (previewMs / 260f).coerceIn(0f, 1f)
+        val u = gamesTabEaseProgress(previewMs, 260f, false)
         Box(Modifier.fillMaxSize()) {
             if (outgoing != null) {
                 Box(

@@ -198,6 +198,7 @@ internal fun GamesPlaylistsMagazine(
     val reduce = LocalReduceEffects.current || preview?.settled == true
     var index by remember(preview?.playlistFlip) { mutableIntStateOf(if (preview?.playlistFlip == true) 1 else 0) }
     var shownIndex by remember { mutableIntStateOf(0) }
+    var leavingIndex by remember { mutableIntStateOf(-1) }
     var flipDir by remember { mutableIntStateOf(1) }
     var open by remember { mutableStateOf(preview?.playlistOpen == true) }
     var page by remember { mutableIntStateOf(0) }
@@ -230,8 +231,16 @@ internal fun GamesPlaylistsMagazine(
     }
     LaunchedEffect(index, reduce, preview) {
         if (preview?.playlistFlip == true && preview.motionMs != null) {
-            flipOut.snapTo((preview.motionMs / 300f).coerceIn(0f, 1f))
-            flipIn.snapTo(0f)
+            val ms = preview.motionMs
+            flipOut.snapTo(PlaylistFlipEase.transform((ms / 300f).coerceIn(0f, 1f)))
+            if (ms < 130f) {
+                leavingIndex = -1
+                flipIn.snapTo(0f)
+            } else {
+                leavingIndex = shownIndex
+                shownIndex = index
+                flipIn.snapTo(GamesTabEase.transform(((ms - 130f) / 480f).coerceIn(0f, 1f)))
+            }
             return@LaunchedEffect
         }
         if (index == shownIndex) return@LaunchedEffect
@@ -251,18 +260,23 @@ internal fun GamesPlaylistsMagazine(
         flipIn.snapTo(0f)
         flipOut.snapTo(0f)
         scope.launch { flipOut.animateTo(1f, tween(300, easing = PlaylistFlipEase)) }
-        delay(300)
+        delay(130)
+        leavingIndex = shownIndex
         shownIndex = index
-        flipOut.snapTo(0f)
         scope.launch { detail.animateTo(1400f, tween(1400, easing = LinearEasing)) }
-        flipIn.animateTo(1f, tween(480, easing = GamesTabEase))
+        scope.launch { flipIn.animateTo(1f, tween(480, easing = GamesTabEase)) }
+        delay(170)
+        flipOut.snapTo(0f)
+        leavingIndex = -1
     }
     val openT = remember { Animatable(if (open) 1f else 0f) }
     val openClock = remember { Animatable(if (open) 560f else 0f) }
+    val closeClock = remember { Animatable(220f) }
     LaunchedEffect(open, reduce) {
         if (reduce) {
             openT.snapTo(if (open) 1f else 0f)
             openClock.snapTo(if (open) 560f else 0f)
+            closeClock.snapTo(if (open) 220f else 0f)
             sideFade.snapTo(if (open) 0f else 1f)
         } else {
             launch {
@@ -270,7 +284,14 @@ internal fun GamesPlaylistsMagazine(
                 sideFade.animateTo(if (open) 0f else 1f, tween(if (open) 240 else 360, easing = GamesTabEase))
             }
             launch {
-                openClock.animateTo(if (open) 560f else 0f, tween(if (open) 560 else 220, easing = LinearEasing))
+                if (open) {
+                    closeClock.snapTo(220f)
+                    openClock.animateTo(560f, tween(560, easing = LinearEasing))
+                } else {
+                    openClock.snapTo(560f)
+                    closeClock.snapTo(220f)
+                    closeClock.animateTo(0f, tween(220, easing = LinearEasing))
+                }
             }
             openT.animateTo(if (open) 1f else 0f, tween(if (open) 560 else 500, easing = if (open) PlaylistOpenEase else GamesTabEase))
         }
@@ -355,8 +376,9 @@ internal fun GamesPlaylistsMagazine(
                 userName = userName,
                 enter = { enter.value },
                 detailMs = { detail.value },
-                flipOut = { if (previewFlip) ((preview?.motionMs ?: 0f) / 300f).coerceIn(0f, 1f) else flipOut.value },
-                flipIn = { if (previewFlip) 0f else flipIn.value },
+                flipOut = { flipOut.value },
+                flipIn = { flipIn.value },
+                leaving = issues.getOrNull(leavingIndex),
                 flipDir = flipDir,
                 openT = { openT.value },
                 closing = !open,
@@ -381,7 +403,7 @@ internal fun GamesPlaylistsMagazine(
                 gameArtwork = gameArtwork,
                 page = page,
                 gameIndex = gameIndex,
-                progress = { openClock.value },
+                progress = { if (open) openClock.value else closeClock.value },
                 closing = !open,
                 accent = accent,
                 onSelectGame = { gameIndex = it },
@@ -417,6 +439,7 @@ private fun GamesPlaylistCoverStage(
     openT: () -> Float,
     closing: Boolean,
     sideAlpha: () -> Float,
+    leaving: GamesPlaylistIssue? = null,
     zone: String,
     tocIndex: Int,
     accent: Color,
@@ -504,6 +527,29 @@ private fun GamesPlaylistCoverStage(
                         translationY = ((1f - rise) * 70f + 5f) * scale * density
                     },
             )
+            if (leaving != null) {
+                GamesPlaylistCover(
+                    issue = leaving,
+                    gameArtwork = gameArtwork,
+                    gameHeroArtwork = gameHeroArtwork,
+                    userName = userName,
+                    detailMs = detailMs,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val motion = playlistCoverMotion(enter(), 0f, flipOut().coerceAtLeast(0.001f), 1f, flipDir, false)
+                            alpha = motion.alpha
+                            translationX = motion.tx * scale * density
+                            translationY = motion.ty * scale * density
+                            rotationZ = motion.rz
+                            rotationY = motion.ry
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            cameraDistance = 18f * density
+                            scaleX = motion.scale
+                            scaleY = motion.scale
+                        },
+                )
+            }
             GamesPlaylistCover(
                 issue = issue,
                 gameArtwork = gameArtwork,
@@ -515,7 +561,11 @@ private fun GamesPlaylistCoverStage(
                     .focusRequester(coverFocus)
                     .clickable(onClick = onOpen)
                     .graphicsLayer {
-                        val motion = playlistCoverMotion(enter(), openT(), flipOut(), flipIn(), flipDir, closing)
+                        val motion = if (leaving != null) {
+                            playlistCoverMotion(enter(), openT(), 0f, flipIn(), flipDir, closing)
+                        } else {
+                            playlistCoverMotion(enter(), openT(), flipOut(), flipIn(), flipDir, closing)
+                        }
                         alpha = motion.alpha
                         translationX = motion.tx * scale * density
                         translationY = motion.ty * scale * density
@@ -662,7 +712,7 @@ private fun GamesPlaylistNewsstand(
                         val u = ((enter() * 680f - delay) / 380f).coerceIn(0f, 1f)
                         val eased = GamesTabEase.transform(u)
                         alpha = eased
-                        translationY = (1f - eased) * 28f * newsScale * newsDensity
+                        translationX = (1f - eased) * 28f * newsScale * newsDensity
                     }
                     .clickable { onSelect(i) }
                     .drawBehind {
@@ -1124,7 +1174,8 @@ private fun playlistCoverMotion(enter: Float, openT: Float, flipOut: Float, flip
                 ry = -35f + 35f * u
                 rz = -3f + 3f * u
             }
-            return PlaylistCoverMotion(t, tx, 0f, rz, ry, 1f)
+            val alpha = (c / 0.4f).coerceIn(0f, 1f)
+            return PlaylistCoverMotion(alpha, tx, 0f, rz, ry, 1f)
         }
         tx = when {
             t < 0.45f -> -100f * (t / 0.45f)

@@ -33,6 +33,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -204,9 +206,11 @@ internal fun GamesCoverFlowDetails(
     var focus by remember { mutableStateOf("launch") }
     val launchFocus = remember { FocusRequester() }
     LaunchedEffect(model.settled, model.closing) {
-        if (!model.closing && (model.settled || model.progressProvider() > 0.98f)) {
-            runCatching { launchFocus.requestFocus() }
+        if (model.closing) return@LaunchedEffect
+        if (!model.settled) {
+            androidx.compose.runtime.snapshotFlow { model.progressProvider() }.first { it > 0.98f }
         }
+        runCatching { launchFocus.requestFocus() }
     }
     var videoProgress by remember { mutableFloatStateOf(0f) }
     val tabs = listOf("About", "Compatibility", "Media")

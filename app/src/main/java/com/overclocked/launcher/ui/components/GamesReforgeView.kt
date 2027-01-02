@@ -182,6 +182,7 @@ internal data class ReforgeShelfModel(
     val previewDownloading: Boolean = false,
     val settledDetail: Boolean = false,
     val previewDetailFlight: Float? = null,
+    val previewDetailMs: Float? = null,
     val previewCompleteMs: Float? = null,
 )
 
@@ -195,6 +196,7 @@ internal fun GamesReforgeView(
     onChangeFolder: () -> Unit,
     onAllowScan: () -> Unit,
     onDetailOpenChanged: (Boolean) -> Unit = {},
+    onInstalledChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val reduce = LocalReduceEffects.current || model.settled
@@ -205,6 +207,7 @@ internal fun GamesReforgeView(
     var selected by remember { mutableStateOf(model.entries.firstOrNull { it.id == model.previewDetailId }) }
     var closingDetail by remember { mutableStateOf(false) }
     val detailFlight = remember { Animatable(if (model.previewDetailId != null && model.settled) (model.previewDetailFlight ?: 1f) else 0f) }
+    val detailMs = remember { Animatable(model.previewDetailMs ?: if (model.previewDetailId != null && model.settled) 480f else 0f) }
     val shelfClock = remember { Animatable(if (model.settled || reduce) 2400f else 0f) }
     val coverBounds = remember { mutableStateMapOf<String, FloatArray>() }
     var flightFrom by remember { mutableStateOf<FloatArray?>(null) }
@@ -239,6 +242,10 @@ internal fun GamesReforgeView(
             )
     }
     LaunchedEffect(selected != null) { onDetailOpenChanged(selected != null) }
+    LaunchedEffect(selected?.id, downloaded.keys.toSet(), model.installed) {
+        val entry = selected
+        onInstalledChanged(entry != null && (entry.id in model.installed || downloaded[entry.id] == true))
+    }
     LaunchedEffect(selected?.id, coverBounds[selected?.id]) {
         val id = selected?.id ?: return@LaunchedEffect
         if (flightFrom == null) flightFrom = coverBounds[id]
@@ -259,21 +266,34 @@ internal fun GamesReforgeView(
     }
     LaunchedEffect(selected?.id, closingDetail, model.settled, model.previewDetailFlight) {
         if (selected == null) return@LaunchedEffect
+        if (model.previewDetailMs != null && !closingDetail) {
+            detailMs.snapTo(model.previewDetailMs)
+            detailFlight.snapTo(GamesTabEase.transform((model.previewDetailMs / 480f).coerceIn(0f, 1f)))
+            return@LaunchedEffect
+        }
         if (model.previewDetailFlight != null && !closingDetail) {
             detailFlight.snapTo(model.previewDetailFlight)
             return@LaunchedEffect
         }
         if (model.settled && !closingDetail) {
             detailFlight.snapTo(1f)
+            detailMs.snapTo(480f)
             return@LaunchedEffect
         }
         if (closingDetail) {
-            detailFlight.animateTo(0f, tween(if (reduce) 0 else 300, easing = GamesTabEase))
+            kotlinx.coroutines.coroutineScope {
+                launch { detailMs.animateTo(0f, tween(if (reduce) 0 else 300, easing = LinearEasing)) }
+                detailFlight.animateTo(0f, tween(if (reduce) 0 else 300, easing = GamesTabEase))
+            }
             selected = null
             closingDetail = false
         } else {
             detailFlight.snapTo(0f)
-            detailFlight.animateTo(1f, tween(if (reduce) 0 else 480, easing = GamesTabEase))
+            detailMs.snapTo(0f)
+            kotlinx.coroutines.coroutineScope {
+                launch { detailMs.animateTo(480f, tween(if (reduce) 0 else 480, easing = LinearEasing)) }
+                detailFlight.animateTo(1f, tween(if (reduce) 0 else 480, easing = GamesTabEase))
+            }
         }
     }
 
@@ -394,6 +414,7 @@ internal fun GamesReforgeView(
                 onClose = { closeDetail() },
                 settled = model.settled && model.previewDetailFlight == null,
                 flight = { detailFlight.value },
+                flightMs = { detailMs.value },
                 closing = closingDetail,
                 startRect = flightFrom,
                 completeMs = model.previewCompleteMs,
@@ -524,17 +545,18 @@ private fun ReforgeShelfRow(
                     .onGloballyPositioned { coords ->
                         val pos = coords.positionInParent()
                         val previous = lastPos
-                        if (previous != null && (previous.x != pos.x || previous.y != pos.y) && !reduce) {
+                        if (previous == null && shelfClock() >= 1200f && !reduce) {
+                            scope.launch {
+                                reflow.snapTo(0f)
+                                kotlinx.coroutines.delay((slot * 25).toLong())
+                                reflow.animateTo(1f, tween(320, easing = GamesTabEase))
+                            }
+                        } else if (previous != null && (previous.x != pos.x || previous.y != pos.y) && !reduce) {
                             scope.launch {
                                 shiftX.snapTo(previous.x - pos.x)
                                 shiftY.snapTo(previous.y - pos.y)
-                                reflow.snapTo(0f)
                                 launch { shiftX.animateTo(0f, tween(380, easing = GamesTabEase)) }
                                 launch { shiftY.animateTo(0f, tween(380, easing = GamesTabEase)) }
-                                launch {
-                                    kotlinx.coroutines.delay((slot * 25).toLong())
-                                    reflow.animateTo(1f, tween(320, easing = GamesTabEase))
-                                }
                             }
                         }
                         lastPos = pos
@@ -602,7 +624,7 @@ private fun ReforgeShelfRow(
                         .width(canvasPx(72f))
                         .height(canvasPx(3f))
                         .graphicsLayer {
-                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            transformOrigin = TransformOrigin(0f, 0.5f)
                             scaleX = focusT.value
                             alpha = focusT.value
                         }
@@ -641,7 +663,7 @@ private fun ReforgeCover(entry: ReforgeEntry) {
             Modifier.fillMaxSize().border(canvasPx(1f), GamesTabLine),
             contentAlignment = Alignment.Center,
         ) {
-            Text(entry.title, style = redesignBody(20f, 500, GamesTabMuted), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(entry.title, style = redesignBody(26f, 500, GamesTabMuted), maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -661,6 +683,7 @@ private fun GamesReforgeDetail(
     onClose: () -> Unit,
     settled: Boolean = false,
     flight: () -> Float = { 1f },
+    flightMs: () -> Float = { 480f },
     closing: Boolean = false,
     startRect: FloatArray? = null,
     completeMs: Float? = null,
@@ -789,12 +812,13 @@ private fun GamesReforgeDetail(
                 .padding(start = canvasPx(36f))
                 .verticalScroll(rememberScrollState()),
         ) {
+            val blockScale = canvasScale()
+            val blockDensity = LocalDensity.current.density
             fun block(index: Int) = Modifier.graphicsLayer {
-                val u = flight()
-                val ms = if (closing) u * 300f else u * 480f
+                val ms = flightMs()
                 val shown = if (closing) 1f else GamesTabEase.transform(((ms - (140f + index * 45f)) / 420f).coerceIn(0f, 1f))
                 alpha = shown
-                translationX = (1f - shown) * 28f
+                translationX = (1f - shown) * 28f * blockScale * blockDensity
             }
             Text("${entry.console.uppercase()}  ·  ${entry.version}", style = redesignMono(20f, 500, accent), modifier = block(0))
             Text(entry.title, style = redesignTitle(54f, 700, GamesTabText), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = block(1))
@@ -835,7 +859,7 @@ private fun GamesReforgeDetail(
                                 else -> onDownload()
                             }
                         },
-                    contentAlignment = Alignment.Center,
+                    contentAlignment = if (installed && !downloading) Alignment.CenterStart else Alignment.Center,
                 ) {
                     if (downloading) {
                         Box(
@@ -848,17 +872,35 @@ private fun GamesReforgeDetail(
                                 .background(Color(0xFF8E3030)),
                         )
                     }
-                    Text(
-                        if (downloading) "Downloading   ${((progress ?: 0f) * 100).roundToInt()}%" else action,
-                        style = redesignTitle(28f, 700, Color(0xFF161016)),
-                        modifier = Modifier.graphicsLayer {
-                            if (installed && !downloading) {
-                                val u = GamesTabEase.transform((labelMs.value / 320f).coerceIn(0f, 1f))
-                                alpha = u
-                                translationY = (1f - u) * 8f * motionScale * motionDensity
+                    Row(
+                        Modifier
+                            .padding(start = if (installed && !downloading) canvasPx(34f) else canvasPx(0f))
+                            .graphicsLayer {
+                                if (installed && !downloading) {
+                                    val u = GamesTabEase.transform((labelMs.value / 320f).coerceIn(0f, 1f))
+                                    alpha = u
+                                    translationY = (1f - u) * 8f * motionScale * motionDensity
+                                }
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(canvasPx(14f)),
+                    ) {
+                        if (installed && !downloading) {
+                            androidx.compose.foundation.Canvas(Modifier.size(canvasPx(22f), canvasPx(24f))) {
+                                val path = androidx.compose.ui.graphics.Path().apply {
+                                    moveTo(size.width * 0.14f, size.height * 0.08f)
+                                    lineTo(size.width * 0.92f, size.height * 0.5f)
+                                    lineTo(size.width * 0.14f, size.height * 0.92f)
+                                    close()
+                                }
+                                drawPath(path, Color(0xFF171116))
                             }
-                        },
-                    )
+                        }
+                        Text(
+                            if (downloading) "Downloading   ${((progress ?: 0f) * 100).roundToInt()}%" else action,
+                            style = redesignTitle(28f, 700, Color(0xFF161016)),
+                        )
+                    }
                 }
                 if (downloading) {
                     Text("Cancel download", style = redesignBody(26f, 600, GamesTabText), modifier = Modifier.clickable(onClick = onCancel))
@@ -876,10 +918,9 @@ private fun GamesReforgeDetail(
                     )
                     Text("Close", style = redesignBody(26f, 600, GamesTabText), modifier = Modifier.clickable(onClick = onClose))
                 }
-            }
-            if (installed) {
-                Spacer(Modifier.height(canvasPx(10f)))
-                Text("Installed. Set up your game files on first launch.", style = redesignBody(26f, 500, GamesTabOk))
+                if (installed && !downloading) {
+                    Text("Installed. Set up your game files on first launch.", style = redesignBody(26f, 500, GamesTabOk))
+                }
             }
         }
     }
