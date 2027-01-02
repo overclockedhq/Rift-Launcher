@@ -94,7 +94,8 @@ internal fun redesignMono(px: Float, weight: Int = 600, color: Color = RedesignM
         letterSpacing = androidx.compose.ui.unit.TextUnit(canvasPx(1.4f).value, androidx.compose.ui.unit.TextUnitType.Sp),
     )
 
-internal val GamesSectionTabs = listOf("Games", "Milestones", "Achievements")
+internal val GamesSectionTabs = listOf("Games", "ReFORGE", "Milestones", "Achievements")
+internal val ReforgeViewTabs = listOf("Grid", "Cover Flow")
 internal val GamesViewTabs = listOf("Console", "List", "Cover Flow", "Playlists")
 
 @Composable
@@ -102,6 +103,7 @@ internal fun GamesTopBar(
     section: Int,
     view: Int,
     viewsDimmed: Boolean,
+    viewTabs: List<String> = GamesViewTabs,
     onSection: (Int) -> Unit,
     onView: (Int) -> Unit,
     focusRequester: FocusRequester? = null,
@@ -134,7 +136,7 @@ internal fun GamesTopBar(
                     horizontalArrangement = Arrangement.spacedBy(canvasPx(28f)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GamesViewTabs.forEachIndexed { index, label ->
+                    viewTabs.forEachIndexed { index, label ->
                         HeaderTab(label, index == view, 27f, accent, viewsShown, null, onDown) { onView(index) }
                     }
                     Box(Modifier.width(canvasPx(1.5f)).height(canvasPx(22f)).background(Color.White.copy(alpha = 0.22f)))
