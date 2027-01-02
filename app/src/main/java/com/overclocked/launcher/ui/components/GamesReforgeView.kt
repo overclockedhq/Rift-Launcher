@@ -137,6 +137,19 @@ internal fun reforgeClean(text: String): String = gamesPlainText(text)
     .replace(Regex("\\bdump\\b", RegexOption.IGNORE_CASE), "game file")
     .replace(Regex("\\bdumped\\b", RegexOption.IGNORE_CASE), "extracted")
 
+/** Prototype completion pop: scale .96 → 1.02 → 1 over 420ms, easing on each half. */
+internal fun reforgePopScale(ms: Float): Float {
+    if (ms <= 0f) return 0.96f
+    if (ms >= 420f) return 1f
+    return if (ms < 210f) {
+        val u = GamesTabEase.transform(ms / 210f)
+        0.96f + 0.06f * u
+    } else {
+        val u = GamesTabEase.transform((ms - 210f) / 210f)
+        1.02f - 0.02f * u
+    }
+}
+
 internal fun reforgeDate(raw: String): String {
     if (raw.isBlank()) return "—"
     return runCatching {
@@ -169,6 +182,7 @@ internal data class ReforgeShelfModel(
     val previewDownloading: Boolean = false,
     val settledDetail: Boolean = false,
     val previewDetailFlight: Float? = null,
+    val previewCompleteMs: Float? = null,
 )
 
 @Composable
@@ -382,6 +396,7 @@ internal fun GamesReforgeView(
                 flight = { detailFlight.value },
                 closing = closingDetail,
                 startRect = flightFrom,
+                completeMs = model.previewCompleteMs,
             )
         }
         @Suppress("UNUSED_VARIABLE")
@@ -648,9 +663,40 @@ private fun GamesReforgeDetail(
     flight: () -> Float = { 1f },
     closing: Boolean = false,
     startRect: FloatArray? = null,
+    completeMs: Float? = null,
 ) {
     val reduce = LocalReduceEffects.current || settled
     var endRect by remember { mutableStateOf<FloatArray?>(null) }
+    val popMs = remember { Animatable(completeMs ?: 420f) }
+    val labelMs = remember { Animatable((completeMs ?: 320f).coerceAtMost(320f)) }
+    var sawInstalled by remember(entry.id) { mutableStateOf(installed && completeMs == null) }
+    val motionDensity = LocalDensity.current.density
+    val motionScale = canvasScale()
+    LaunchedEffect(installed, completeMs, reduce) {
+        if (completeMs != null) {
+            popMs.snapTo(completeMs)
+            labelMs.snapTo(completeMs.coerceAtMost(320f))
+            return@LaunchedEffect
+        }
+        if (installed && !sawInstalled) {
+            sawInstalled = true
+            if (reduce) {
+                popMs.snapTo(420f)
+                labelMs.snapTo(320f)
+            } else {
+                popMs.snapTo(0f)
+                labelMs.snapTo(0f)
+                kotlinx.coroutines.coroutineScope {
+                    launch { popMs.animateTo(420f, tween(420, easing = LinearEasing)) }
+                    launch { labelMs.animateTo(320f, tween(320, easing = LinearEasing)) }
+                }
+            }
+        } else if (!installed) {
+            sawInstalled = false
+            popMs.snapTo(420f)
+            labelMs.snapTo(320f)
+        }
+    }
     val downloading = progress != null
     val patch = reforgeIsPatch(entry)
     val status = when {
@@ -775,6 +821,11 @@ private fun GamesReforgeDetail(
                     Modifier
                         .height(canvasPx(72f))
                         .width(canvasPx(if (patch && !installed) 420f else 380f))
+                        .graphicsLayer {
+                            val s = reforgePopScale(popMs.value)
+                            scaleX = s
+                            scaleY = s
+                        }
                         .clip(RoundedCornerShape(canvasPx(4f)))
                         .background(accent.copy(alpha = if (downloading) 0.55f else 1f))
                         .clickable {
@@ -800,6 +851,13 @@ private fun GamesReforgeDetail(
                     Text(
                         if (downloading) "Downloading   ${((progress ?: 0f) * 100).roundToInt()}%" else action,
                         style = redesignTitle(28f, 700, Color(0xFF161016)),
+                        modifier = Modifier.graphicsLayer {
+                            if (installed && !downloading) {
+                                val u = GamesTabEase.transform((labelMs.value / 320f).coerceIn(0f, 1f))
+                                alpha = u
+                                translationY = (1f - u) * 8f * motionScale * motionDensity
+                            }
+                        },
                     )
                 }
                 if (downloading) {

@@ -304,7 +304,7 @@ private fun GamesReforgePreview(preview: GamesTabPreview) {
         model = ReforgeShelfModel(
             entries = entries,
             owned = setOf("riders-rebuilt"),
-            installed = emptySet(),
+            installed = if (preview.reforgeComplete && preview.reforgeDetailId != null) setOf(preview.reforgeDetailId) else emptySet(),
             checked = ReforgeCatalog.checked.ifBlank { "2027-01-02" },
             filter = preview.reforgeFilter,
             platform = "",
@@ -315,7 +315,8 @@ private fun GamesReforgePreview(preview: GamesTabPreview) {
             settled = true,
             previewDetailId = preview.reforgeDetailId,
             previewDownloading = preview.reforgeDownloading,
-            previewDetailFlight = preview.motionMs?.let { (it / 480f).coerceIn(0f, 1f) },
+            previewDetailFlight = if (preview.reforgeComplete) null else preview.motionMs?.let { (it / 480f).coerceIn(0f, 1f) },
+            previewCompleteMs = if (preview.reforgeComplete) preview.motionMs else null,
         ),
         onFilter = {},
         onPlatform = {},

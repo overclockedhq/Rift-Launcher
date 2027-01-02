@@ -44,6 +44,7 @@ internal data class GamesTabPreview(
     val motionMs: Float? = null,
     val consoleFrom: String? = null,
     val playlistFlip: Boolean = false,
+    val reforgeComplete: Boolean = false,
 )
 
 internal fun gamesTabMotionMs(reduce: Boolean, ms: Int): Int = if (reduce) 0 else ms
